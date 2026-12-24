@@ -431,7 +431,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         frame_id = uuid4().hex
         with self._lock:
             if live is self._live:
-                self._frame = (frame_id, data)
+                self._frame = (frame_id, data, images.get('head_overview'))
         return images, dict(frame_id=frame_id, time_s=data.time,
                             **{a: _arm_state(data, a).model_dump() for a in ARMS})
 
@@ -441,7 +441,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         cameras = perception.save_images(save_dir, images, overlay_grid, grid_camera=grid_camera)
         return dict(**metadata, cameras=cameras)
 
-    def skill_views(self, frame_id, include_rgb=False):
+    def skill_views(self, frame_id):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
         frame = self._frame
@@ -455,8 +455,9 @@ class MuJoCoBimanualBackend(RobotBackend):
             views.append(perception.capture(gl, current, 'head_overview'))
         else:
             views.append(perception.capture(gl, frame[1], 'head_overview', depth=True))
-            if include_rgb:
-                views.append(perception.capture(gl, current, 'head_overview'))
+            if frame[2] is None:
+                return None
+            views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
         return views
 
     def pixel_to_3d(self, cam_id, u, v, patch_radius=2, frame_id=None):

@@ -8,7 +8,7 @@ import numpy as np
 
 from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Guard, Linear, NamedPickRequest,
                             SequenceRequest, SkillProgress, SkillResult, TidyRequest, Waypoint)
-from . import grasp_planner, perception, trajectory_planner
+from . import frame_guard, grasp_planner, legacy_targets, perception, placement_planner, trajectory_planner
 from .ik_solver import ArmIK, arm_slice, pose
 from .safety import reject
 
@@ -42,7 +42,7 @@ def _actions(req, grasp, drop):
             offset = grasp.rotation.inv().apply(offset)
         end = drop + offset
         offset_z = grasp.xyz[2]-grasp.support_mm
-        end[2] = max(65., drop[2]+offset_z+25., 85. if grasp.part == 'handle' else 0.)
+        end[2] = max(65., grasp.release_min, drop[2]+offset_z+25., 85. if grasp.part == 'handle' else 0.)
         clearance = req.clearance_mm
         if grasp.rim_mm > grasp.support_mm:
             # The rounded arc starts moving laterally up to 30 mm below
@@ -270,66 +270,125 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel):
     return None, None, None, failed, failure
 
 
-def run(robot, req, cancel, views=None, preview=False):
-    start = perf_counter()
-    arm = req.arm
+def _visual_plan(req, views):
+    """Resolve only measured geometry. No motion, model state or scene metadata."""
+    named = isinstance(req, NamedPickRequest)
+    if named:
+        target, destination = legacy_targets.identify(views[2][0], req.target)
+    else:
+        target = frame_guard.register(views, req.target_uv)
+        destination = getattr(req, 'destination_uv', None)
+        if destination is not None:
+            frame_guard.register(views, destination, destination=True)
+    head, side = (perception.point_cloud(*view) for view in views[:2])
+    obj = perception.segment(head, target, side=side)
+    ring = grasp_planner.ring_profile(obj.points, obj.support_mm)
+    if named:
+        legacy_targets.validate(req.target, obj, ring)
+    if ring and ring.loaded:
+        if not req.keep_upright or head[target[1], target[0], 2] > ring.height+5:
+            raise perception.VisionError('检测到突出物，请选容器外壁并保持直立', 'SEGMENTATION_FAILED')
+    options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy, segment=obj, ring=ring)
+    placement = None
+    if destination is not None:
+        # Check the full silhouette, not the narrow strip between the pads.
+        center = options[0].center
+        # Do not change the assumed payload reference frame after choosing a site.
+        options = [g for g in options if np.linalg.norm(g.center-center) <= 1.5]
+        footprint = obj.points
+        if not req.keep_upright:
+            # Bound all candidate rotations by a disc around the payload
+            # reference. A long object's yaw cannot be ignored at release.
+            radius = max(np.linalg.norm(obj.points-np.r_[center, g.xyz[2]], axis=1).max() for g in options)
+            theta = np.arange(64)*np.pi/32
+            footprint = center + radius*np.c_[np.cos(theta), np.sin(theta)]
+        placement = placement_planner.choose(head, side, destination, footprint, center)
+        for g in options:
+            g.release_min = placement.release_height(g, req.keep_upright)
+        options = [g for g in options if g.release_min <= placement.xyz[2]+g.xyz[2]-g.support_mm+65]
+        if not options:
+            raise perception.VisionError('张爪空间不足，无法安全释放', 'INVALID_DESTINATION')
+    return options, target, placement
+
+
+def _plan_once(robot, req, cancel, views):
     result = SkillResult()
-    robot.skill_progress = SkillProgress(arm='left' if arm == 'auto' else arm, stage='planning', index=0, count=0)
+    arm = req.arm
+    initial = robot.data
+    drop = None
+    if cancel.is_set():
+        raise InterruptedError
+    if isinstance(req, SequenceRequest):
+        options = [None]
+    else:
+        if not views:
+            return None, _failure(result, reject('照片已被替换或复位，请重新拍照', 'STALE_FRAME'))
+        if arm != 'auto' and _holding(robot, arm):
+            return None, _failure(result, reject('夹爪已有负载，禁止自动张爪', 'BUSY'))
+        options, target, placement = _visual_plan(req, views)
+        drop = placement.xyz if placement else None
+        if isinstance(req, TidyRequest):
+            arm, grasp, prepared, index, error = _tidy_plan(robot, initial, req, options, drop, cancel)
+            if error:
+                return None, _failure(result, error, index)
+            if sum(s.command.report.duration_s for s in prepared
+                   if isinstance(s.command, trajectory_planner.Plan)) > 110:
+                return None, _failure(result, reject('整组运动超过 110 s', 'TRAJECTORY_LIMIT'))
+            result.selected_arm = arm
+        else:
+            options = _rank(robot, initial, req, options, cancel)
+            if not options:
+                return None, _failure(result, reject('没有可达的候选夹持姿态', 'IK_UNREACHABLE'))
+    if not isinstance(req, TidyRequest):
+        for grasp in options:
+            actions = _actions(req, grasp, drop) if grasp else req.actions
+            prepared, index, error = _prepare(robot, initial, arm, actions, cancel, grasp.width if grasp else None)
+            if prepared:
+                break
+        else:
+            return None, _failure(result, error, index)
+    if grasp:
+        result.grasp = grasp.describe()
+        result.grasp['target_uv'] = target
+        if placement:
+            result.grasp.update(destination_uv=placement.uv, destination_xyz_mm=placement.xyz.tolist(),
+                                destination_shift_mm=round(placement.shift_mm, 2))
+    return prepared, result
+
+
+def run(robot, req, cancel, views=None, preview=False, refresh=None):
+    """At most one *offline* replan. Never replay a live action on failure."""
+    start = perf_counter()
+    result = SkillResult()
+    arm = 'left' if req.arm == 'auto' else req.arm
+    robot.skill_progress = SkillProgress(arm=arm, stage='planning', index=0, count=0)
     try:
         with robot._lock:
             live = robot._live
-        initial = robot.data
-        drop = None
-        if cancel.is_set():
-            raise InterruptedError
-        if isinstance(req, SequenceRequest):
-            options = [None]
-        else:
-            if not views:
-                return _failure(result, reject('请重新拍照', 'STALE_FRAME'))
-            if isinstance(req, NamedPickRequest):
-                target, destination = perception.identify(views[2][0], req.target)
-            else:
-                destination = getattr(req, 'destination_uv', None)
-                target = req.target_uv
-                for uv in (target, destination):
-                    if uv is None:
-                        continue
-                    u, v = uv
-                    region = np.s_[max(0,v-5):v+6, max(0,u-5):u+6]
-                    change = abs(views[0][0][region]-views[2][0][region])
-                    if not np.isfinite(change).all() or np.percentile(change, 90) > .005:
-                        return _failure(result, reject('目标或落点深度变化，请重新拍照', 'STALE_FRAME'))
-            if arm != 'auto' and _holding(robot, arm):
-                return _failure(result, reject('夹爪已有负载，禁止自动张爪', 'BUSY'))
-            obj, drop = perception.local_object(views[:2], target, destination, details=True)
-            options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy,
-                                               getattr(req, 'target', None), segment=obj)
-            if isinstance(req, TidyRequest):
-                arm, grasp, prepared, index, error = _tidy_plan(robot, initial, req, options, drop, cancel)
-                if error:
-                    return _failure(result, error, index)
-                if sum(s.command.report.duration_s for s in prepared
-                       if isinstance(s.command, trajectory_planner.Plan)) > 110:
-                    return _failure(result, reject('整组运动超过 110 s', 'TRAJECTORY_LIMIT'))
-                result.selected_arm = arm
-            else:
-                options = _rank(robot, initial, req, options, cancel)
-                if not options:
-                    return _failure(result, reject('没有可达的候选夹持姿态', 'IK_UNREACHABLE'))
-        if not isinstance(req, TidyRequest):
-            for grasp in options:
-                actions = _actions(req, grasp, drop) if grasp else req.actions
-                prepared, index, error = _prepare(robot, initial, arm, actions, cancel, grasp.width if grasp else None)
-                if prepared:
-                    break
-            else:
-                return _failure(result, error, index)
-        if grasp:
-            result.grasp = grasp.describe()
+        for attempt in range(2):
+            prepared, result = _plan_once(robot, req, cancel, views)
+            if not result.ok or preview:
+                return result
+            if cancel.is_set():
+                raise InterruptedError
+            if not refresh or not result.grasp:
+                break
+            try:
+                latest = refresh()
+            except TimeoutError:
+                return _failure(result, reject('预检复拍超时', 'SENSOR_ERROR'))
+            if cancel.is_set():
+                raise InterruptedError
+            result.grasp['replans'] = attempt
+            if not frame_guard.changed(views, latest, result.grasp['target_uv'],
+                                       result.grasp.get('destination_uv')):
+                break
+            if attempt or isinstance(req, NamedPickRequest) or perf_counter()-start > 4.:
+                return _failure(result, reject('预检期间场景持续变化，请重新拍照', 'STALE_FRAME'))
+            # Re-register against the original frozen observation; never
+            # accumulate incremental shifts or use old pixels for verification.
+            views[:] = latest
         result.planning_ms = round((perf_counter()-start)*1000, 2)
-        if preview:
-            return result
         return _execute(robot, live, prepared, cancel, result)
     except perception.VisionError as exc:
         return _failure(result, reject(str(exc), exc.code))

@@ -2,14 +2,23 @@
 
 ## 当前阶段
 
-2026-12-24 · RUA 预拍脚本与 `look` → `tidy-item` 已通过独立仿真，桌面自动预拍待用户审阅信任。旧服务需重启后使用。保留四场景和所有原单步接口；仍待原定人工鼠标验收。需求与门禁见 `spec.md`。
+2026-12-24 · 本地 Git 已建立，RUA 通用像素抓放重构通过 130 项回归和 200 次随机仿真。保留 4 个场景、原单步与命名接口。未重启用户 8000 服务，使用新版需重启。桌面自动预拍仍待用户审阅信任，人工鼠标门禁未签收。需求见 `spec.md`。
+
+## 2026-12-24 · Git 基线与 RUA 通用抓放
+
+- `main` 和 `pre-rua-refactor` 指向重构前的 `9b320c0`（286 个文件）；当前 `refactor/rua-generalization`。无远程、未上传。`.gitignore` 排除虚拟环境、日志、缓存和本地凭据。
+- `sim/frame_guard.py`、`sim/mujoco_backend.py`、`sim/skill_executor.py`：保留最新帧 RGB 与同步深度，局部深度和颜色联合配准（≤3 px 且横向估计 ≤6 mm）。执行前再检查一次，像素模式只在运动前最多重算一次；不明确、复位、急停或已执行均不重发。旧命名规则隔离在 `sim/legacy_targets.py`。
+- `sim/perception.py`、`sim/grasp_planner.py`：多高度环形轮廓识别、突出负载与掌部净空、支撑面和环绕盒沿判定。`sim/placement_planner.py` 用完整水平包络在同面 ≤45 mm 内搜索并估计张爪高度；`sim/placement_check.py` 按实际选点和上部负载证据复核。可见、可分离的小刚体为适用范围，非任意堆叠/开放词表实例分割。单位、范围和字段见 `contracts/api_contract.md`、`README.md`。
+- 全量 `python -X utf8 -u -m pytest -p no:cacheprovider -q -s --tb=short --basetemp=.tmp/rua-suite-03`：130/130 通过，362.75 s（`.tmp/rua-suite-03.log`）。新增 `tests/test_generalization.py` 17 项，含现有场景未使用的 `teal_bowl` 与装玩偶的杯子放入空盒/有罐头的盒子。软接触单步可能断开，测得杯底波动约 0.03 mm；测试在独立副本连续 125 步检查分窗支撑比例和漂移。实拍仿真图 `docs/cameras/loaded_container.jpg`。整理急停 9.48 ms。
+- `python -m tests.rua_trials --trials 200 --seed 1217`：随机尺寸、颜色、光照、位置和旋转，长方体/圆柱各半；离线时钟逐步执行真实接触，颜色选点代替 VLM。物理入盒 200/200，视觉与物理均确认：空盒 99/100、盒内另有一件物品 97/100，4 次未确认，0 次误确认（`.tmp/rua-generalization-200.log`）。不代表任意场景成功率。
+- `backend/app.py` 将技能模块加载从首次请求移至 MuJoCo 服务启动；修复首个 2 s 窗口仅 4 Hz。`python -m tests.benchmark --tidy` 四路 640×480，GSO 分拣（加 `--scene gso_semantic_sorting`）均值 14.2–14.3 Hz、最小窗口 12 Hz；经典均值 14.1 Hz、最小 14 Hz，服务 Python C 盘写入审计通过（`.tmp/rua-streams-gso-02.log`、`.tmp/rua-streams-classic.log`）。曾与随机压测并行时 GSO 全画质渲染 9.66 Hz；单独全量回归分拣/交接 12.45/16.71 Hz，不承诺多实例并发性能。未单独验证 MX350。
 
 ## 已完成与验证
 
 - `env.ps1`、`pyproject.toml`、`uv.lock`、`.venv`：Python 3.13.5、MuJoCo 3.17.0，`uv pip check` 46 个包兼容，`uv lock --check` 通过；mink 1.5.0、daqp 0.12.1、qpsolvers 4.14.0 已装 D 盘 .venv，缓存 D:\cache\uv。`run_sim.ps1` 已验证本机 8000 端口启动、冲突拒绝、页面和 Ctrl+C 关闭。默认 MuJoCo，也可切换 Mock。
 - `assets/piper_x/PROVENANCE.json`：官方 `agx_arm_urdf` 提交 `680fa925cd00db7e2628563d2edc5540963045de`，MIT，URDF + 夹爪 Xacro、11 个 STL。`sim/scene_builder.py` 从原始表面提取并简化网格，保留包围尺寸，单臂 9020 个三角面。`sim/workcell.py` 生成浅木纹/牛皮纸 PNG、室内背景、无碰撞支架、哑光黑灰机械臂和三点光，主灯投影。GSO 资产与重建命令见 `assets/objects/README.md`。
 - `sim/export_views.py` 已导出 `docs/cameras/*.jpg`（4×640×480）、`assets/piper_x/preview.jpg`；面板实测图 `docs/panel.png`。检查两个初始场景，蓝标左、绿标右，工作区、积木和盒子可见，腕部对准夹爪，未见黑屏、支架挡镜或明显穿模。`tests/test_cameras.py` 对比阴影开关、GL 投影与 JPEG 实际像素，并验证腕部挂载与主侧机位。
-- 全量 `python -X utf8 -m pytest -p no:cacheprovider -q -s --tb=short` 113/113 通过（338.01 s，`.tmp/ruafast-all.log`）：6 项相机、35 项仿真、13 项 API、9 项契约、4 项真实 HTTP、6 项 RUA、5 项原任务技能、24 项视觉复核、3 项整理技能、5 项容器感知、3 项快速入口。四路 GL + JPEG 30 轮 P50/P95/最大 38.25/47.79/54.90 ms。
+- 重构前全量 `python -X utf8 -m pytest -p no:cacheprovider -q -s --tb=short` 113/113 通过（338.01 s，`.tmp/ruafast-all.log`）：6 项相机、35 项仿真、13 项 API、9 项契约、4 项真实 HTTP、6 项 RUA、5 项原任务技能、24 项视觉复核、3 项整理技能、5 项容器感知、3 项快速入口。四路 GL + JPEG 30 轮 P50/P95/最大 38.25/47.79/54.90 ms。
 - 经典场景上轮 `python -m tests.benchmark --large`：Intel UHD 四路 640×480 同时推流，10 s 内完成 52 次空载 80/40 mm 往返请求。头部均值 12.9 Hz，其余各 12.8 Hz；所有 2 s 窗口最低 12.5 Hz。HTTP 均值 193.1 ms、最大 206.9 ms，峰值 238.7 MiB。进程 CPU 无订阅空闲 8.6%、推流并运动 63.9%（单逻辑核为 100%）。测试服务 Python 写入 C 盘 0 次，不涵盖系统或驱动。
 - `node --check frontend/panel.js`、`python -m frontend.check_ui` 通过：Mock 28 个按钮、四场景循环/物品名称、急停与四路刷新。`python -m tests.check_panel` 真实 MuJoCo + 无头 Edge 通过：经典和三物品场景分别检查 14 个视口，J4 拒绝后反向往返 50 步；单臂 3.39 s、双臂 10.01 s、礼盒交接 29 步 8.51 s。修正测试将旧 POST 位姿与轮询后 SVG 比较的竞态，按同一帧 TCP 复算投影，方向容差仍为 2e-6。
 
@@ -97,7 +106,7 @@
 
 ## 阻塞与当前状态
 
-- 非 Git 工作区。自动鼠标操作不能替代人工两分钟抓放门禁，Phase 2 尚未最终签收。未实际调用外部 Skydive；本机 OpenGL 使用 Intel UHD，未验证 MX350 路径。
+- 自动鼠标操作不能替代人工两分钟抓放门禁，Phase 2 尚未最终签收。未实际调用外部 Skydive；本机 OpenGL 使用 Intel UHD，未验证 MX350 路径。
 
 ## 下一步
 

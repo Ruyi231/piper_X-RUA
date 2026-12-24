@@ -5,3 +5,12 @@ __pycache__/
 logs/
 MUJOCO_LOG.TXT
 node_modules/
+
+# Local credentials and tool caches
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ruff_cache/
+.coverage

@@ -111,20 +111,27 @@ class Segment:
     obstacles: np.ndarray
 
 
+# Conservative limits for a 100 mm parallel jaw, independent of scene assets.
+MAX_SUPPORT = 100.
+MAX_HEIGHT = 210.
+MAX_SPAN = 160.
+
+
 def _support(head, seed, table):
     """Vote for a local support in a metric annulus, not the global tabletop."""
     z = head[..., 2]
     dx, dy = head[..., 0]-seed[0], head[..., 1]-seed[1]
     radius2 = dx*dx + dy*dy
-    low = (radius2 > 20**2) & (z >= table-2) & (z <= table+30)
+    low = (radius2 > 20**2) & (z >= table-2) & (z <= min(table+MAX_SUPPORT, seed[2]-3))
     # Prefer the nearest sufficiently broad plane. The outer tabletop may
     # outvote a narrow tray's floor if we start with the full neighbourhood.
-    for radius in (43, 70):
+    for radius in (43, 70, 100):
         window = low & (radius2 < radius**2)
         levels, counts = np.unique(np.rint(z[window]), return_counts=True)
         if not counts.size or counts.max() < 40:
             continue
         plane = window & (abs(z-levels[counts.argmax()]) < 1.2)
+        # Do not accept the top face of the object being segmented as its floor.
         if np.ptp(dx[plane]) >= 45 and np.ptp(dy[plane]) >= 45:
             level = float(np.median(z[plane]))
             return float(table) if abs(level-table) < 1 else level
@@ -137,36 +144,42 @@ def segment(head, uv, *, side=None, table=0.):
     if not (0 <= u < head.shape[1] and 0 <= v < head.shape[0]):
         raise VisionError('目标像素超出头图范围', 'SEGMENTATION_FAILED')
     seed = head[v, u]
-    if not np.isfinite(seed).all() or not 4 < seed[2]-table < 135:
+    if not np.isfinite(seed).all() or not 4 < seed[2]-table < MAX_HEIGHT:
         raise VisionError('目标像素不在可分离的物体上', 'SEGMENTATION_FAILED')
     support = _support(head, seed, table)
     if seed[2] <= support+3:
         raise VisionError('目标像素落在支撑面上，请点物体表面', 'SEGMENTATION_FAILED')
     surfaces = []
+    # Never crop a large merged component down to the accepted span.
+    extent = MAX_SPAN+10
+    pitch = 5.
     for cloud in (head,) if side is None else (head, side):
         z = cloud[..., 2]
-        mask = (z > support+3) & (z < table+140)
+        mask = (z > support+3) & (z < table+MAX_HEIGHT+pitch)
         for i in (0, 1):
-            mask &= abs(cloud[..., i]-seed[i]) < 130
+            mask &= abs(cloud[..., i]-seed[i]) < extent
         if cloud is head:
             visible = mask
         surfaces.append(cloud[mask])
     points = np.concatenate(surfaces)
-    origin = np.r_[seed[:2]-130, table]
-    voxels = ((points-origin)/5).astype(int)
-    volume = np.zeros((53, 53, 29), bool)
+    origin = np.r_[seed[:2]-extent, table]
+    voxels = ((points-origin)/pitch).astype(int)
+    n = int(2*extent/pitch)+1
+    volume = np.zeros((n, n, int(MAX_HEIGHT/pitch)+2), bool)
     volume[tuple(voxels.T)] = True
     labels, _ = ndimage.label(volume, np.ones((3, 3, 3)))
-    component = labels[tuple(((seed-origin)/5).astype(int))]
+    component = labels[tuple(((seed-origin)/pitch).astype(int))]
     selected = labels[tuple(voxels.T)] == component
     image_mask = np.zeros_like(visible)
     image_mask[visible] = selected[:len(surfaces[0])]
     obj = points[selected]
     if len(obj) < 65 or image_mask.sum() < 25:
         raise VisionError('独立目标点数不足，请检查遮挡和选点', 'SEGMENTATION_FAILED')
+    if obj[:, 2].max()-support < 10 and np.ptp(obj[:, :2], axis=0).min() > 100:
+        raise VisionError('选中的是大面积低平面，并非可分离的抓取物', 'SEGMENTATION_FAILED')
     span = np.ptp(obj[:, :2], axis=0).max()
-    if span > 125 or obj[:, 2].max() > table+136:
-        raise VisionError(f'无法分离目标，连通区域宽 {span:.1f} mm，限宽 125 mm', 'SEGMENTATION_FAILED')
+    if span > MAX_SPAN or obj[:, 2].max() > table+MAX_HEIGHT:
+        raise VisionError(f'无法分离目标，连通区域宽 {span:.1f} mm，限宽 {MAX_SPAN:g} mm', 'SEGMENTATION_FAILED')
     obstacles = points[~selected]
     rim = support
     if support > table+1:
@@ -174,47 +187,12 @@ def segment(head, uv, *, side=None, table=0.):
         levels, counts = np.unique(np.rint(obstacles[:, 2]), return_counts=True)
         for level in levels[counts >= 40]:
             band = obstacles[abs(obstacles[:, 2]-level) < 1.]
-            span = np.ptp(band[:, :2], axis=0)
-            if span.max() >= 110 or span.min() >= 65:
+            delta = band[:, :2]-seed[:2]
+            span = np.ptp(delta, axis=0)
+            # A raised arm or neighbouring object is not a rim. Require
+            # evidence around the seed, not just a wide horizontal stripe.
+            angles = np.arctan2(delta[:, 1], delta[:, 0])
+            sectors = np.histogram(angles, 12, (-np.pi, np.pi))[0]
+            if span.min() >= 65 and np.count_nonzero(sectors >= 2) >= 7:
                 rim = max(rim, float(level))
     return Segment(obj, image_mask, support, rim, obstacles)
-
-
-def local_object(views, uv, destination=None, *, details=False):
-    head = point_cloud(*views[0])
-    target = segment(head, uv, side=point_cloud(*views[1]))
-    drop = None
-    if destination is not None:
-        x, y = destination
-        if not (0 <= x < head.shape[1] and 0 <= y < head.shape[0]):
-            raise VisionError('落点超出头图范围', 'INVALID_DESTINATION')
-        patch = head[max(0,y-2):y+3, max(0,x-2):x+3].reshape(-1, 3)
-        if not np.isfinite(patch).all() or np.ptp(patch[:, 2]) > 4:
-            raise VisionError('放置点深度不连续，请指定空旷的低平面', 'INVALID_DESTINATION')
-        drop = np.median(patch, axis=0)
-        if not -2 <= drop[2] <= 30 or np.linalg.norm(drop[:2]-head[uv[1], uv[0], :2]) < 60:
-            raise VisionError('放置点不是独立的低平面', 'INVALID_DESTINATION')
-    return (target if details else target.points), drop
-
-
-def identify(rgb, target):
-    """Small closed vocabulary for the bundled workcell; never consult scene IDs."""
-    from scipy.ndimage import label
-
-    def unique(mask, minimum):
-        regions, count = label(mask)
-        sizes = np.bincount(regions.ravel())[1:]
-        if not count or sizes.max() < minimum or (sizes >= minimum).sum() != 1:
-            raise VisionError('没有唯一且可见的目标或收纳盒，请改用新照片指定像素')
-        y, x = np.where(regions == sizes.argmax()+1)
-        return round(x.mean()), round(y.mean())
-
-    r, g, b = rgb.astype(np.int16).transpose(2, 0, 1)
-    if target == 'blue_mug':
-        mask = (g-r > 25) & (b-r > 20) & (abs(g-b) < 27)
-    elif target == 'orange_cube':
-        mask = (r > 230) & (g < 130) & (b < 50)
-    else:
-        raise VisionError('不支持的视觉目标')
-    floor = (r > 175) & (r < 222) & (r-g > 41) & (g-b > 39) & (b > 70)
-    return unique(mask, 150), unique(floor, 2500)

@@ -2,7 +2,7 @@
 import numpy as np
 from scipy import ndimage
 
-from .perception import VisionError, point_cloud, segment
+from .perception import MAX_HEIGHT, MAX_SPAN, MAX_SUPPORT, VisionError, point_cloud, segment
 
 
 def _head(views):
@@ -43,7 +43,7 @@ def _shape(mask, depth):
     return np.square(depth[mask]).sum(), widths
 
 
-def _verify(before, after, target_uv, destination_uv, info):
+def _verify(before, after, target_uv, destination_uv, info, loaded):
     d0, rgb0, params = _head(before)
     d1, rgb1, current = _head(after)
     if d0.shape != d1.shape or not _aligned(params, current):
@@ -71,13 +71,13 @@ def _verify(before, after, target_uv, destination_uv, info):
     # from the lip in depth. Include only an enclosing, same-colour lip for
     # visual comparison. Never use this silhouette for finger placement.
     if z0[source].max() <= support + 10:
-        raised = valid0 & (z0 > support + 10) & (z0 < table + 140)
+        raised = valid0 & (z0 > support + 10) & (z0 < table + MAX_HEIGHT)
         color = np.median(_appearance(rgb0[source]), axis=0)
         raised[raised] = np.linalg.norm(_appearance(rgb0[raised]) - color, axis=1) < .10
         if ndimage.binary_fill_holes(raised)[v, u]:
             labels, _ = ndimage.label(source | raised)
             outline = labels == labels[v, u]
-            if np.ptp(p0[outline, :2], axis=0).max() <= 125:
+            if np.ptp(p0[outline, :2], axis=0).max() <= MAX_SPAN:
                 source = outline
     info['source_support_mm'] = round(support, 2)
     height = np.percentile(z0[source], 98) - support
@@ -94,7 +94,7 @@ def _verify(before, after, target_uv, destination_uv, info):
     # Estimate the low support around the click even if part of the box is
     # occupied. Compare only rays that previously saw that support, not a cup,
     # a wall or a passing arm. Keep components whole until after size checks.
-    low = valid0 & (distance < 75) & (abs(z0 - table) <= 30)
+    low = valid0 & (distance < 75) & (abs(z0 - table) <= MAX_SUPPORT)
     floor = _level(z0[low])
     # Prefer the selected floor near an edge where the outside table dominates.
     if low[y, x] and np.count_nonzero(low & (abs(z0 - drop[2]) < 2)) > low.sum() * .20:
@@ -106,7 +106,7 @@ def _verify(before, after, target_uv, destination_uv, info):
         raise VisionError('原目标轮廓过窄，无法比较尺寸')
     reference = np.percentile(_appearance(rgb0[source]), [25, 50, 75], axis=0)
     # A same-looking item sliding across the box exposes its old footprint.
-    lost = (valid & ~source & (distance < 110) & (z0 > floor + 3) & (z0 < floor + 140)
+    lost = (valid & ~source & (distance < 110) & (z0 > floor + 3) & (z0 < floor + MAX_HEIGHT)
             & (d1 > d0 + .003) & (abs(z1 - floor) <= 3))
     similar = np.linalg.norm(_appearance(rgb0[lost]) - reference[1], axis=1) < .11
     lost_area = np.square(d0[lost][similar]).sum()
@@ -129,10 +129,20 @@ def _verify(before, after, target_uv, destination_uv, info):
                                        net_ratio=round(float((added - lost_area) / area), 2),
                                        width_ratios=scale.round(2).tolist(),
                                        color_error=round(float(error), 3)))
-        if not (top <= 140 and .45 <= top / height <= 1.65 and .35 <= added / area <= 2.2
+        if not (top <= MAX_HEIGHT and .45 <= top / height <= 1.65 and .35 <= added / area <= 2.2
                 and np.all((scale >= .4) & (scale <= 1.9))
                 and added - lost_area >= .30 * area and error < .10):
             continue
+        if loaded:
+            # A container alone at the destination is not sufficient evidence.
+            # Compare the colour and height of the upper part independently.
+            upper0 = source & (z0 > support + .72*height)
+            upper1 = patch & (z1 > floor + .72*height)
+            if upper0.sum() < 12 or upper1.sum() < max(12, .3*upper0.sum()):
+                continue
+            shade = np.median(_appearance(rgb0[upper0]), axis=0)
+            if np.linalg.norm(shade-np.median(_appearance(rgb1[upper1]), axis=0)) > .1:
+                continue
         # Do not certify a small exposed part of a connected, higher arm.
         border = ndimage.binary_dilation(patch) & ~patch
         if np.any(valid & border & (d0 > d1 + .003) & (z1 > floor + 1.8 * height)):
@@ -141,11 +151,11 @@ def _verify(before, after, target_uv, destination_uv, info):
     raise VisionError('落点附近未发现颜色、尺寸和高度均与原目标相符的新增物体')
 
 
-def verify(before, after, target_uv, destination_uv) -> dict:
+def verify(before, after, target_uv, destination_uv, *, loaded=False) -> dict:
     """Check visible relocation, not contact, grasp release or physical stability."""
     info = {}
     try:
-        _verify(before, after, target_uv, destination_uv, info)
+        _verify(before, after, target_uv, destination_uv, info, loaded)
     except VisionError as exc:
         return dict(confirmed=False, reason=str(exc), **info)
     except (TypeError, IndexError, KeyError, AttributeError, ValueError):

@@ -18,6 +18,8 @@ class Candidate:
     height: float
     support_mm: float = 0.
     rim_mm: float = 0.
+    loaded: bool = False
+    release_min: float = 0.
 
     @property
     def rpy(self):
@@ -28,27 +30,67 @@ class Candidate:
         return -self.rotation.as_matrix()[:, 2]
 
     def describe(self):
-        return dict(part=self.part, support_mm=self.support_mm, rim_mm=self.rim_mm,
+        return dict(part=self.part, release_min_mm=self.release_min, protruding_load=self.loaded,
+                    support_mm=self.support_mm, rim_mm=self.rim_mm,
                     xyz_mm=self.xyz.tolist(), rpy_deg=self.rpy.tolist(),
                     approach=self.approach.tolist(), width_mm=self.width,
                     opening_mm=min(100., self.width+22), score=self.score)
 
 
-def _mug(points, top):
-    # Fit a horizontal rim, not the entire contour (a handle biases its centroid).
-    rim = points[points[:, 2] > top-2.5, :2]
-    if len(rim) < 40:
+@dataclass(frozen=True)
+class Ring:
+    center: np.ndarray
+    radius: float
+    height: float
+    loaded: bool
+
+
+def _circle_center(xy):
+    return np.linalg.lstsq(np.c_[2*xy, np.ones(len(xy))], (xy**2).sum(1), rcond=None)[0][:2]
+
+
+def _fit_band(xy):
+    if len(xy) < 40:
         return None
-    fit = np.c_[2*rim, np.ones(len(rim))]
-    center = np.linalg.lstsq(fit, (rim**2).sum(1), rcond=None)[0][:2]
-    radii = np.linalg.norm(rim-center, axis=1)
+    center = _circle_center(xy)
+    radii = np.linalg.norm(xy-center, axis=1)
     inner, outer = np.percentile(radii, [10, 95])
-    angles = np.arctan2(rim[:, 1]-center[1], rim[:, 0]-center[0])
+    angles = np.arctan2(xy[:, 1]-center[1], xy[:, 0]-center[0])
     if not 14 < outer < 46 or outer-inner > 5 or np.count_nonzero(np.histogram(angles, 12, (-np.pi, np.pi))[0]) < 9:
         return None
-    radial = np.linalg.norm(points[:, :2]-center, axis=1)
-    handle = points[radial > outer+4]
-    return center, outer, handle
+    return center, outer
+
+
+def ring_profile(points, support):
+    """Find a horizontal annulus, including a shoulder below a protruding load."""
+    z = points[:, 2]
+    top = np.percentile(z, 99.5)
+    tip = _fit_band(points[z > top-2.5, :2])
+    # Dense horizontal cross-sections only; never fit a ring to an arbitrary
+    # side wall. An upper load must fit inside the lower contour on all sides.
+    levels, counts = np.unique(np.rint(z), return_counts=True)
+    for i in np.argsort(-counts)[:10]:
+        level = levels[i]
+        if not support+20 < level < top-10 or counts[i] < 30:
+            continue
+        band = points[abs(z-level) < 1.5, :2]
+        upper = points[z > level+5, :2]
+        if len(upper) < 40:
+            continue
+        # Ignore central pixels contributed by the contents at the rim height.
+        middle = _circle_center(band)
+        r = np.linalg.norm(band-middle, axis=1)
+        fit = _fit_band(band[r > .76*np.percentile(r, 95)])
+        if fit is None:
+            continue
+        center, radius = fit
+        bulk, edge = np.percentile(np.linalg.norm(upper-center, axis=1), [80, 99])
+        if bulk >= .85*radius or edge > radius+2:
+            continue
+        lower = points[(z < level-5) & (z > support+4), :2]
+        if np.count_nonzero(abs(np.linalg.norm(lower-center, axis=1)-radius) < 5) >= 40:
+            return Ring(center, radius, level, True)
+    return Ring(*tip, top, False) if tip else None
 
 
 def _directions(xy):
@@ -76,26 +118,25 @@ def _support(xy, normal):
     return hi-lo, min(quality)
 
 
-def candidates(points, part='auto', strategy='auto', expected=None, *, segment=None):
+def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None):
     support = segment.support_mm if segment else 0.
     rim = segment.rim_mm if segment else 0.
     top = np.percentile(points[:, 2], 99.5)
-    mug = _mug(points, top)
-    if expected == 'blue_mug' and mug is None:
-        raise VisionError('蓝绿色区域没有可识别的杯沿')
-    if expected == 'orange_cube':
-        span = np.ptp(points[:, :2], axis=0)
-        if not 35 < top-support < 45 or not np.all((span > 35) & (span < 60)) or mug:
-            raise VisionError('橙色区域不符合积木尺寸')
-    if part == 'handle' and mug is None:
+    ring = ring or ring_profile(points, support)
+    if part == 'handle' and ring is None:
         raise VisionError('未识别到连续杯沿，不能确认杯把')
-    if mug:
-        center, radius, handle = mug
-        shape = points[np.linalg.norm(points[:, :2]-center, axis=1) < radius+1]
+    if ring:
+        center, radius = ring.center, ring.radius
+        radial = np.linalg.norm(points[:, :2]-center, axis=1)
+        handle = points[(radial > radius+4) & (points[:, 2] <= ring.height+2)]
+        shape = points[(radial < radius+1) & (points[:, 2] <= ring.height+2)]
     else:
         shape = points
     xy = shape[:, :2]
-    height = support + max(15., (top-support)*.52)
+    height = support + max(15., ((ring.height if ring else top)-support)*.52)
+    # Piper X: the palm begins about 62 mm behind the TCP. Leave a
+    # clearance reserve while retaining pad overlap on the supporting wall.
+    height = max(height, points[:, 2].max()-55)
     angles = _directions(xy)
     if part == 'handle':
         if len(handle) < 25 or np.ptp(handle[:, 2]) < 12:
@@ -124,7 +165,7 @@ def candidates(points, part='auto', strategy='auto', expected=None, *, segment=N
         local = xy @ basis
         middle = (np.percentile(local, .3, axis=0)+np.percentile(local, 99.7, axis=0))/2
         target = middle @ basis.T
-        if mug and part != 'handle':
+        if ring and part != 'handle':
             target = center
         width, opposition = _support(xy, basis[:, 1])
         if not 6 <= width <= 86 or opposition < .25:
@@ -143,6 +184,10 @@ def candidates(points, part='auto', strategy='auto', expected=None, *, segment=N
             # the wider finger shank would hit the body before closing.
             local_cloud = (points-origin) @ rot.as_matrix()
             x, y, z = local_cloud.T
+            if np.any((abs(x)<30) & (abs(y)<45) & (z>58)):
+                continue
+            if ring and ring.loaded and part != 'handle' and height > ring.height:
+                continue
             gap = min(100, width+22)/2
             if np.any((abs(x)<12) & (abs(z)<10) & (abs(abs(y)-gap-4)<5)):
                 continue
@@ -151,22 +196,22 @@ def candidates(points, part='auto', strategy='auto', expected=None, *, segment=N
             if part == 'handle' and np.any((abs(x)<12) & (abs(z)<10) &
                                             (np.linalg.norm(points[:, :2]-center, axis=1)<radius+1)):
                 continue
-            if segment is not None and support > 1.:
+            if segment is not None:
                 # Sweep the open fingers down the approach ray. Do not drop
                 # discarded walls and neighbouring objects from this test.
                 ox, oy, oz = ((segment.obstacles-origin) @ rot.as_matrix()).T
                 pad = (abs(ox)<13) & (oz>-11) & (abs(abs(oy)-gap-4)<5)
                 shank = (abs(ox)<20) & (oz>9) & (abs(abs(oy)-gap-12)<11)
-                if np.any(pad | shank):
+                if np.any((pad | shank) & (oz < max(75., top-height+35.))):
                     continue
             score = 100*opposition - .16*width - .10*abs(yaw) - .22*abs(tilt)
             if part == 'handle' and tilt in (10, 15, 25):
                 score += 12
-            proposals.append(Candidate('handle' if part == 'handle' else 'body', center if mug else target,
-                                       origin, rot, width, score, top, support, rim))
-    if part == 'auto' and mug:
+            proposals.append(Candidate('handle' if part == 'handle' else 'body', center if ring else target,
+                                       origin, rot, width, score, top, support, rim, bool(ring and ring.loaded)))
+    if part == 'auto' and ring:
         try:
-            proposals.extend(candidates(points, 'handle', strategy, segment=segment))
+            proposals.extend(candidates(points, 'handle', strategy, segment=segment, ring=ring))
         except VisionError:
             pass  # Only auto may fall back to a body grasp.
     if not proposals:

@@ -44,6 +44,12 @@ def make_backend() -> RobotBackend:
 class Controller:
     def __init__(self, driver: RobotBackend, directory: Path):
         self.driver = driver
+        # Load the vision stack at startup, never on the event loop while
+        # it is dispatching the first action, MJPEG frames and emergency stop.
+        self.run_skill = None
+        if hasattr(driver, 'skill_views'):
+            from sim.skill_executor import run
+            self.run_skill = run
         self.episodes = EpisodeLogger(directory)
         self.streams = Streams(driver)
         self.lock = asyncio.Lock()
@@ -203,16 +209,20 @@ class Controller:
         return self.finish(result, start, entry)
 
     async def _skill(self, action, req, cancel):
-        if not hasattr(self.driver, 'skill_views'):
+        if self.run_skill is None:
             return SkillResult(ok=False, code='UNSUPPORTED', message='Skills require MuJoCo')
-        from sim.skill_executor import run
-        views = None
+        views = refresh = None
         if action != 'execute_sequence':
             loop = asyncio.get_running_loop()
             frame_id = getattr(req, 'frame_id', None)
-            capture = partial(self.driver.skill_views, frame_id, include_rgb=action == 'tidy_item')
+            capture = partial(self.driver.skill_views, frame_id)
             views = await loop.run_in_executor(self.streams.worker, capture)
-        result = await asyncio.to_thread(run, self.driver, req, cancel, views, action == 'plan_grasp')
+            # The skill worker must never use the render context directly.
+            def refresh():
+                return self.streams.worker.submit(capture).result(timeout=2.)
+
+        result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
+                                         preview=action == 'plan_grasp', refresh=refresh)
         if action == 'tidy_item' and result.ok and not cancel.is_set():
             from shared.schemas import SkillProgress
             from sim.placement_check import verify
@@ -224,7 +234,8 @@ class Controller:
                 saved = await asyncio.to_thread(save_images, folder, {'head_overview': after[2]}, False)
                 result.verification = dict(confirmed=False, head_path=saved['head_overview']['rgb_path'])
                 verdict = await asyncio.to_thread(verify, views, after,
-                                                  req.target_uv, req.destination_uv)
+                                                  result.grasp['target_uv'], result.grasp['destination_uv'],
+                                                  loaded=result.grasp['protruding_load'])
                 result.verification.update(verdict)
                 if not verdict['confirmed']:
                     result.ok, result.code, result.message = False, 'PLACEMENT_UNCONFIRMED', verdict['reason']
