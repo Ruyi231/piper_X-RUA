@@ -1,0 +1,304 @@
+<mujoco model="Piper X pair">
+  <compiler angle="radian" eulerseq="XYZ" inertiafromgeom="auto" />
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10" noslip_iterations="3" gravity="0 0 -9.81" />
+  <default>
+    <geom solref=".004 1" solimp=".95 .99 .001" />
+  </default>
+  <statistic extent="1.6" center="0 0 .18" />
+  <visual>
+    <global offwidth="640" offheight="480" />
+    <quality offsamples="0" shadowsize="768" numslices="16" numstacks="8" />
+    <headlight ambient=".36 .37 .39" diffuse=".07 .07 .07" specular=".08 .08 .08" />
+    <map znear=".010" zfar="5" shadowclip=".53" />
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1=".78 .85 .93" rgb2=".96 .97 .98" width="256" height="1536" />
+    <texture name="maple" type="2d" file="maple.png" />
+    <material name="maple" texture="maple" specular=".08" shininess=".20" roughness=".76" texrepeat="1 1" />
+    <texture name="kraft" type="cube" file="kraft.png" />
+    <material name="kraft" texture="kraft" specular=".08" shininess=".20" roughness=".76" texrepeat="1 1" />
+    <material name="graphite" rgba=".16 .175 .195 1" specular=".33" shininess=".32" emission="0" />
+    <material name="rubber" rgba=".085 .095 .11 1" specular=".08" shininess=".16" emission="0" />
+    <material name="alloy" rgba=".55 .59 .64 1" specular=".48" shininess=".42" emission="0" />
+    <material name="extrusion" rgba=".72 .75 .79 1" specular=".35" shininess=".36" emission="0" />
+    <material name="left_id" rgba=".02 .41 .94 1" specular=".1" shininess=".3" emission="0" />
+    <material name="right_id" rgba=".01 .71 .39 1" specular=".1" shininess=".3" emission="0" />
+    <material name="orange" rgba="1 .30 .028 1" specular=".12" shininess=".27" emission="0" />
+    <material name="mark" rgba=".99 .96 .88 1" specular=".03" shininess=".14" emission="0" />
+    <material name="trim" rgba=".45 .50 .56 1" specular=".08" shininess=".2" emission="0" />
+    <material name="plaster" rgba=".92 .94 .97 1" specular=".02" shininess=".1" emission=".26" />
+    <material name="linoleum" rgba=".62 .67 .73 1" specular=".06" shininess=".12" emission="0" />
+    <mesh name="base_link" file="base_link.obj" inertia="convex" />
+    <mesh name="link1" file="link1.obj" inertia="convex" />
+    <mesh name="link2" file="link2.obj" inertia="convex" />
+    <mesh name="link3" file="link3.obj" inertia="convex" />
+    <mesh name="link4" file="link4.obj" inertia="convex" />
+    <mesh name="link5" file="link5.obj" inertia="convex" />
+    <mesh name="link6" file="link6.obj" inertia="convex" />
+    <mesh name="flange_link" file="flange.obj" inertia="convex" />
+    <mesh name="gripper_base" file="gripper_base.obj" inertia="convex" />
+    <mesh name="gripper_link1" file="gripper_link1.obj" inertia="convex" />
+    <mesh name="gripper_link2" file="gripper_link2.obj" inertia="convex" />
+  </asset>
+  <worldbody>
+    <light name="key" type="directional" pos="-0.41 0.48 1.18" dir="0.41 -0.48 -1.18" diffuse=".57 .55 .52" specular=".55 .54 .52" castshadow="true" />
+    <light name="fill" type="directional" pos="0.72 -0.88 0.66" dir="-0.72 0.88 -0.66" diffuse=".24 .26 .31" specular=".35 .36 .39" castshadow="false" />
+    <light name="rim" type="directional" pos="0.2 1 0.48" dir="-0.2 -1 -0.48" diffuse=".14 .14 .15" specular=".25 .25 .25" castshadow="false" />
+    <camera name="head_overview" pos="0.19 0 0.6" xyaxes="0 1 -0 -0.8191520443 0 0.5735764364" sensorsize="6.4 4.8" resolution="640 480" focalpixel="380 380" principalpixel="0 95" />
+    <camera name="table_side" pos="-0.72 0.95 0.36" xyaxes="-0.7969697695 -0.6040191938 0 0.1076978787 -0.1421013678 0.9839757966" fovy="27" />
+    <geom type="box" name="table" pos="0 0 -.022" size=".43 .51 .022" material="maple" />
+    <geom type="box" name="apron" pos="0 0 -0.052" size="0.413 0.493 0.01" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="leg-1_-1" pos="-0.38 -0.46 -0.401" size="0.025 0.025 0.339" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner-1_-1_0" pos="-0.035 -0.027 9e-05" size="0.001 0.009 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner-1_-1_1" pos="-0.027 -0.035 9e-05" size="0.009 0.001 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="leg-1_1" pos="-0.38 0.46 -0.401" size="0.025 0.025 0.339" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner-1_1_0" pos="-0.035 0.027 9e-05" size="0.001 0.009 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner-1_1_1" pos="-0.027 0.035 9e-05" size="0.009 0.001 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="leg1_-1" pos="0.38 -0.46 -0.401" size="0.025 0.025 0.339" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner1_-1_0" pos="0.035 -0.027 9e-05" size="0.001 0.009 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner1_-1_1" pos="0.027 -0.035 9e-05" size="0.009 0.001 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="leg1_1" pos="0.38 0.46 -0.401" size="0.025 0.025 0.339" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner1_1_0" pos="0.035 0.027 9e-05" size="0.001 0.009 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="corner1_1_1" pos="0.027 0.035 9e-05" size="0.009 0.001 9e-05" material="mark" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="room_floor" pos="0 0 -0.76" size="2.4 2.4 0.02" material="linoleum" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="wall_0_-1" pos="-2 0 0.51" size="0.02 2 1.25" material="plaster" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="skirting_0_-1" pos="-1.975 0 -0.68" size="0.005 2 0.06" material="trim" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="rail_0_-1" pos="-1.975 0 0.16" size="0.005 2 0.018" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint-1_0_-1" pos="-1.979 -1 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint0_0_-1" pos="-1.979 0 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint1_0_-1" pos="-1.979 1 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="wall_0_1" pos="2 0 0.51" size="0.02 2 1.25" material="plaster" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="skirting_0_1" pos="1.975 0 -0.68" size="0.005 2 0.06" material="trim" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="rail_0_1" pos="1.975 0 0.16" size="0.005 2 0.018" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint-1_0_1" pos="1.979 -1 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint0_0_1" pos="1.979 0 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint1_0_1" pos="1.979 1 0.51" size="0.001 0.003 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="wall_1_-1" pos="0 -2 0.51" size="2 0.02 1.25" material="plaster" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="skirting_1_-1" pos="0 -1.975 -0.68" size="2 0.005 0.06" material="trim" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="rail_1_-1" pos="0 -1.975 0.16" size="2 0.005 0.018" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint-1_1_-1" pos="-1 -1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint0_1_-1" pos="0 -1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint1_1_-1" pos="1 -1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="wall_1_1" pos="0 2 0.51" size="2 0.02 1.25" material="plaster" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="skirting_1_1" pos="0 1.975 -0.68" size="2 0.005 0.06" material="trim" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="rail_1_1" pos="0 1.975 0.16" size="2 0.005 0.018" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint-1_1_1" pos="-1 1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint0_1_1" pos="0 1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="joint1_1_1" pos="1 1.979 0.51" size="0.003 0.001 1.18" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="post_foot" pos="0.24 0 0.005" size="0.045 0.043 0.005" material="alloy" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="post" pos="0.24 0 0.32" size="0.016 0.016 0.31" material="extrusion" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="tslot_x-1" pos="0.2239 0 0.32" size="0.0002 0.0025 0.31" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="tslot_y-1" pos="0.24 -0.0161 0.32" size="0.0025 0.0002 0.31" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="cylinder" name="bolt-1_-1" pos="0.207 -0.031 0.011" size="0.0038 0.001" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="cylinder" name="bolt-1_1" pos="0.207 0.031 0.011" size="0.0038 0.001" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="tslot_x1" pos="0.2561 0 0.32" size="0.0002 0.0025 0.31" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="tslot_y1" pos="0.24 0.0161 0.32" size="0.0025 0.0002 0.31" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="cylinder" name="bolt1_-1" pos="0.273 -0.031 0.011" size="0.0038 0.001" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="cylinder" name="bolt1_1" pos="0.273 0.031 0.011" size="0.0038 0.001" material="graphite" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="bracket" pos="0.218 0 0.637" size="0.038 0.023 0.007" material="alloy" contype="0" conaffinity="0" mass="0" />
+    <geom type="box" name="housing" pos="0.2026186816 0 0.618021345" size="0.013 0.031 0.012" material="graphite" contype="0" conaffinity="0" mass="0" euler="0 0.6108652382 0" />
+    <geom type="cylinder" name="lens" pos="0.1928678822 0 0.6040957602" size="0.01 0.005" material="rubber" contype="0" conaffinity="0" mass="0" euler="0 0.6108652382 0" />
+    <geom name="left_riser" type="cylinder" pos="0.24 0.17 0.075" size=".063 0.075" material="extrusion" />
+    <body name="left_base_link" pos="0.24 0.17 0.15" euler="0 0 -2.35" gravcomp="1">
+      <inertial pos="-0.00473641164191482 2.56829134630247E-05 0.041451518036016" mass="1.02" fullinertia="0.00267433 0.00282612 0.00089624 -0.00000073 -0.00017389 0.0000004" />
+      <geom type="mesh" name="left_base_link" mesh="base_link" material="graphite" contype="1" conaffinity="1" />
+      <body name="left_link1" pos="0 0 0.123" euler="0 0 3.1415926" gravcomp="1">
+        <inertial pos="0.00053 -0.00039 -0.00315" mass="0.71" fullinertia="0.00050027 0.00040879 0.00045802 0.00000078 0.00000626 0.00000462" />
+        <joint name="left_joint1" range="-2.6179938 2.6179938" axis="0 0 1" type="hinge" armature=".045" />
+        <geom type="mesh" name="left_link1" mesh="link1" material="graphite" contype="1" conaffinity="1" />
+        <body name="left_link2" pos="0 0 0" euler="-1.5707963 -3.005806 -3.1415926" gravcomp="1">
+          <inertial pos="0.21856 -0.00859 0.00227" mass="1.16" fullinertia="0.00111915 0.06763251 0.067559 0.00182916 0.00019233 0.00000767" />
+          <joint name="left_joint2" range="0 3.1415926" axis="0 0 1" type="hinge" armature=".045" />
+          <geom type="mesh" name="left_link2" mesh="link2" material="alloy" contype="1" conaffinity="1" />
+          <body name="left_link3" pos="0.28503 0 0" euler="0 0 2.8380798" gravcomp="1">
+            <inertial pos="0.2014 -0.00418 -0.00141" mass="0.67" fullinertia="0.00033471 0.03360411 0.03356941 0.00026891 0.00013918 0.00000052" />
+            <joint name="left_joint3" range="-2.9670597 0" axis="0 0 1" type="hinge" armature=".045" />
+            <geom type="mesh" name="left_link3" mesh="link3" material="alloy" contype="1" conaffinity="1" />
+            <body name="left_link4" pos="0.27364 0 0" euler="0 0 0.0806342" gravcomp="1">
+              <inertial pos="0.059 -0.05831 0.002" mass="0.39" fullinertia="0.00120173 0.00209324 0.00307814 0.00138165 0.00001187 0.00000217" />
+              <joint name="left_joint4" range="-1.553343 1.553343" axis="0 0 1" type="hinge" armature=".045" />
+              <geom type="mesh" name="left_link4" mesh="link4" material="graphite" contype="1" conaffinity="1" />
+              <body name="left_link5" pos="0.07466 0 0" euler="-1.5707963 1.5707963 0" gravcomp="1">
+                <inertial pos="0.00005 -0.01282 -0.00429" mass="0.35" fullinertia="0.00022660 0.00017740 0.00019425 0.00000019 0.00000005 0.00000085" />
+                <joint name="left_joint5" range="-1.553343 1.553343" axis="0 0 1" type="hinge" armature=".045" />
+                <geom type="mesh" name="left_link5" mesh="link5" material="graphite" contype="1" conaffinity="1" />
+                <body name="left_link6" pos="0 -0.035 0" euler="1.5707963 0 0" gravcomp="1">
+                  <inertial pos="0.00134940815 0 -0.00344975303" mass="0.01655408133" fullinertia="1.52476803967e-6 1.51721319881e-6 2.84541364481e-6 0 1.0017156778e-7 0" />
+                  <joint name="left_joint6" range="-2.9670597 2.9670597" axis="0 0 1" type="hinge" armature=".045" />
+                  <geom type="mesh" name="left_link6" mesh="link6" material="alloy" contype="1" conaffinity="1" />
+                  <body name="left_flange_link" pos="0 0 0" euler="0 0 0" gravcomp="1">
+                    <inertial pos="1.151691e-03 0.782428e-03 4.798051e-03" mass="0.04" fullinertia="9.935389e-06 10.508003e-06 19.652873e-06 0.0 0.0 0.0" />
+                    <geom type="mesh" name="left_flange_link" mesh="flange_link" material="alloy" contype="1" conaffinity="1" />
+                    <body name="left_gripper_base" pos="0 0 0.0045" euler="0 0 1.5707963" gravcomp="1">
+                      <inertial pos="-0.000183807162235591 8.05033155577911E-05 0.0321436689908876" mass="0.45" fullinertia="0.000466573035886 0.000208671755285 0.000443517627645 0 0 0" />
+                      <geom type="mesh" name="left_gripper_base" mesh="gripper_base" material="graphite" contype="1" conaffinity="1" />
+                      <geom type="cylinder" name="left_band" pos="0 0 0.007" size="0.03 0.0045" material="left_id" contype="0" conaffinity="0" mass="0" />
+                      <site name="left_tcp" pos="0 0 .128" quat="0 1 0 0" size=".001" rgba="0 0 0 0" />
+                      <camera name="left_wrist" pos="-.090 0 .024" xyaxes="0 1 0 .104 0 -.090" fovy="64" />
+                      <body name="left_gripper_link1" pos="0 0 0.138" euler="1.5707963 0 0" gravcomp="1">
+                        <inertial pos="0.00065123185041968 -0.0491929869131989 0.00972258769184025" mass="0.025" fullinertia="1.0831334372e-05 5.43941050918e-06 1.41828415054e-05 3.32108655243e-07 -5.17776964242e-08 1.75746071559e-06" />
+                        <joint name="left_gripper_joint1" range="0 0.05" axis="0 0 1" type="slide" armature=".015" />
+                        <geom type="mesh" name="left_gripper_link1" mesh="gripper_link1" material="graphite" contype="0" conaffinity="0" />
+                        <geom type="box" name="left_pad1" pos="0 -.010 .004" size=".012 .010 .004" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                        <geom type="box" name="left_shank1" pos="0 -.048 .012" size=".019 .028 .010" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                      </body>
+                      <body name="left_gripper_link2" pos="0 0 0.138" euler="1.5707963 0 -3.1415926" gravcomp="1">
+                        <inertial pos="0.00065123185041968 -0.0491929869131989 0.00972258769184025" mass="0.025" fullinertia="1.0831334372e-05 5.43941050918e-06 1.41828415054e-05 3.32108655243e-07 -5.17776964242e-08 1.75746071559e-06" />
+                        <joint name="left_gripper_joint2" range="-0.05 0" axis="0 0 -1" type="slide" armature=".015" />
+                        <geom type="mesh" name="left_gripper_link2" mesh="gripper_link2" material="graphite" contype="0" conaffinity="0" />
+                        <geom type="box" name="left_pad2" pos="0 -.010 .004" size=".012 .010 .004" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                        <geom type="box" name="left_shank2" pos="0 -.048 .012" size=".019 .028 .010" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <geom name="right_riser" type="cylinder" pos="0.24 -0.17 0.075" size=".063 0.075" material="extrusion" />
+    <body name="right_base_link" pos="0.24 -0.17 0.15" euler="0 0 2.35" gravcomp="1">
+      <inertial pos="-0.00473641164191482 2.56829134630247E-05 0.041451518036016" mass="1.02" fullinertia="0.00267433 0.00282612 0.00089624 -0.00000073 -0.00017389 0.0000004" />
+      <geom type="mesh" name="right_base_link" mesh="base_link" material="graphite" contype="1" conaffinity="1" />
+      <body name="right_link1" pos="0 0 0.123" euler="0 0 3.1415926" gravcomp="1">
+        <inertial pos="0.00053 -0.00039 -0.00315" mass="0.71" fullinertia="0.00050027 0.00040879 0.00045802 0.00000078 0.00000626 0.00000462" />
+        <joint name="right_joint1" range="-2.6179938 2.6179938" axis="0 0 1" type="hinge" armature=".045" />
+        <geom type="mesh" name="right_link1" mesh="link1" material="graphite" contype="1" conaffinity="1" />
+        <body name="right_link2" pos="0 0 0" euler="-1.5707963 -3.005806 -3.1415926" gravcomp="1">
+          <inertial pos="0.21856 -0.00859 0.00227" mass="1.16" fullinertia="0.00111915 0.06763251 0.067559 0.00182916 0.00019233 0.00000767" />
+          <joint name="right_joint2" range="0 3.1415926" axis="0 0 1" type="hinge" armature=".045" />
+          <geom type="mesh" name="right_link2" mesh="link2" material="alloy" contype="1" conaffinity="1" />
+          <body name="right_link3" pos="0.28503 0 0" euler="0 0 2.8380798" gravcomp="1">
+            <inertial pos="0.2014 -0.00418 -0.00141" mass="0.67" fullinertia="0.00033471 0.03360411 0.03356941 0.00026891 0.00013918 0.00000052" />
+            <joint name="right_joint3" range="-2.9670597 0" axis="0 0 1" type="hinge" armature=".045" />
+            <geom type="mesh" name="right_link3" mesh="link3" material="alloy" contype="1" conaffinity="1" />
+            <body name="right_link4" pos="0.27364 0 0" euler="0 0 0.0806342" gravcomp="1">
+              <inertial pos="0.059 -0.05831 0.002" mass="0.39" fullinertia="0.00120173 0.00209324 0.00307814 0.00138165 0.00001187 0.00000217" />
+              <joint name="right_joint4" range="-1.553343 1.553343" axis="0 0 1" type="hinge" armature=".045" />
+              <geom type="mesh" name="right_link4" mesh="link4" material="graphite" contype="1" conaffinity="1" />
+              <body name="right_link5" pos="0.07466 0 0" euler="-1.5707963 1.5707963 0" gravcomp="1">
+                <inertial pos="0.00005 -0.01282 -0.00429" mass="0.35" fullinertia="0.00022660 0.00017740 0.00019425 0.00000019 0.00000005 0.00000085" />
+                <joint name="right_joint5" range="-1.553343 1.553343" axis="0 0 1" type="hinge" armature=".045" />
+                <geom type="mesh" name="right_link5" mesh="link5" material="graphite" contype="1" conaffinity="1" />
+                <body name="right_link6" pos="0 -0.035 0" euler="1.5707963 0 0" gravcomp="1">
+                  <inertial pos="0.00134940815 0 -0.00344975303" mass="0.01655408133" fullinertia="1.52476803967e-6 1.51721319881e-6 2.84541364481e-6 0 1.0017156778e-7 0" />
+                  <joint name="right_joint6" range="-2.9670597 2.9670597" axis="0 0 1" type="hinge" armature=".045" />
+                  <geom type="mesh" name="right_link6" mesh="link6" material="alloy" contype="1" conaffinity="1" />
+                  <body name="right_flange_link" pos="0 0 0" euler="0 0 0" gravcomp="1">
+                    <inertial pos="1.151691e-03 0.782428e-03 4.798051e-03" mass="0.04" fullinertia="9.935389e-06 10.508003e-06 19.652873e-06 0.0 0.0 0.0" />
+                    <geom type="mesh" name="right_flange_link" mesh="flange_link" material="alloy" contype="1" conaffinity="1" />
+                    <body name="right_gripper_base" pos="0 0 0.0045" euler="0 0 1.5707963" gravcomp="1">
+                      <inertial pos="-0.000183807162235591 8.05033155577911E-05 0.0321436689908876" mass="0.45" fullinertia="0.000466573035886 0.000208671755285 0.000443517627645 0 0 0" />
+                      <geom type="mesh" name="right_gripper_base" mesh="gripper_base" material="graphite" contype="1" conaffinity="1" />
+                      <geom type="cylinder" name="right_band" pos="0 0 0.007" size="0.03 0.0045" material="right_id" contype="0" conaffinity="0" mass="0" />
+                      <site name="right_tcp" pos="0 0 .128" quat="0 1 0 0" size=".001" rgba="0 0 0 0" />
+                      <camera name="right_wrist" pos="-.090 0 .024" xyaxes="0 1 0 .104 0 -.090" fovy="64" />
+                      <body name="right_gripper_link1" pos="0 0 0.138" euler="1.5707963 0 0" gravcomp="1">
+                        <inertial pos="0.00065123185041968 -0.0491929869131989 0.00972258769184025" mass="0.025" fullinertia="1.0831334372e-05 5.43941050918e-06 1.41828415054e-05 3.32108655243e-07 -5.17776964242e-08 1.75746071559e-06" />
+                        <joint name="right_gripper_joint1" range="0 0.05" axis="0 0 1" type="slide" armature=".015" />
+                        <geom type="mesh" name="right_gripper_link1" mesh="gripper_link1" material="graphite" contype="0" conaffinity="0" />
+                        <geom type="box" name="right_pad1" pos="0 -.010 .004" size=".012 .010 .004" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                        <geom type="box" name="right_shank1" pos="0 -.048 .012" size=".019 .028 .010" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                      </body>
+                      <body name="right_gripper_link2" pos="0 0 0.138" euler="1.5707963 0 -3.1415926" gravcomp="1">
+                        <inertial pos="0.00065123185041968 -0.0491929869131989 0.00972258769184025" mass="0.025" fullinertia="1.0831334372e-05 5.43941050918e-06 1.41828415054e-05 3.32108655243e-07 -5.17776964242e-08 1.75746071559e-06" />
+                        <joint name="right_gripper_joint2" range="-0.05 0" axis="0 0 -1" type="slide" armature=".015" />
+                        <geom type="mesh" name="right_gripper_link2" mesh="gripper_link2" material="graphite" contype="0" conaffinity="0" />
+                        <geom type="box" name="right_pad2" pos="0 -.010 .004" size=".012 .010 .004" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                        <geom type="box" name="right_shank2" pos="0 -.048 .012" size=".019 .028 .010" rgba="0 0 0 0" friction="1.2 .01 .002" condim="4" solref=".005 1" solimp=".94 .99 .001" />
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="cube" pos="0 .1 0.02">
+      <freejoint name="object" />
+      <geom name="orange" type="box" size="0.02 0.02 0.02" material="orange" mass=".045" friction=".65 .003 .0001" solref=".005 .85" />
+    </body>
+    <body name="bin" pos="0 -.1 0">
+      <freejoint name="bin_joint" />
+      <geom name="floor" pos="0 0 .003" size="0.08299999999999999 0.08299999999999999 .003" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
+      <geom pos="-0.079 0 0.028999999999999998" size=".004 0.08299999999999999 0.023" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
+      <geom pos="0 -0.079 0.028999999999999998" size="0.075 .004 0.023" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
+      <geom pos="0.079 0 0.028999999999999998" size=".004 0.08299999999999999 0.023" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
+      <geom pos="0 0.079 0.028999999999999998" size="0.075 .004 0.023" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="left_base_link" body2="left_link1" />
+    <exclude body1="left_base_link" body2="left_link2" />
+    <exclude body1="left_link1" body2="left_link2" />
+    <exclude body1="left_link1" body2="left_link3" />
+    <exclude body1="left_link2" body2="left_link3" />
+    <exclude body1="left_link2" body2="left_link4" />
+    <exclude body1="left_link3" body2="left_link4" />
+    <exclude body1="left_link3" body2="left_link5" />
+    <exclude body1="left_link4" body2="left_link5" />
+    <exclude body1="left_link4" body2="left_link6" />
+    <exclude body1="left_link5" body2="left_link6" />
+    <exclude body1="left_link5" body2="left_flange_link" />
+    <exclude body1="left_link5" body2="left_gripper_base" />
+    <exclude body1="left_link5" body2="left_gripper_link1" />
+    <exclude body1="left_link5" body2="left_gripper_link2" />
+    <exclude body1="left_link6" body2="left_gripper_base" />
+    <exclude body1="left_link6" body2="left_gripper_link1" />
+    <exclude body1="left_link6" body2="left_gripper_link2" />
+    <exclude body1="left_gripper_base" body2="left_gripper_link1" />
+    <exclude body1="left_gripper_base" body2="left_gripper_link2" />
+    <exclude body1="left_gripper_link1" body2="left_gripper_link2" />
+    <exclude body1="right_base_link" body2="right_link1" />
+    <exclude body1="right_base_link" body2="right_link2" />
+    <exclude body1="right_link1" body2="right_link2" />
+    <exclude body1="right_link1" body2="right_link3" />
+    <exclude body1="right_link2" body2="right_link3" />
+    <exclude body1="right_link2" body2="right_link4" />
+    <exclude body1="right_link3" body2="right_link4" />
+    <exclude body1="right_link3" body2="right_link5" />
+    <exclude body1="right_link4" body2="right_link5" />
+    <exclude body1="right_link4" body2="right_link6" />
+    <exclude body1="right_link5" body2="right_link6" />
+    <exclude body1="right_link5" body2="right_flange_link" />
+    <exclude body1="right_link5" body2="right_gripper_base" />
+    <exclude body1="right_link5" body2="right_gripper_link1" />
+    <exclude body1="right_link5" body2="right_gripper_link2" />
+    <exclude body1="right_link6" body2="right_gripper_base" />
+    <exclude body1="right_link6" body2="right_gripper_link1" />
+    <exclude body1="right_link6" body2="right_gripper_link2" />
+    <exclude body1="right_gripper_base" body2="right_gripper_link1" />
+    <exclude body1="right_gripper_base" body2="right_gripper_link2" />
+    <exclude body1="right_gripper_link1" body2="right_gripper_link2" />
+  </contact>
+  <equality>
+    <joint joint1="left_gripper_joint1" joint2="left_gripper_joint2" polycoef="0 -1 0 0 0" solref=".003 1" />
+    <joint joint1="right_gripper_joint1" joint2="right_gripper_joint2" polycoef="0 -1 0 0 0" solref=".003 1" />
+  </equality>
+  <actuator>
+    <position joint="left_joint1" name="left_joint1" ctrlrange="-2.6179938 2.6179938" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_joint2" name="left_joint2" ctrlrange="0 3.1415926" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_joint3" name="left_joint3" ctrlrange="-2.9670597 0" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_joint4" name="left_joint4" ctrlrange="-1.553343 1.553343" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_joint5" name="left_joint5" ctrlrange="-1.553343 1.553343" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_joint6" name="left_joint6" ctrlrange="-2.9670597 2.9670597" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="left_gripper_joint1" name="left_gripper_joint1" ctrlrange="0 0.05" kp="2200" kv="18" forcerange="-10 10" />
+    <position joint="left_gripper_joint2" name="left_gripper_joint2" ctrlrange="-0.05 0" kp="2200" kv="18" forcerange="-10 10" />
+    <position joint="right_joint1" name="right_joint1" ctrlrange="-2.6179938 2.6179938" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_joint2" name="right_joint2" ctrlrange="0 3.1415926" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_joint3" name="right_joint3" ctrlrange="-2.9670597 0" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_joint4" name="right_joint4" ctrlrange="-1.553343 1.553343" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_joint5" name="right_joint5" ctrlrange="-1.553343 1.553343" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_joint6" name="right_joint6" ctrlrange="-2.9670597 2.9670597" kp="4000" kv="62" forcerange="-100 100" />
+    <position joint="right_gripper_joint1" name="right_gripper_joint1" ctrlrange="0 0.05" kp="2200" kv="18" forcerange="-10 10" />
+    <position joint="right_gripper_joint2" name="right_gripper_joint2" ctrlrange="-0.05 0" kp="2200" kv="18" forcerange="-10 10" />
+  </actuator>
+  <keyframe>
+    <key name="single_pick_place" qpos="-0.5077952789359635 1.6248985767342934 -0.6858711549451852 0.718861585714333 4.903848727549128e-07 0.28379771606873766 0.05 -0.05 1.010258514732874 1.966178214757463 -1.1891766660097915 0.8808868046524776 -6.835410233650411e-07 0.21866519511215637 0.05 -0.05 0.0 0.1 0.02 1.0 0.0 0.0 0.0 0.0 -0.1 0.0 1.0 0.0 0.0 0.0" ctrl="-0.5077952789359635 1.6248985767342934 -0.6858711549451852 0.718861585714333 4.903848727549128e-07 0.28379771606873766 0.05 -0.05 1.010258514732874 1.966178214757463 -1.1891766660097915 0.8808868046524776 -6.835410233650411e-07 0.21866519511215637 0.05 -0.05" />
+    <key name="bimanual_handover" qpos="-0.9159395187049415 1.6002395319622866 -0.654865074550873 0.7125143657726709 1.1746344152127253e-06 -0.12434601991559052 0.05 -0.05 0.9159395082672285 1.600239531962076 -0.654865074551155 0.7125143657732309 -1.1741411256592672e-06 0.12434607032206338 0.05 -0.05 0.0 0.2 0.02 1.0 0.0 0.0 0.0 0.0 -0.2 0.0 1.0 0.0 0.0 0.0" ctrl="-0.9159395187049415 1.6002395319622866 -0.654865074550873 0.7125143657726709 1.1746344152127253e-06 -0.12434601991559052 0.05 -0.05 0.9159395082672285 1.600239531962076 -0.654865074551155 0.7125143657732309 -1.1741411256592672e-06 0.12434607032206338 0.05 -0.05" />
+  </keyframe>
+</mujoco>

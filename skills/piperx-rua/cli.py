@@ -1,0 +1,117 @@
+"""Piper X RUA client: one loopback request, one UTF-8 JSON result, no retries."""
+import argparse
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+import sys
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def request():
+    parser = Parser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('state')
+    commands.add_parser('look', help='idle check + head grid and side image, one request')
+    commands.add_parser('estop')
+    commands.add_parser('reset').add_argument('--scene')
+    commands.add_parser('observe').add_argument('--grid', action='store_true')
+    pixel = commands.add_parser('pixel2world')
+    pixel.add_argument('--cam', dest='cam_id', required=True)
+    pixel.add_argument('--frame-id')
+    pixel.add_argument('--patch-radius', type=int, default=2)
+    for axis in 'uv':
+        pixel.add_argument('--'+axis, type=int, required=True)
+    for command in ('check', 'move-traj', 'move-arc', 'gripper'):
+        sub = commands.add_parser(command)
+        sub.add_argument('--arm', choices=['left', 'right'], required=True)
+        if command in ('check', 'move-traj'):
+            sub.add_argument('--waypoints', type=json.loads, required=True)
+        if command.startswith('move-'):
+            sub.add_argument('--duration', dest='duration_s', type=float)
+        if command == 'move-traj':
+            sub.add_argument('--max-speed', dest='max_speed_mps', type=float, default=.25)
+        if command == 'move-arc':
+            for axis in 'xyz':
+                sub.add_argument('--'+axis, type=float, required=True)
+            sub.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
+            sub.add_argument('--rpy', dest='target_rpy_deg', type=float, nargs=3)
+        if command == 'gripper':
+            sub.add_argument('--action', choices=['open', 'close', 'set'], required=True)
+            sub.add_argument('--opening', dest='opening_mm', type=float)
+    sequence = commands.add_parser('sequence')
+    sequence.add_argument('--arm', choices=['left', 'right'], required=True)
+    sequence.add_argument('--actions', type=json.loads, required=True)
+    for name in ('plan-grasp', 'pick-place', 'tidy-item'):
+        skill = commands.add_parser(name)
+        if name == 'tidy-item':
+            skill.add_argument('--arm', choices=['auto', 'left', 'right'], default='auto')
+        else:
+            skill.add_argument('--arm', choices=['left', 'right'], required=True)
+        skill.add_argument('--frame-id', required=name != 'pick-place')
+        source = skill.add_mutually_exclusive_group(required=True)
+        source.add_argument('--target', dest='target_uv', type=int, nargs=2)
+        skill.add_argument('--part', dest='grasp_part', choices=['auto', 'body', 'handle'], default='auto')
+        skill.add_argument('--strategy', choices=['auto', 'top', 'tilted', 'side'], default='auto')
+        if name == 'pick-place':
+            source.add_argument('--object', dest='target', choices=['blue_mug', 'orange_cube'])
+        if name in ('pick-place', 'tidy-item'):
+            skill.add_argument('--destination', dest='destination_uv', type=int, nargs=2,
+                               required=name == 'tidy-item')
+            skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
+            skill.add_argument('--no-home', dest='return_home', action='store_false')
+            skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
+    args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
+    cmd = args.pop('command')
+    if cmd == 'pick-place':
+        if 'target' in args:
+            if 'destination_uv' in args or 'frame_id' in args:
+                raise ValueError('--object uses a fresh image and storage box, not pixel arguments')
+            args['destination'] = 'storage_box'
+        elif 'frame_id' not in args or 'destination_uv' not in args:
+            raise ValueError('--target requires --frame-id and --destination')
+    if cmd == 'move-arc':
+        args['target_xyz_mm'] = [args.pop(a) for a in 'xyz']
+    if cmd == 'estop':
+        args['active'] = True
+    route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
+             'sequence': 'execute_sequence',
+             'move-arc': 'move_arc', 'move-traj': 'move_trajectory', 'check': 'check_reachability',
+             'pixel2world': 'pixel_to_3d'}.get(cmd, cmd)
+    if cmd == 'observe':
+        route += '?overlay_grid=' + str(args.pop('grid')).lower()
+    method = 'GET' if cmd in ('observe', 'state', 'look') else 'POST'
+    body = json.dumps(args, allow_nan=False) if method == 'POST' else None
+    return send(method, route, body, timeout=4 if cmd == 'look' else 150)
+
+
+def send(method, route, body=None, *, timeout):
+    conn = HTTPConnection('127.0.0.1', int(os.environ.get('PIPERX_PORT', '8000')), timeout=timeout)
+    try:
+        conn.request(method, '/api/'+route, body, {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        if response.status != 200:
+            return dict(ok=False, status=response.status, error=result)
+        # Legacy Web clients receive task metadata. Never give a vision agent
+        # simulator-only object poses, completion flags or collision contacts.
+        for payload in (result, result.get('state')):
+            if isinstance(payload, dict):
+                for key in ('objects', 'object_mm', 'task_success', 'in_box'):
+                    payload.pop(key, None)
+        return result
+    finally:
+        conn.close()
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    try:
+        data = request()
+    except (ValueError, OSError, HTTPException) as error:
+        data = dict(ok=False, error=str(error))
+    print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+    sys.exit(0 if data.get('ok', True) and data.get('valid', True) else 1)

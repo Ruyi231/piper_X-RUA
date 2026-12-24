@@ -1,0 +1,367 @@
+"""Run with: python -m uvicorn backend.app:app --host 127.0.0.1 --workers 1 --timeout-graceful-shutdown 4"""
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from functools import partial
+from pathlib import Path
+from threading import Event
+from time import monotonic
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from shared.schemas import (
+    ActionResponse, ActionResult, Camera, EpisodeStart, EpisodeStarted, EpisodeStop,
+    EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
+    RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
+    GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
+    PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
+)
+from .episode_logger import EpisodeLogger
+from .streams import Streams
+
+ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
+SKILLS = {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
+PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
+
+
+def make_backend() -> RobotBackend:
+    name = os.getenv("SIM_BACKEND", "mujoco")
+    if name == "mock":
+        from .mock_backend import MockRobotBackend
+        return MockRobotBackend()
+    if name == "mujoco":
+        from sim.mujoco_backend import MuJoCoBimanualBackend
+        return MuJoCoBimanualBackend()
+    raise ValueError("SIM_BACKEND must be mock or mujoco")
+
+
+class Controller:
+    def __init__(self, driver: RobotBackend, directory: Path):
+        self.driver = driver
+        self.episodes = EpisodeLogger(directory)
+        self.streams = Streams(driver)
+        self.lock = asyncio.Lock()
+        self.cancel = None
+        self.active_task = None
+        self.resetting = False
+        self.sensor_task = None
+        self.sensor_cancel = None
+        self.estop = False
+        self.mode = "manual"
+        self.last_command = None
+        self.last_action = ActionResult()
+        self.last_ms = 0.0
+
+    def state(self) -> State:
+        age = None if self.last_command is None else monotonic() - self.last_command
+        return State(**self.driver.state().model_dump(), control_mode=self.mode,
+                     estop=self.estop, busy=self.lock.locked(), fps=self.streams.fps,
+                     command_age_s=age, last_action=self.last_action, last_step_ms=self.last_ms)
+
+    def finish(self, result, start, entry=None):
+        self.last_ms = round((monotonic() - start) * 1000, 3)
+        fields = result.model_dump()
+        self.last_action = ActionResult(**{k: fields[k] for k in ActionResult.model_fields})
+        state = self.state()
+        if entry is not None:
+            entry.update(**result.model_dump(), step_ms=self.last_ms, after=state.model_dump())
+        if entry is not None and entry['action'] in SKILLS:
+            return SkillResponse(**fields, step_ms=self.last_ms)
+        if entry is not None and entry['action'] in PLANNING:
+            if not isinstance(result, Reachability):
+                fields.update(reachable=False, reason=result.message)
+            return PlanResponse(**fields, step_ms=self.last_ms)
+        return ActionResponse(**fields, step_ms=self.last_ms, state=state)
+
+    async def sensor(self, action, req):
+        # A single read-only job may overlap a move. Never queue stale photos
+        # behind other photos or allow the log to seal an unfinished entry.
+        start = monotonic()
+        entry = self.episodes.begin(action, req, self.mode, self.state())
+        quick = action == 'look'
+        busy = self.sensor_task is not None or self.resetting or (quick and self.lock.locked())
+        if self.estop or busy or not hasattr(self.driver, 'capture_observation'):
+            code = 'ESTOP_ACTIVE' if self.estop else ('BUSY' if busy else 'UNSUPPORTED')
+            return self._sensor_result(entry, start, dict(ok=False, code=code))
+        # A control-ready frame must not straddle a motion. Reserve admission
+        # only for the short exposure/save, never while the agent reads it.
+        if quick:
+            await self.lock.acquire()
+        self.sensor_cancel = Event()
+        self.sensor_task = asyncio.create_task(self._sense(action, req, entry, start, self.sensor_cancel))
+        return await asyncio.shield(self.sensor_task)
+
+    def _sensor_result(self, entry, start, result):
+        elapsed = round((monotonic()-start)*1000, 3)
+        if entry['action'] == 'look':
+            result.update(busy=self.lock.locked() or result['code'] == 'BUSY', estop=self.estop,
+                          control_mode=self.mode, scene=entry['before']['scene'], capture_ms=elapsed)
+        entry.update(**result, step_ms=elapsed, after=self.state().model_dump())
+        return result
+
+    async def _sense(self, action, req, entry, start, cancel):
+        loop = asyncio.get_running_loop()
+        try:
+            if action in ('look', 'observe'):
+                capture = self.driver.capture_observation
+                save = self.driver.save_observation
+                if action == 'look':
+                    save = partial(save, grid_camera='head_overview')
+                    capture = partial(capture, cameras=('head_overview', 'table_side'))
+                frame = await loop.run_in_executor(self.streams.worker, capture)
+                directory = self.episodes.directory.parent / 'observations' / frame[1]['frame_id']
+                payload = await asyncio.to_thread(save, frame, directory, req.overlay_grid)
+                if action == 'look':
+                    head = payload['cameras']['head_overview']
+                    payload = dict(frame_id=payload['frame_id'], head_path=head['rgb_path'],
+                                   grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
+                                   jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
+            else:
+                capture = partial(self.driver.pixel_to_3d, **req.model_dump())
+                payload = await loop.run_in_executor(self.streams.worker, capture)
+            code = payload.pop('code', 'OK')
+            result = dict(ok=code == 'OK', code=code, **payload)
+            if cancel.is_set():
+                result = dict(ok=False, code='ESTOP_ACTIVE')
+        except Exception:
+            logger.exception('RGB-D request failed')
+            result = dict(ok=False, code='SENSOR_ERROR')
+        finally:
+            self.sensor_task = self.sensor_cancel = None
+            if action == 'look':
+                self.lock.release()
+        return self._sensor_result(entry, start, result)
+
+    async def command(self, action, req):
+        start = self.last_command = monotonic()
+        if action == "mode":
+            self.mode = req.control_mode
+            return self.finish(ActionResult(), start)
+        previous_latch = self.estop
+        if action == "estop" and req.active:
+            # A failed snapshot must not prevent latching or signalling the driver.
+            self.estop = True
+            if self.cancel is not None:
+                self.cancel.set()
+            if self.sensor_cancel is not None:
+                self.sensor_cancel.set()
+        before = self.state()
+        before.estop = previous_latch
+        entry = self.episodes.begin(action, req, self.mode, before)
+        if action == "estop":
+            self.estop = req.active
+            return self.finish(ActionResult(), start, entry)
+        if self.estop and action != "reset":
+            return self.finish(ActionResult(ok=False, code="ESTOP_ACTIVE", message="E-stop latched"), start, entry)
+        if self.lock.locked() or (action == 'reset' and self.sensor_task):
+            return self.finish(ActionResult(ok=False, code="BUSY", message="Robot is busy"), start, entry)
+
+        # No suspension between the admission check and uncontended acquisition.
+        await self.lock.acquire()
+        if action == "reset":
+            self.resetting = True
+            req = req.scene or before.scene
+        self.cancel = Event()
+        self.active_task = asyncio.create_task(self._execute(action, req, start, entry, self.cancel))
+        # A disconnected HTTP waiter must not release admission before the driver stops.
+        return await asyncio.shield(self.active_task)
+
+    async def _execute(self, action, req, start, entry, cancel):
+        try:
+            if action == "reset":
+                result = await asyncio.to_thread(self.driver.reset, req)
+                if result.ok and not cancel.is_set():
+                    self.estop = False
+            elif action in SKILLS:
+                result = await self._skill(action, req, cancel)
+            elif action in PLANNING:
+                method = getattr(self.driver, action, None)
+                if method is None:
+                    result = ActionResult(ok=False, code='UNSUPPORTED', message='RUA requires MuJoCo')
+                else:
+                    result = await asyncio.to_thread(method, **req.model_dump(), cancel=cancel)
+            else:
+                method = self.driver.step if action == "step" else self.driver.gripper
+                result = await asyncio.to_thread(method, req, cancel)
+            if cancel.is_set() and result.code != "ESTOP_ACTIVE":
+                result = ActionResult(ok=False, code="ESTOP_ACTIVE", message="Interrupted by E-stop")
+        except Exception as exc:
+            self.estop = True
+            logger.exception("Driver failed during %s; E-stop latched", action)
+            result = ActionResult(ok=False, code="ESTOP_ACTIVE", message=f"Driver error: {exc}")
+        finally:
+            self.cancel = None
+            self.active_task = None
+            self.resetting = False
+            self.lock.release()
+        return self.finish(result, start, entry)
+
+    async def _skill(self, action, req, cancel):
+        if not hasattr(self.driver, 'skill_views'):
+            return SkillResult(ok=False, code='UNSUPPORTED', message='Skills require MuJoCo')
+        from sim.skill_executor import run
+        views = None
+        if action != 'execute_sequence':
+            loop = asyncio.get_running_loop()
+            frame_id = getattr(req, 'frame_id', None)
+            capture = partial(self.driver.skill_views, frame_id, include_rgb=action == 'tidy_item')
+            views = await loop.run_in_executor(self.streams.worker, capture)
+        result = await asyncio.to_thread(run, self.driver, req, cancel, views, action == 'plan_grasp')
+        if action == 'tidy_item' and result.ok and not cancel.is_set():
+            from shared.schemas import SkillProgress
+            from sim.placement_check import verify
+            from sim.perception import save_images
+            self.driver.skill_progress = SkillProgress(arm=result.selected_arm, stage='verify', index=0, count=0)
+            try:
+                after = await loop.run_in_executor(self.streams.worker, self.driver.skill_views, None)
+                folder = self.episodes.directory.parent / 'observations' / uuid4().hex
+                saved = await asyncio.to_thread(save_images, folder, {'head_overview': after[2]}, False)
+                result.verification = dict(confirmed=False, head_path=saved['head_overview']['rgb_path'])
+                verdict = await asyncio.to_thread(verify, views, after,
+                                                  req.target_uv, req.destination_uv)
+                result.verification.update(verdict)
+                if not verdict['confirmed']:
+                    result.ok, result.code, result.message = False, 'PLACEMENT_UNCONFIRMED', verdict['reason']
+            except Exception:
+                logger.exception('Final RGB-D check failed after release')
+                result.ok, result.code, result.message = False, 'SENSOR_ERROR', '动作已完成，验收采集失败，请勿重发'
+            finally:
+                self.driver.skill_progress = None
+        return result
+
+    async def close(self):
+        if self.cancel is not None:
+            self.cancel.set()
+        try:
+            if self.active_task is not None:
+                await self.active_task
+            if self.sensor_task is not None:
+                await self.sensor_task
+            await asyncio.to_thread(self.episodes.save, self.episodes.seal(task_success=self.driver.state().task_success))
+        finally:
+            await self.streams.close()
+
+
+def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app):
+        directory = Path(episode_dir or os.getenv("EPISODE_DIR", ROOT / "logs" / "episodes"))
+        control = Controller(backend if backend is not None else make_backend(), directory)
+        app.state.control = control
+        try:
+            yield
+        finally:
+            await control.close()
+
+    api = FastAPI(lifespan=lifespan)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Do not echo invalid input: NaN/Infinity cannot be serialized in JSON.
+        detail = [{key: error[key] for key in ("loc", "type", "msg")} for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
+
+    @api.get("/api/state")
+    async def state() -> State:
+        return api.state.control.state()
+
+    @api.get('/api/look')
+    async def look():
+        return await api.state.control.sensor('look', ObserveRequest(overlay_grid=True))
+
+    @api.get('/api/observe')
+    async def observe(overlay_grid: bool = True):
+        return await api.state.control.sensor('observe', ObserveRequest(overlay_grid=overlay_grid))
+
+    @api.post('/api/pixel_to_3d')
+    async def pixel_to_3d(req: PixelRequest):
+        return await api.state.control.sensor('pixel_to_3d', req)
+
+    @api.post('/api/check_reachability')
+    async def check(req: CheckRequest) -> PlanResponse:
+        return await api.state.control.command('check_reachability', req)
+
+    @api.post('/api/move_trajectory')
+    async def trajectory(req: TrajectoryRequest) -> PlanResponse:
+        return await api.state.control.command('move_trajectory', req)
+
+    @api.post('/api/move_arc')
+    async def arc(req: ArcRequest) -> PlanResponse:
+        return await api.state.control.command('move_arc', req)
+
+    @api.post('/api/plan_grasp')
+    async def plan_grasp(req: GraspRequest) -> SkillResponse:
+        return await api.state.control.command('plan_grasp', req)
+
+    @api.post('/api/pick_and_place')
+    async def pick_and_place(req: PickRequest | NamedPickRequest) -> SkillResponse:
+        return await api.state.control.command('pick_and_place', req)
+
+    @api.post('/api/tidy_item')
+    async def tidy_item(req: TidyRequest) -> SkillResponse:
+        return await api.state.control.command('tidy_item', req)
+
+    @api.post('/api/execute_sequence')
+    async def execute_sequence(req: SequenceRequest) -> SkillResponse:
+        return await api.state.control.command('execute_sequence', req)
+
+    @api.post("/api/step")
+    async def step(req: StepRequest) -> ActionResponse:
+        return await api.state.control.command("step", req)
+
+    @api.post("/api/gripper")
+    async def gripper(req: GripperRequest) -> ActionResponse:
+        return await api.state.control.command("gripper", req)
+
+    @api.post("/api/reset")
+    async def reset(req: ResetRequest = ResetRequest()) -> ActionResponse:
+        return await api.state.control.command("reset", req)
+
+    @api.post("/api/estop")
+    async def estop(req: EstopRequest) -> ActionResponse:
+        return await api.state.control.command("estop", req)
+
+    @api.post("/api/mode")
+    async def mode(req: ModeRequest) -> ActionResponse:
+        return await api.state.control.command("mode", req)
+
+    @api.post("/api/episode/start")
+    async def start(req: EpisodeStart) -> EpisodeStarted:
+        control = api.state.control
+        log = control.episodes
+        if control.lock.locked() or control.sensor_task or (log.current and not log.current["automatic"]):
+            raise HTTPException(409, "Busy or episode already started")
+        previous = log.seal(task_success=control.driver.state().task_success)
+        episode_id = log.start(req)
+        if previous:
+            await asyncio.to_thread(log.save, previous)
+        return EpisodeStarted(episode_id=episode_id)
+
+    @api.post("/api/episode/stop")
+    async def stop(req: EpisodeStop) -> EpisodeSummary:
+        control = api.state.control
+        log = control.episodes
+        if control.lock.locked() or control.sensor_task or not log.current or log.current["automatic"]:
+            raise HTTPException(409, "Busy or no explicit episode")
+        episode = log.seal(req)
+        await asyncio.to_thread(log.save, episode)
+        return EpisodeSummary(**episode["summary"])
+
+    @api.get("/api/stream/{cam_id}")
+    async def stream(cam_id: Camera):
+        return StreamingResponse(api.state.control.streams.frames(cam_id),
+                                 media_type="multipart/x-mixed-replace; boundary=frame",
+                                 headers={"Cache-Control": "no-store"})
+
+    # Register last so the static mount cannot shadow the API.
+    api.mount("/", StaticFiles(directory=ROOT / "frontend", html=True, check_dir=False))
+    return api
+
+
+app = create_app()

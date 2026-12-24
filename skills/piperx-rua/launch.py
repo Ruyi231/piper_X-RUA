@@ -1,0 +1,35 @@
+"""Optional interactive Codex CLI: pre-attach a fresh photo for robot tasks."""
+import argparse
+import shutil
+import subprocess
+import sys
+
+from prefetch import ROOT, look, matches
+
+
+def command(executable, mode, prompt):
+    args = [executable, '-C', str(ROOT), '-c', 'model_reasoning_effort=' + ('low' if mode == 'robot' else 'high')]
+    if mode == 'robot':
+        if not matches(prompt):
+            raise ValueError('请使用简短明确的仿真观察或抓放指令。急停请直接按 ESC 或运行 cli.py estop。')
+        frame = look()
+        if frame['code'] != 'OK':
+            raise ValueError('RUA: ' + frame['code'])
+        args.extend(['-i', frame['grid_path'], '-i', frame['head_path'], '-i', frame['side_path']])
+        prompt = f"[RUA_FRAME {frame['frame_id']}] 已检查空闲及急停，附头部网格、原图、侧图。按 $piperx-rua 使用本帧。\n{prompt}"
+    return [*args, '--', prompt]
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', choices=('robot', 'dev'))
+    parser.add_argument('prompt')
+    options = parser.parse_args()
+    executable = shutil.which('codex.exe')
+    if not executable:
+        sys.exit('codex.exe not found on PATH')
+    try:
+        args = command(executable, options.mode, options.prompt)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    sys.exit(subprocess.call(args, cwd=ROOT))

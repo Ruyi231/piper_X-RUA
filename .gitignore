@@ -1,0 +1,7 @@
+.venv/
+.tmp/
+__pycache__/
+.pytest_cache/
+logs/
+MUJOCO_LOG.TXT
+node_modules/

@@ -1,0 +1,78 @@
+<mujoco model="teal_bowl">
+  <asset>
+    <texture type="2d" name="teal_bowl" file="texture.png" />
+    <material name="teal_bowl" texture="teal_bowl" specular=".22" shininess=".28" />
+    <mesh name="teal_bowl_model" file="model.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_0" file="model_collision_0.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_1" file="model_collision_1.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_2" file="model_collision_2.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_3" file="model_collision_3.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_4" file="model_collision_4.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_5" file="model_collision_5.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_6" file="model_collision_6.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_7" file="model_collision_7.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_8" file="model_collision_8.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_9" file="model_collision_9.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_10" file="model_collision_10.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_11" file="model_collision_11.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_12" file="model_collision_12.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_13" file="model_collision_13.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_14" file="model_collision_14.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_15" file="model_collision_15.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_16" file="model_collision_16.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_17" file="model_collision_17.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_18" file="model_collision_18.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_19" file="model_collision_19.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_20" file="model_collision_20.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_21" file="model_collision_21.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_22" file="model_collision_22.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_23" file="model_collision_23.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_24" file="model_collision_24.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_25" file="model_collision_25.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_26" file="model_collision_26.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_27" file="model_collision_27.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_28" file="model_collision_28.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_29" file="model_collision_29.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_30" file="model_collision_30.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+    <mesh name="teal_bowl_model_collision_31" file="model_collision_31.obj" scale="0.470675037 0.470675037 0.470675037" inertia="convex" />
+  </asset>
+  <worldbody>
+    <body name="teal_bowl" pos="0 0 0.02143087755">
+      <freejoint name="teal_bowl_free" />
+      <inertial pos="0 0 0" mass="0.09" diaginertia="5.239677008e-05 5.222245736e-05 8.196568729e-05" />
+      <geom name="teal_bowl_model" type="mesh" mesh="teal_bowl_model" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" material="teal_bowl" contype="0" conaffinity="0" group="2" />
+      <geom name="teal_bowl_model_collision_0" type="mesh" mesh="teal_bowl_model_collision_0" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_1" type="mesh" mesh="teal_bowl_model_collision_1" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_2" type="mesh" mesh="teal_bowl_model_collision_2" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_3" type="mesh" mesh="teal_bowl_model_collision_3" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_4" type="mesh" mesh="teal_bowl_model_collision_4" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_5" type="mesh" mesh="teal_bowl_model_collision_5" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_6" type="mesh" mesh="teal_bowl_model_collision_6" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_7" type="mesh" mesh="teal_bowl_model_collision_7" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_8" type="mesh" mesh="teal_bowl_model_collision_8" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_9" type="mesh" mesh="teal_bowl_model_collision_9" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_10" type="mesh" mesh="teal_bowl_model_collision_10" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_11" type="mesh" mesh="teal_bowl_model_collision_11" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_12" type="mesh" mesh="teal_bowl_model_collision_12" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_13" type="mesh" mesh="teal_bowl_model_collision_13" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_14" type="mesh" mesh="teal_bowl_model_collision_14" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_15" type="mesh" mesh="teal_bowl_model_collision_15" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_16" type="mesh" mesh="teal_bowl_model_collision_16" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_17" type="mesh" mesh="teal_bowl_model_collision_17" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_18" type="mesh" mesh="teal_bowl_model_collision_18" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_19" type="mesh" mesh="teal_bowl_model_collision_19" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_20" type="mesh" mesh="teal_bowl_model_collision_20" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_21" type="mesh" mesh="teal_bowl_model_collision_21" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_22" type="mesh" mesh="teal_bowl_model_collision_22" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_23" type="mesh" mesh="teal_bowl_model_collision_23" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_24" type="mesh" mesh="teal_bowl_model_collision_24" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_25" type="mesh" mesh="teal_bowl_model_collision_25" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_26" type="mesh" mesh="teal_bowl_model_collision_26" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_27" type="mesh" mesh="teal_bowl_model_collision_27" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_28" type="mesh" mesh="teal_bowl_model_collision_28" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_29" type="mesh" mesh="teal_bowl_model_collision_29" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_30" type="mesh" mesh="teal_bowl_model_collision_30" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+      <geom name="teal_bowl_model_collision_31" type="mesh" mesh="teal_bowl_model_collision_31" pos="1.623828878e-05 8.236813148e-06 -0.01944311511" quat="1 0 0 0" group="3" rgba="0 0 0 0" condim="4" friction="1.0 0.01 0.002" />
+    </body>
+  </worldbody>
+</mujoco>

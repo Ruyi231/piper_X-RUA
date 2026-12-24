@@ -1,0 +1,495 @@
+"""Real-time MuJoCo driver. Only the physics thread advances the live scene."""
+from copy import copy
+from dataclasses import dataclass, field
+from threading import Event, Lock, Thread
+from uuid import uuid4
+from time import perf_counter, sleep
+
+import mujoco as mj
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from shared.objects import GSO_LAYOUTS
+from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
+                            GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
+                            StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
+from . import perception, trajectory_planner
+from .camera_renderer import CameraRenderer, camera_views
+from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
+from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
+                     reject, separation_error, unsafe, workspace)
+from .scene_builder import ARMS, BIN_HALF, RIM, load_scene
+
+
+def _arm_state(data, arm):
+    xyz, rot = pose(data, arm)
+    width = data.joint(arm+'_gripper_joint1').qpos[0] - data.joint(arm+'_gripper_joint2').qpos[0]
+    return ArmState(xyz_mm=xyz*1000, rpy_deg=rot.as_euler('xyz', degrees=True),
+                    jaw_mm=np.clip(width*1000, 0, 100))
+
+
+def _stopped():
+    return reject('Motion cancelled', 'ESTOP_ACTIVE')
+
+
+@dataclass
+class _Motion:
+    joints: slice
+    controls: np.ndarray
+    cancel: Event
+    arm: str
+    goal: tuple[np.ndarray, Rotation, bool] | None
+    clamped: bool
+    trajectory: bool = False
+    require_grasp: bool = False
+    missed_contacts: int = 0
+    index: int = 0
+    done: Event = field(default_factory=Event)
+    result: ActionResult | None = None
+
+
+class MuJoCoBimanualBackend(RobotBackend):
+    def __init__(self):
+        self.model = None
+        self._models = {}
+        self._renderer = None
+        self._lock = Lock()
+        self._stop = Event()
+        self._motion = None
+        self._fault = None
+        self.skill_progress = None
+        self.reset('single_pick_place')
+        self._thread = Thread(target=self._run, name='piper-physics', daemon=True)
+        self._thread.start()
+
+    def _snapshot(self):
+        with self._lock:
+            d, scene = copy(self._live), self.scene
+        # mj_step integrates after computing contacts and Cartesian poses.
+        # Synchronize those with qpos on the copy, outside the physics lock.
+        mj.mj_fwdPosition(d.model, d)
+        return d, scene
+
+    @property
+    def data(self):
+        """Independent snapshot for planning, rendering and diagnostics."""
+        return self._snapshot()[0]
+
+    def reset(self, scene: Scene) -> ActionResult:
+        # Compile off-lock. The old scene keeps running until the complete new
+        # model, controller and contact map can be swapped in together.
+        variant = scene if scene in GSO_LAYOUTS else 'classic'
+        if variant not in self._models:
+            self._models[variant] = load_scene(scene)
+        m = self._models[variant]
+        d = mj.MjData(m)
+        mj.mj_resetDataKeyframe(m, d, m.key(scene).id)
+        mj.mj_forward(m, d)
+        changed = self.model is not m
+        if changed:
+            items = GSO_LAYOUTS.get(scene, ('cube',))
+            solvers = {arm: ArmIK(m, arm, d.qpos) for arm in ARMS}
+            allowed = allowed_contacts(m, items)
+            pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
+            targets = {m.body(key).id for key in items}
+        with self._lock:
+            if self._motion is not None:
+                self._finish(_stopped())
+            if changed:
+                self.model, self._ik, self._allowed = m, solvers, allowed
+                self._pads, self._targets = pads, targets
+            self._live, self.scene = d, scene
+            self._frame = None
+            for solver in self._ik.values():
+                solver.posture.set_target(d.qpos)
+                solver.recent = {}
+        return ActionResult()
+
+    def state(self) -> RobotState:
+        d, scene = self._snapshot()
+        m, box = d.model, d.body('bin')
+        items = GSO_LAYOUTS.get(scene) or {'cube': ('橙色积木', 0, 0)}
+        objects = []
+        for key, (label, _, _) in items.items():
+            body = d.body(key)
+            xyz = body.xipos
+            x, y, z = box.xmat.reshape(3, 3).T @ (xyz - box.xpos)
+            inside = abs(x) < BIN_HALF and abs(y) < BIN_HALF and .006 <= z <= RIM
+            contacts = {int(b) for pair in d.contact.geom for a, b in (pair, pair[::-1])
+                        if m.geom_bodyid[a] == body.id} if inside else set()
+            released = (m.geom('floor').id in contacts and
+                        all(m.geom_bodyid[g] == box.id for g in contacts))
+            objects.append(TaskObject(id=key, name=label, xyz_mm=xyz*1000,
+                                      in_box=inside, released_in_box=released))
+        with self._lock:
+            motion = self._motion
+            progress = None
+            if motion and motion.trajectory:
+                progress = TrajectoryProgress(arm=motion.arm, progress=min(1., motion.index/len(motion.controls)),
+                                              duration_s=len(motion.controls)*self.model.opt.timestep)
+        return RobotState(scene=scene, skill=self.skill_progress, trajectory=progress, objects=objects, object_mm=objects[0].xyz_mm,
+                          in_box=any(o.in_box for o in objects),
+                          task_success=any(o.released_in_box for o in objects),
+                          camera_views=camera_views(d), **{a: _arm_state(d, a) for a in ARMS})
+
+    def check_reachability(self, arm, waypoints, *, cancel=None):
+        req = CheckRequest(arm=arm, waypoints=waypoints)
+        return self._plan(req, cancel or Event(), check=True)
+
+    def move_trajectory(self, arm, waypoints, duration_s=None, max_speed_mps=.25, *, cancel=None):
+        req = TrajectoryRequest(arm=arm, waypoints=waypoints, duration_s=duration_s,
+                                max_speed_mps=max_speed_mps)
+        return self._plan(req, cancel or Event())
+
+    def move_arc(self, arm, target_xyz_mm, target_rpy_deg=None, clearance_mm=80., duration_s=None, *, cancel=None):
+        req = ArcRequest(arm=arm, target_xyz_mm=target_xyz_mm, target_rpy_deg=target_rpy_deg,
+                         clearance_mm=clearance_mm, duration_s=duration_s)
+        return self._plan(req, cancel or Event())
+
+    def _plan(self, req, cancel, check=False):
+        with self._lock:
+            live, allowed = self._live, self._allowed
+            if self._motion is not None:
+                return reject('Robot is busy', 'BUSY')
+            data = copy(live)
+            home = self.model.key(self.scene).qpos
+        mj.mj_fwdPosition(data.model, data)
+        arc = isinstance(req, ArcRequest)
+        points = (trajectory_planner.arc_waypoints(pose(data, req.arm)[0], req.target_xyz_mm,
+                                                   req.target_rpy_deg, req.clearance_mm)
+                  if arc else req.waypoints)
+        try:
+            plan = trajectory_planner.plan(data, req.arm, points, home, allowed, cancel, arc=arc,
+                                           duration_s=getattr(req, 'duration_s', None),
+                                           max_speed_mps=getattr(req, 'max_speed_mps', .25))
+        except InterruptedError:
+            return _stopped()
+        if check or not plan.report.ok:
+            return plan.report
+        return self.submit_plan(plan, req.arm, cancel, live)
+
+    def submit_plan(self, plan, arm, cancel, live, require_grasp=False):
+        joints = arm_slice(self.model, arm)
+        if plan.controls.shape[1] == 8:  # synchronized arm + both fingers
+            joints = slice(joints.start, joints.stop+2)
+        motion = _Motion(joints, plan.controls, cancel, arm, plan.goal,
+                         clamped=False, trajectory=True, require_grasp=require_grasp)
+        result = self._submit(motion, plan.report.duration_s, expected=live)
+        return plan.report if result.ok else result
+
+    def step(self, req: StepRequest, cancel: Event) -> ActionResult:
+        if cancel.is_set():
+            return _stopped()
+        translation = req.mode == 'translate'
+        m, arm = self.model, req.arm
+        index = 'xyz'.index(req.axis)
+        if abs(req.delta) > (100 if translation else 15):
+            limit = '100mm' if translation else '15°'
+            return reject(f'{LABEL[arm]} {req.axis.upper()} 单步超出 {limit}', 'STEP_LIMIT')
+        d = self.data
+        xyz, rot = pose(d, arm)
+        other = d.site('right_tcp' if arm == 'left' else 'left_tcp').xpos
+        warning = None
+        if translation:
+            delta, warning = workspace(arm, xyz, index, req.delta/1000, finger_depth(m, d, arm, rot))
+            if warning and not warning.ok:
+                return warning
+        else:
+            delta = np.deg2rad(req.delta)
+        vector = np.eye(3)[index] * delta
+        joints = arm_slice(m, arm)
+        path = [d.qpos[joints].copy()]
+        # Warm-start each <=10 mm / 2 degree knot from the previous solution.
+        count = max(1, int(np.ceil(abs(delta) / (.010 if translation else np.deg2rad(2)))))
+        for knot in range(1, count+1):
+            t = knot/count
+            if cancel.is_set():
+                return _stopped()
+            p = xyz + vector*t if translation else xyz
+            r = rot if translation else Rotation.from_rotvec(vector*t) * rot
+            if error := unsafe(m, d, arm, p, r, other):
+                return error
+            try:
+                result = self._ik[arm].solve(d, p, r, translate=translation, cancel=cancel, final=knot == count)
+            except InterruptedError:
+                return _stopped()
+            if not result.ok:
+                code = 'JOINT_LIMIT' if result.limit_joints else 'IK_UNREACHABLE'
+                names = ', '.join(result.limit_joints) or '无'
+                return reject(f'{LABEL[arm]} 子步 {knot}/{count}，位置误差 '
+                              f'{result.pos_err_mm:.2f}mm，姿态误差 {result.rot_err_deg:.2f}°，触限 {names}',
+                              code, pos_err_mm=result.pos_err_mm, rot_err_deg=result.rot_err_deg,
+                              limit_joints=result.limit_joints)
+            # The relaxed pose, including its finger envelope, must be safe too.
+            if error := unsafe(m, d, arm, d.site(arm+'_tcp').xpos, None, other):
+                return error
+            # FK preflight rejects known obstacles before a motor starts.
+            if error := self._contact_error(d):
+                return error
+            path.append(result.q)
+        outcome = self._execute(arm, joints, np.array(path), cancel, goal=(p, r, translation),
+                                clamped=warning is not None)
+        return warning if outcome.ok and warning else outcome
+
+    def gripper(self, req: GripperRequest, cancel: Event) -> ActionResult:
+        actuator = self.model.actuator(req.arm+'_gripper_joint1').id
+        fingers = slice(actuator, actuator+2)
+        target = np.array([1., -1.]) * (req.target_mm / 2000)
+        if cancel.is_set():
+            return _stopped()
+        d = self.data
+        start = d.qpos[fingers].copy()
+        other = 'right' if req.arm == 'left' else 'left'
+        if error := self.sweep_jaws(d, req, start, target, fingers, other):
+            return error
+        return self._execute(req.arm, fingers, np.array([start, target]), cancel)
+
+    def sweep_jaws(self, d, req, start, target, fingers, other):
+        # Sweep the jaws on the private FK copy; never position the live joints.
+        for q in np.linspace(start, target, 11)[1:]:
+            d.qpos[fingers] = q
+            mj.mj_fwdPosition(self.model, d)
+            if error := self._contact_error(d):
+                return error
+            if error := unsafe(self.model, d, req.arm, d.site(req.arm+'_tcp').xpos,
+                               None, d.site(other+'_tcp').xpos):
+                return error
+        return None
+
+    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False):
+        # The service serializes commands. This worker plans controls and sleeps;
+        # the physics thread owns time and applies one setpoint per tick.
+        speed = 5.8 if goal else .53
+        travel = abs(np.diff(path, axis=0)).max() * (len(path)-1)
+        duration = max(.11, 1.875*travel/speed)
+        if goal and goal[2]:
+            # Limit peak speed when carrying a load. A tilted wrist needs a
+            # slower transfer because the load rests on a smaller pad area.
+            with self._lock:
+                if self._grasp_contact(self._live, arm):
+                    upright = goal[1].as_matrix()[2, 2] > .94
+                    duration = max(duration, (.021 if upright else .032) * (len(path)-1))
+        steps = int(np.ceil(duration / self.model.opt.timestep))
+        u = np.arange(1, steps+1) / steps
+        phase = u**3 * (10 - 15*u + 6*u*u) * (len(path)-1)
+        knots = np.arange(len(path))
+        controls = np.stack([np.interp(phase, knots, col) for col in path.T], axis=1)
+        return self._submit(_Motion(joints, controls, cancel, arm, goal, clamped), duration)
+
+    def _submit(self, motion, duration, expected=None):
+        with self._lock:
+            if expected is not None and self._live is not expected:
+                return reject('Scene changed during planning', 'BUSY')
+            if self._fault:
+                raise RuntimeError('Physics thread failed') from self._fault
+            if self._stop.is_set() or motion.cancel.is_set():
+                return _stopped()
+            if self._motion is not None:
+                return reject('Robot is busy', 'BUSY')
+            self._motion = motion
+        if not motion.done.wait(duration + 1.):
+            with self._lock:
+                if self._motion is motion:
+                    self._finish(reject('伺服等待超时', 'TRACKING_ERROR'))
+        return motion.result
+
+    def _finish(self, result):
+        motion = self._motion
+        if not result.ok:
+            # Brake at the measured position. Never undo elapsed time, restore
+            # object coordinates, or release a grasp on the other actuators.
+            self._live.ctrl[motion.joints] = self._live.qpos[motion.joints]
+        self._motion = None
+        motion.result = result
+        motion.done.set()
+
+    def _contact_error(self, d):
+        if d.ncon:
+            pairs = d.contact.geom
+            allowed = self._allowed[pairs[:, 0], pairs[:, 1]]
+            if not allowed.all():
+                return contact_error(self.model, d, pairs[allowed.argmin()])
+        return None
+
+    def _grasp_contact(self, d, arm):
+        # Both jaws must touch the same body, not necessarily the same hull.
+        p, q = self._pads[arm]
+        touching = {p: set(), q: set()}
+        for pair in d.contact.geom:
+            for pad, other in (pair, pair[::-1]):
+                if pad in touching:
+                    touching[pad].add(self.model.geom_bodyid[other])
+        return bool(self._targets & touching[p] & touching[q])
+
+    def _tick(self):
+        d, motion = self._live, self._motion
+        if motion and motion.cancel.is_set():
+            self._finish(_stopped())
+            motion = None
+        if motion:
+            if motion.index < len(motion.controls):
+                d.ctrl[motion.joints] = motion.controls[motion.index]
+            motion.index += 1
+        mj.mj_step(self.model, d)
+        if motion is None:
+            return
+        if motion.cancel.is_set():
+            return self._finish(_stopped())
+        diff = d.site('left_tcp').xpos - d.site('right_tcp').xpos
+        if diff @ diff < MIN_GAP_SQ:
+            return self._finish(separation_error(np.linalg.norm(diff)))
+        if error := self._contact_error(d):
+            return self._finish(error)
+        if motion.require_grasp:
+            # Allow isolated contact solver flicker; brake after 20 ms without a bilateral grasp.
+            motion.missed_contacts = 0 if self._grasp_contact(d, motion.arm) else motion.missed_contacts+1
+            if motion.missed_contacts >= 10:
+                return self._finish(reject('搬运中失去双指接触', 'GRASP_LOST'))
+        settled = (motion.index - len(motion.controls)) * self.model.opt.timestep
+        # At a workspace stop allow the last microns of servo error to decay.
+        if settled < (.10 if motion.clamped else .03):
+            return
+        # Loaded jaws stop on the object, not at the empty-jaw target.
+        joints = motion.joints
+        speed = np.max(abs(d.qvel[joints]))
+        delta = np.max(abs(d.qpos[joints] - d.ctrl[joints]))
+        if motion.goal:
+            # Under load the drive balances contact forces with a small PD offset.
+            ready = speed < .008 and (delta < .0001 or
+                                      (motion.controls.shape[1] == 6 and self._grasp_contact(d, motion.arm)))
+        else:
+            # Allow <8 microns/tick of pad compliance under bilateral contact.
+            closing = motion.controls[-1, 0] < motion.controls[0, 0]
+            ready = ((speed < .0005 and delta < .000004) or
+                     (closing and speed < .004 and self._grasp_contact(d, motion.arm)))
+        if not ready and settled < .36:
+            return
+        # mj_step reports contacts before integration; sample the final pose too.
+        mj.mj_forward(self.model, d)
+        if error := self._contact_error(d):
+            return self._finish(error)
+        for arm, other in (('left', 'right'), ('right', 'left')):
+            if error := unsafe(self.model, d, arm, d.site(arm+'_tcp').xpos, None,
+                               d.site(other+'_tcp').xpos):
+                return self._finish(error)
+        if motion.goal:
+            arm = motion.arm
+            p, r, translation = motion.goal
+            actual, rot = pose(d, arm)
+            mm = np.linalg.norm(actual-p)*1000
+            deg = np.rad2deg((r*rot.inv()).magnitude())
+            if not within_tolerance(mm, deg, translation) or not ready:
+                return self._finish(reject(f'{LABEL[arm]} 伺服跟踪误差 {mm:.2f}mm / {deg:.2f}°',
+                                           'TRACKING_ERROR', pos_err_mm=mm, rot_err_deg=deg))
+        elif not ready:
+            return self._finish(reject('夹爪未在时限内到位', 'TRACKING_ERROR'))
+        self._finish(ActionResult())
+
+    def _run(self):
+        dt = self.model.opt.timestep
+        deadline = perf_counter()
+        try:
+            while not self._stop.is_set():
+                deadline += dt
+                delay = deadline - perf_counter()
+                if delay > 0:
+                    sleep(delay)
+                elif delay < -.05:
+                    # After system sleep/debugger stops, don't replay an unbounded backlog.
+                    deadline = perf_counter()
+                with self._lock:
+                    if not self._stop.is_set():
+                        self._tick()
+        except Exception as error:
+            with self._lock:
+                self._fault = error
+                if self._motion:
+                    self._finish(reject('物理线程异常', 'TRACKING_ERROR'))
+            raise
+
+    def _graphics(self, snapshot):
+        if self._renderer is not None and self._renderer.gl.model is not snapshot.model:
+            self._renderer.close()
+            self._renderer = None
+        if self._renderer is None:
+            self._renderer = CameraRenderer(snapshot.model)
+        return self._renderer
+
+    def observe(self, save_dir, overlay_grid=True):
+        frame = self.capture_observation()
+        return self.save_observation(frame, save_dir, overlay_grid)
+
+    def capture_observation(self, cameras=CAMERAS):
+        # All GL operations, including depth, share the stream worker. Retain
+        # just one frozen camera snapshot for delayed pixel queries by ID.
+        with self._lock:
+            live = self._live
+            data = copy(live)
+        mj.mj_fwdPosition(data.model, data)
+        gl = self._graphics(data).gl
+        images = {cam: perception.capture(gl, data, cam) for cam in cameras}
+        frame_id = uuid4().hex
+        with self._lock:
+            if live is self._live:
+                self._frame = (frame_id, data)
+        return images, dict(frame_id=frame_id, time_s=data.time,
+                            **{a: _arm_state(data, a).model_dump() for a in ARMS})
+
+    @staticmethod
+    def save_observation(frame, save_dir, overlay_grid, *, grid_camera=None):
+        images, metadata = frame
+        cameras = perception.save_images(save_dir, images, overlay_grid, grid_camera=grid_camera)
+        return dict(**metadata, cameras=cameras)
+
+    def skill_views(self, frame_id, include_rgb=False):
+        # Run only on the GL worker. Compare frozen and fresh geometry in
+        # the skill worker so a delayed command cannot use a moved target.
+        frame = self._frame
+        if frame_id is not None and (not frame or frame[0] != frame_id):
+            return None
+        current = self.data
+        gl = self._graphics(current).gl
+        views = [perception.capture(gl, current, camera, depth=True)
+                 for camera in ('head_overview', 'table_side')]
+        if frame_id is None:
+            views.append(perception.capture(gl, current, 'head_overview'))
+        else:
+            views.append(perception.capture(gl, frame[1], 'head_overview', depth=True))
+            if include_rgb:
+                views.append(perception.capture(gl, current, 'head_overview'))
+        return views
+
+    def pixel_to_3d(self, cam_id, u, v, patch_radius=2, frame_id=None):
+        PixelRequest(cam_id=cam_id, u=u, v=v, patch_radius=patch_radius, frame_id=frame_id)
+        if frame_id is None:
+            data = self.data
+        else:
+            frame = self._frame
+            if not frame or frame[0] != frame_id:
+                return dict(valid=False, code='STALE_FRAME', xyz_mm=None, depth_m=None, height_above_table_mm=None)
+            data = frame[1]
+        depth, params = perception.capture(self._graphics(data).gl, data, cam_id, depth=True)
+        return perception.backproject(depth, params, u, v, patch_radius)
+
+    def stream_image(self, camera):
+        snapshot = self.data
+        return self._graphics(snapshot).image(snapshot, camera, stream=True)
+
+    encode_stream = staticmethod(CameraRenderer.encode)
+
+    def render(self, camera: Camera) -> bytes:
+        snapshot = self.data
+        renderer = self._graphics(snapshot)
+        # Streams paces and shares the latest JPEG. Never hold the physics lock
+        # during GL rendering or JPEG encoding, even with four subscribers.
+        return renderer.render(snapshot, camera)
+
+    def close(self) -> None:
+        self._stop.set()
+        with self._lock:
+            if self._motion:
+                self._finish(_stopped())
+        self._thread.join()
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None

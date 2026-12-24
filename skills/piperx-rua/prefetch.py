@@ -1,0 +1,79 @@
+"""Local Codex UserPromptSubmit: a single simulation photo, never an action."""
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+# Deliberately narrow: explanations, pasted logs, negations and safety commands
+# must not replace the operator's current frame. Unmatched commands use the skill.
+SKIP = re.compile(
+    r'[?？`\n]|不要拍|别拍|不拍|不用拍|不要看|禁止|不执行|不要执行|不要操作|仅讨论|不用执行|请勿|无需|'
+    r'取消|暂停|停止|急停|复位|重置|为什么|如何|怎么|能否|能不能|是否|解释|分析|排查|失败|报错|代码|'
+    r'测试|修复|优化|开发|实现|举例|假如|如果|比如|延迟|耗时|性能|速度|姿态|流程|指令|命令|接口|日志|'
+    r'脚本|文档|文件|目录|\b(?:stop|estop|reset|debug|test|how|why|do not|file|folder|code)\b', re.I)
+START = re.compile(r'^(?:\$piperx-rua\s*|(?:RUA|仿真|机械臂|机器人)[:： ]+)?'
+                   r'(?:请|现在|帮我|麻烦|给我|立即|直接|用[左右]臂|[左右]臂|先|再|\s)*', re.I)
+PHOTO = re.compile(r'^(?:拍照|拍张照|观察(?:一下)?(?:桌面|当前|场景|工作区)|'
+                   r'看(?:一看|看|一下)(?:当前)?(?:桌面|场景|工作区|摄像头)|(?:inspect the table|take a photo)\b)', re.I)
+OBJECT = re.compile(r'杯|罐|盒|方块|积木|小熊|玩具|物品|物体|东西|桌面|桌上|目标|它|箱|盘|球|碗|机械臂|夹爪|'
+                    r'\b(?:mug|cup|can|box|cube|block|bowl|gripper|tray)\b', re.I)
+TASK = re.compile(r'^(?:把|将).{1,38}(?:放|拿|取|抓|移|送|搬|夹|递)|'
+                  r'^(?:抓|夹|拿|拾起|放|搬|移动|取出|整理|递给|从.{1,20}(?:拿|取|抓|夹))|'
+                  r'^(?:pick up|place|move|grab)\b', re.I)
+
+
+def matches(prompt):
+    text = prompt.strip()
+    if not 1 <= len(text) <= 120 or SKIP.search(text) or text.startswith('[RUA_FRAME '):
+        return False
+    text = START.sub('', text, count=1)
+    return bool(PHOTO.match(text) or (TASK.match(text) and OBJECT.search(text)))
+
+
+def look():
+    # Do not inject arbitrary HTTP response text into developer context or
+    # attach arbitrary local files. Only accept this project's expected PNGs.
+    from cli import send
+    from http.client import HTTPException
+    try:
+        result = send('GET', 'look', timeout=3)
+        if result.get('ok') is not True or result.get('busy') is not False or result.get('estop') is not False:
+            code = result.get('code')
+            return {'code': code if code in ('BUSY', 'ESTOP_ACTIVE', 'SENSOR_ERROR', 'UNSUPPORTED') else 'UNAVAILABLE'}
+        uid = result['frame_id']
+        if not re.fullmatch('[a-f0-9]{32}', uid) or result.get('code') != 'OK':
+            raise ValueError
+        frame = dict(code='OK', frame_id=uid, busy=False, estop=False)
+        for key, name in [('grid_path', 'head_overview_grid.png'), ('head_path', 'head_overview.png'),
+                          ('side_path', 'table_side.png')]:
+            path = Path(result[key])
+            if not path.is_absolute() or path.anchor != ROOT.anchor or any(
+                    not re.fullmatch(r'[\w. -]+', part) for part in path.parts[1:]):
+                raise ValueError
+            folder = path.parents[2]
+            if (folder != ROOT / 'logs' and not folder.is_relative_to(ROOT / '.tmp')) or '..' in path.parts:
+                raise ValueError
+            if path != folder / 'observations' / uid / name or path.resolve() != path or not path.is_file():
+                raise ValueError
+            frame[key] = str(path)
+        return frame
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, HTTPException):
+        return {'code': 'UNAVAILABLE'}
+
+
+def main():
+    try:
+        event = json.load(sys.stdin.buffer)
+        if (event.get('hook_event_name') != 'UserPromptSubmit' or event.get('permission_mode') == 'plan'
+                or not matches(event['prompt']) or not Path(event['cwd']).resolve().is_relative_to(ROOT)):
+            return
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return
+    frame = look()
+    text = 'RUA_FRAME ' + json.dumps(frame, ensure_ascii=False, separators=(',', ':'))
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': text}}))
+
+
+if __name__ == '__main__':
+    main()

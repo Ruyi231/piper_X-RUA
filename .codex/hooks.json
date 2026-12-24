@@ -1,0 +1,16 @@
+{
+  "description": "Piper X: one loopback simulation photo for direct robot requests; never moves the arms.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "D:/agent_space/skydive-piperx-sim/.venv/Scripts/python.exe -B -E -s -S -X utf8 D:/agent_space/skydive-piperx-sim/skills/piperx-rua/prefetch.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

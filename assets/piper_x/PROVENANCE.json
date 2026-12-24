@@ -1,0 +1,90 @@
+{
+  "repository": "https://github.com/agilexrobotics/agx_arm_urdf",
+  "commit": "680fa925cd00db7e2628563d2edc5540963045de",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "LICENSE",
+      "local": "LICENSE",
+      "sha256": "247944c63de1573653722ba784f96123da267105b7b48577e0c8826a24b809f6"
+    },
+    {
+      "path": "agx_gripper/meshes/gripper_base.stl",
+      "local": "urdf/gripper_base.stl",
+      "sha256": "0b839dc0bcb7d94e3422c74f6396b54a0441ba4836448ab5586e7f372d1bdbf3"
+    },
+    {
+      "path": "agx_gripper/meshes/gripper_link1.stl",
+      "local": "urdf/gripper_link1.stl",
+      "sha256": "475a7d8db056524d7659fadf5a2c307d62791047b6214d733dfc7846ed1c613d"
+    },
+    {
+      "path": "agx_gripper/meshes/gripper_link2.stl",
+      "local": "urdf/gripper_link2.stl",
+      "sha256": "3f88d534a85e28a33ef7d2061adacbd1d25214aa9325f9e464aad0f9e4b74606"
+    },
+    {
+      "path": "piper_x/meshes/base_link.stl",
+      "local": "urdf/base_link.stl",
+      "sha256": "b732cf8a1f8435f51e3ec860f11189c3ec63744d3df008b7d3e9b6505dfc483d"
+    },
+    {
+      "path": "piper_x/meshes/flange.stl",
+      "local": "urdf/flange.stl",
+      "sha256": "f9ce752f93a6598858a779e3d8755a09e466b588efcffc3a1c3953773753a22b"
+    },
+    {
+      "path": "piper_x/meshes/link1.stl",
+      "local": "urdf/link1.stl",
+      "sha256": "60c53c4d5d20c5b663cc4ced2f5e322d2a857baa6e79cef04a33b5f9f7c1e985"
+    },
+    {
+      "path": "piper_x/meshes/link2.stl",
+      "local": "urdf/link2.stl",
+      "sha256": "0316b881cd0bae6c9f8f794fabdee7fbf041f83f2f75980d34b67555fe8a3561"
+    },
+    {
+      "path": "piper_x/meshes/link3.stl",
+      "local": "urdf/link3.stl",
+      "sha256": "c51994fa4ca6a0577cfc65fe5a666ad47ad6af8dc98fbe81b71c4a7fe8ad09a5"
+    },
+    {
+      "path": "piper_x/meshes/link4.stl",
+      "local": "urdf/link4.stl",
+      "sha256": "10b69bde5305c53fbb4a6dc4e910e8604d54d250a969e6cda8128d8244989831"
+    },
+    {
+      "path": "piper_x/meshes/link5.stl",
+      "local": "urdf/link5.stl",
+      "sha256": "fb7ab27270e6b5fa0b2e6df9fa37722062f4ff397cd4f89883d23551bedd0801"
+    },
+    {
+      "path": "piper_x/meshes/link6.stl",
+      "local": "urdf/link6.stl",
+      "sha256": "8c391520fd963fe4f9b46afcde82ceeab2a93b73c01fc5debe039fe632f597e6"
+    },
+    {
+      "path": "piper_x/urdf/piper_x_description.urdf",
+      "local": "urdf/piper_x_description.urdf",
+      "sha256": "93eb2a84d01df81566a3c1ed275626d93a1c4275564a30c7899a35a672e265bb"
+    },
+    {
+      "path": "piper_x/urdf/piper_x_with_gripper_description.xacro",
+      "local": "urdf/piper_x_with_gripper_description.xacro",
+      "sha256": "88561fe45a3f4e639c7a233b13574d88d7707b545110cb30b983e360cdb57420"
+    }
+  ],
+  "conversion": {
+    "command": "python -m sim.scene_builder",
+    "output": "mjcf/dual.xml",
+    "geometry": "11 official collision STLs (not DAE): voxel surface sampling, closing, marching cubes and quadric simplification to mjcf/<stem>.obj. Preserve each source bounding box; display meshes serve as convex collisions except the fingers, which use pad and shank boxes.",
+    "dynamics": "URDF SI mass, centroid, full inertia, axes and signed ranges. Gravity compensation, servo gains, reflected armature, contact parameters, colors, TCP and cameras are simulation choices, not hardware calibration.",
+    "coupling": "Omit massless gripper command link. The two physical slide joints obey q1 = -q2 by joint equality; symmetric actuator setpoints are +/- half the requested opening.",
+    "scenes": [
+      "single_pick_place",
+      "bimanual_handover"
+    ],
+    "tcp": "128 mm along gripper_base +Z, rotated 180 degrees about local X: TCP +Z points toward wrist, neutral vertical grasp reads RPY 0/0/0.",
+    "studio": "Procedural maple and kraft PNGs from sim/workcell.py, seed 510. Overhead camera horizontally mirrored at JPEG output; camera_views includes this display transform."
+  }
+}

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Piper X 双臂原子能力控制面板</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./panel.css">
+  <script src="./panel.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="robot" viewBox="0 0 24 24"><path d="M2 21h13l-2-4H4zM6 17l-2-6a3 3 0 0 1 1-3l8-5a3 3 0 0 1 4 4l-7 5 2 5M16 8l3 3m-3 4v-3l4-2 2 3-1 2"/><circle cx="7" cy="10" r=".8"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
+    <symbol id="agent" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="4"/><path d="M12 6V2h-2M1 12v3m22-3v3M9 12v2m6-2v2"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/><path fill="currentColor" d="M9 9h6v6H9z"/></symbol>
+    <symbol id="activity" viewBox="0 0 24 24"><path d="M1 12h5l4-9 4 18 4-9h5"/></symbol>
+    <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M12 14l3-4M10 2h4m4 5 2-2"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24"><path d="M2 12h20m-10-10v20M9 5l3-3 3 3m-6 14 3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6m6 4a9 9 0 0 1-16 5l-2-3m0 6v-6h6"/></symbol>
+    <symbol id="grip" viewBox="0 0 24 24"><path d="M8 4H4v16h4M16 4h4v16h-4"/></symbol>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M2 5v14M22 5v14M6 12h12M9 9l-3 3 3 3m6-6 3 3-3 3"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14M1 12h4m-3-3 3 3-3 3m21-3h-4m3-3-3 3 3 3"/></symbol>
+    <symbol id="home" viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v11h-6v-7H9v7H3z"/></symbol>
+    <symbol id="axis" viewBox="0 0 24 24"><path d="M12 2v12L3 19m9-5 9 5M9 5l3-3 3 3M3 15v4h4m10 0h4v-4"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></symbol>
+  </svg>
+  <header>
+    <h1><svg class="logo"><use href="#robot"/></svg>Piper X 双臂原子能力控制面板</h1>
+    <div class="badges">
+      <span id="connection" class="badge"><i></i><span>连接中</span></span>
+      <span class="badge scene"><svg><use href="#layers"/></svg><span id="scene">读取场景</span></span>
+    </div>
+    <div class="metrics">
+      <span title="实时回传帧率"><svg><use href="#activity"/></svg><b id="fps">—</b> Hz</span>
+      <span title="上一步耗时"><svg><use href="#timer"/></svg><b id="latency">—</b> ms</span>
+    </div>
+    <div class="mode" role="group" aria-label="控制方">
+      <button data-mode="manual"><svg><use href="#person"/></svg>人工操作</button>
+      <button data-mode="skydive"><svg><use href="#agent"/></svg>Skydive 式 Agent</button>
+    </div>
+    <button id="estop" aria-keyshortcuts="Escape"><svg><use href="#stop"/></svg><span>急停</span><kbd>ESC</kbd></button>
+  </header>
+  <main>
+    <section id="cameras" aria-label="实时视频"></section>
+    <template id="camera">
+      <figure>
+        <figcaption><b></b><strong></strong><span class="wrist"></span><span class="rate"></span></figcaption>
+        <div class="feed"><img alt=""><span class="placeholder">连接视频中…</span></div>
+      </figure>
+    </template>
+    <template id="triad">
+      <svg class="triad" viewBox="-56 -52 112 104" role="img" aria-label="当前机械臂末端的世界坐标轴投影">
+        <g class="x"><path/><text>+X</text></g>
+        <g class="y"><path/><text>+Y</text></g>
+        <g class="z"><path/><text>+Z</text></g>
+        <circle r="3.5" fill="white" stroke="none"/>
+      </svg>
+    </template>
+    <aside aria-label="双臂控制">
+      <div class="translation block">
+        <div class="arms line">
+          <h2><svg><use href="#robot"/></svg>Arm</h2>
+          <button data-arm="left">Left arm</button><button data-arm="right">Right arm</button>
+        </div>
+        <div class="distance slider">
+          <label for="step">Translation step size</label><output for="step" id="stepValue">40 mm</output>
+          <input type="range" id="step" min="1" max="100" value="40">
+          <div class="three"><button data-step="10">10 mm</button><button data-step="40">40 mm</button><button data-step="80">80 mm</button></div>
+        </div>
+        <h2><svg><use href="#i-move"/></svg>物品 <small id="objects">读取中…</small></h2>
+        <div class="three" id="move"></div>
+        <div class="two">
+          <button data-grip="open"><svg><use href="#open"/></svg>Open grip</button>
+          <button data-grip="close"><svg><use href="#close"/></svg>Close grip</button>
+        </div>
+      </div>
+      <div class="rotation block">
+        <div class="jaw slider">
+          <label for="jaw"><svg><use href="#grip"/></svg>Jaw opening</label><output for="jaw" id="jawValue">— mm</output>
+          <input type="range" id="jaw" min="0" max="100" value="0" disabled>
+        </div>
+        <div class="angles line">
+          <h2>Rotation step size</h2>
+          <button data-angle="1">1°</button><button data-angle="5">5°</button><button data-angle="15">15°</button>
+        </div>
+        <h2><svg><use href="#i-rotate"/></svg>World rotation</h2>
+        <div class="three" id="rotate"></div>
+        <div class="tools three">
+          <button id="reset" title="复位双臂和场景物体"><svg><use href="#home"/></svg>回初始位姿</button>
+          <button id="switch" title="切换并复位任务场景"><svg><use href="#layers"/></svg>切换任务场景</button>
+          <button id="overlay" aria-pressed="true"><svg><use href="#axis"/></svg>坐标浮层<span>开</span></button>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <div id="telemetry" aria-label="双臂遥测，单位毫米"></div>
+    <div class="feedback">
+      <div class="caption">指令反馈 <span id="age"></span></div>
+      <div id="result" role="status">正在连接…</div>
+    </div>
+    <div class="safety">
+      <div class="caption"><svg><use href="#shield"/></svg>平移安全限幅 <span><b id="limit">40</b> / 100 mm</span></div>
+      <meter min="0" max="100" value="40" aria-label="平移步长占单步上限比例"></meter>
+    </div>
+  </footer>
+</body>
+</html>
+

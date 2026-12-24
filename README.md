@@ -1,0 +1,165 @@
+# Piper X 双臂仿真控制面板
+
+本机 Windows 11 仿真服务。使用官方 Piper X 模型，MuJoCo 执行物理步进，FastAPI 在同一端口提供四路 MJPEG 和静态网页。仅绑定回环地址，不连接真机。`Skydive 式 Agent` 用于记录控制方，不会自动启动外部应用或执行动作。
+
+## 启动
+
+```powershell
+cd D:\agent_space\skydive-piperx-sim
+.\run_sim.ps1
+```
+
+浏览器打开 `http://127.0.0.1:8000`。首次加载等待四个画面出现。关闭页面后在终端按 Ctrl+C，自动轮次写入 `logs/episodes/`。端口冲突可用 `-Port 8001`。`-Backend mock` 只用于测试界面；默认 `mujoco`，也可通过 `SIM_BACKEND` 指定。不要启动多个 Uvicorn worker。
+
+- 环境已初始化。重新搭建需 D 盘上的 Python 3.11–3.13 和可执行的 `uv`，启动脚本在缺失 `.venv` 时按 `uv.lock` 创建环境。更新依赖前先执行 `. .\env.ps1`，再执行 `uv sync --locked --no-python-downloads`。
+- 建议在 Windows「设置 → 系统 → 显示 → 图形」中为 `D:\agent_space\skydive-piperx-sim\.venv\Scripts\python.exe` 选择高性能 MX350，重启服务生效。本机验收使用 Intel UHD。仓库、依赖、临时目录、缓存和日志均配置在 D 盘。
+
+![双臂控制面板实测](docs/panel.png)
+
+### 机位和坐标
+
+[头部](docs/cameras/head_overview.jpg) · [台面](docs/cameras/table_side.jpg) · [左腕](docs/cameras/left_wrist.jpg) · [右腕](docs/cameras/right_wrist.jpg)
+
+- 头部镜头位于底座中点向操作者伸出 50 mm、高 600 mm 的支架上，向下 55°，主点上移 95 px。显示端水平镜像使蓝标左臂在左、绿标右臂在右。侧前镜头俯角约 10°，适合判断高度。
+- 两个浮层随当前选中臂的末端位置透视投影。切换左右臂时箭头角度可能改变，世界轴定义不变。腕部相机保持原始挂载和 64° 视场。
+- `python -m sim.export_views` 从初始物理快照导出四张原始 JPEG 和拼图。外部带贴图刚体及下载说明见 [assets/objects](assets/objects/README.md)。
+
+## Robot-Use Agent（RUA）
+
+### 低延迟操作入口
+
+先用 `run_sim.ps1` 启动新版服务，保留 Web 面板监看和急停。开发与仿真操作分开：
+
+- **Codex 桌面聊天**：在本项目打开新会话。项目技能在 `.agents/skills/piperx-rua/SKILL.md`。可直接要求「把黄色罐头放进木盒」；也可以显式指定 `$piperx-rua`。未启用预拍时，按技能先执行 `look`，不先读项目进度或单独请求 `state`。
+- **在模型推理前拍照**：在本地受信项目中审阅 `.codex/hooks.json` 和 `skills/piperx-rua/prefetch.py`，在桌面端的 Settings → Hooks（或 Codex CLI `/hooks`）中信任本项目 `UserPromptSubmit` 后生效。未信任不会自动运行。钩子只在本地匹配简短直接的仿真指令，向回环地址发一次 `GET /api/look`，不转发或记录提示文本，不发运动、解锁或复位命令。返回本轮 `RUA_FRAME` 和图片路径；模型仍须打开图片判断。匹配是启发式的，不涵盖所有自然语言。每次成功拍照会使旧 ID 失效，请勿让多个会话同时操作。项目换位置需同步调整钩子的绝对路径并重新审阅。可在 Hooks 设置中禁用。
+- **独立 CLI 会话**：如果希望直接附图且指定推理强度，使用下方 `run_rua.ps1`（需 PATH 中的 `codex.exe`）。机器人模式在启动 Codex 前先拍照，附上头部网格、原图和侧图，使用 `low`；开发模式用 `high`，不预拍。仅覆盖该次启动，取决于模型支持，不修改桌面会话或全局设置。图片将作为该次 Codex 输入，启动器不会代你授权运动。启动前确认当前场景、任务与控制权，停止操作用面板 ESC，不通过启动器。
+
+```powershell
+cd D:\agent_space\skydive-piperx-sim
+.\run_rua.ps1 '看看桌面'
+.\run_rua.ps1 -Mode dev '检查夹爪碰撞判断'
+```
+
+**仅检查服务和拍照**（不启动模型）：
+
+```powershell
+. .\env.ps1
+$py = '.\.venv\Scripts\python.exe'
+$cli = '.\skills\piperx-rua\cli.py'
+& $py $cli look
+```
+
+`look` 只在空闲且未急停时采集两路，返回 `frame_id`、`head_path`、`grid_path`、`side_path`、状态与服务端 `capture_ms`。高级操作需要完整四路和标定时改用 `& $py $cli observe --grid`，不要连续调用两者。非默认端口请给客户端设置 `PIPERX_PORT`。参见 [技能](skills/piperx-rua/SKILL.md) 和 [高级用法](skills/piperx-rua/advanced.md)。
+
+四路照片默认存入 `logs/observations/<frame_id>/`。普通抓放用 `tidy-item`，不要反复调用 `pixel2world`、`check`、`move-arc` 和 `gripper`。CLI 过滤旧接口中的仿真物体标签和坐标。动作等待执行完毕才返回；Web 红色按钮、ESC 或独立终端的 `estop` 可抢占，断开客户端**不会**自动刹车。`reset` 会解除锁存并重置场景，不得用作急停。仅供本地仿真，未接真机。
+
+### 默认：一次请求整理一件物品
+
+更新后重启旧版服务。给 Agent 的指令示例：**把黄色罐头放到木盒空位。**
+
+在同一张 `head_overview` 图上，选目标表面和空旷落点（桌面或容器内底面），不能用盒沿、其他物品或机械臂上的像素。`$id` 为本次预拍、`look` 或 `observe` 的 `frame_id`，以下像素变量须由读图获得。仅执行一次：
+
+```powershell
+$result = & $py $cli tidy-item --frame-id $id --target $u $v --destination $du $dv | ConvertFrom-Json
+$result
+$result.verification.head_path
+```
+
+- 接口不需要物体名称。自动选臂按接近和返回距离排序，碰撞预检发现冲突时可先让空闲臂避让，默认结束后复位到任务前的空闲臂姿态。`--arm left` 或 `--arm right` 只授权移动指定臂；`--part handle` 只抓杯把。
+- 先检查所有运动，再同步调爪和接近，预抓点不停顿。闭爪检查双指接触和开度，搬运中监控滑落，确认松开才撤离。遇到异常立即停止，不会重试、自动松爪或重置现场。
+- 服务自动拍摄验收图。`verification.confirmed` 是原处清空、落点新增物体的 RGB-D 证据，不是对物体身份、容器边界或稳定性的保证。请打开 `verification.head_path` 复核。`PLACEMENT_UNCONFIRMED` 表示动作已执行但证据不足，**不得自动重发**。脱离原位后不要复用旧帧。
+
+从木盒取出时仍只用一次 `tidy-item`。点物体表面中央与盒外空桌面。服务按局部深度识别盒底，估计盒沿并自动抬升。物体与盒壁粘连或夹爪净空不足时会拒绝执行，不适用于任意堆叠。
+
+实测：[黄罐入盒](docs/cameras/tidy_item.jpg) · [从木盒取出放到右侧桌面](docs/cameras/container_extract.jpg)。
+
+### 兼容：指定手臂抓取、搬运、释放和回位
+
+更新后需要重启旧版服务。已确认任务和场景时，以下命令**会直接驱动仿真机械臂**。每次只运行对应的一行，内置 RGB-D 定位，目标是收纳盒：
+
+```powershell
+& $py $cli pick-place --arm right --object blue_mug --part handle  # 家居分拣：仅抓杯把
+& $py $cli pick-place --arm left --object orange_cube             # 单臂抓放
+```
+
+[查看右臂夹住杯把、搬运、入盒的四帧实测图](docs/cameras/handle_pick.jpg)。
+
+命名识别仅适用于上述两种内置物品，按当前画面的颜色与几何特征匹配，并非通用语义识别。其他物品或自选落点复用本轮预拍，无预拍时用 `look`，打开头部照片，Agent 识别目标和空盒底面。用实测像素填入 `$u,$v,$du,$dv`，`$id` 是该照片的 `frame_id`。例如要求右臂专抓杯把：
+
+```powershell
+& $py $cli pick-place --arm right --frame-id $id --target $u $v --destination $du $dv --part handle
+& $py $cli observe
+```
+
+- `--target` 选杯身或杯沿上的点，不必人工估计杯把角度。`--part handle` 禁止退回抓杯身；`--part body` 只夹主体；省略时自动选。可用 `--strategy top|tilted|side` 限制方向。默认保持夹持姿态，放开后返回场景 home。`--no-home` 改为仅退至释放点上方。
+- 本地以头、侧深度重建点云，估算主轴、杯沿、外伸把手和对夹支撑，筛选开度、关节余量及整条轨迹。默认无需单独 `check` 或每步等模型回复。`plan-grasp` 仅预览接近抓取，不动臂。`sequence` 可组合带姿态移动与夹爪命令。详见 [技能操作规程](skills/piperx-rua/SKILL.md)。
+- 适用范围：桌面上有独立可见轮廓、可夹持的小型刚体，目标和低平落点需在头图可见。不保证任意杯型、堆叠、遮挡、运动目标、持物姿态或落稳结果。成功表示动作及接触检查完成，验收仍需复拍。Web 底栏显示阶段和轨迹进度；急停后不会自动续跑。
+- 四路流共用单个 GL 工作线程，JPEG 并行编码。仅腕部实时流省略阴影绘制，头部、侧面和四路拍照保留阴影。
+
+## 任务场景
+
+右侧「切换任务场景」按下表循环并复位。顶部显示当前任务，右侧「物品」列出可抓取物。也可 POST `/api/reset`，例如 `{"scene":"gso_semantic_sorting"}`。第一次加载扫描模型会编译 MJCF，之后复用；不联网。
+
+|徽章|scene|任务|
+|---|---|---|
+|单臂抓放|`single_pick_place`|左臂抓橙色积木入盒|
+|双臂交接|`bimanual_handover`|通过中央桌面中转积木|
+|[家居分拣](docs/cameras/gso_semantic_sorting.jpg)|`gso_semantic_sorting`|从黄色可可粉罐、蓝绿马克杯、橙色机器人中选一件放到右盒|
+|[实物交接](docs/cameras/gso_bimanual_handover.jpg)|`gso_bimanual_handover`|左臂夹起巧克力礼盒，中央放下并退开，右臂接手入盒；抓持高度 30 mm|
+
+示例指令：「把橙色机器人放进右侧盒子，另外两件保持原位。」外部控制方可查 `/api/state` 的 `objects`，核对 `orange_figure` 的 `released_in_box`；顶层 `task_success` 只表示有物品成功入盒，不判断语音意图。面板本身不采集语音。
+
+分拣复位后可用右臂竖直抓取。实测闭爪 TCP 参考坐标（世界系 mm）：机器人 `(20, -35, 50)`、马克杯 `(-105, 65, 30)`、可可罐 `(0, 200, 60)`。抓罐前先把左臂沿 +Y 移至约 390 mm 让路。先在高处横移对准，再下降；闭爪后先抬升，越过盒沿再放。礼盒交接时双臂都在 Z≈30 mm 闭爪，避免在 20 mm 处由指杆压住包装边缘。
+
+## 人工鼠标验收：单臂抓放
+
+选择「单臂抓放」和 `Left arm`，点「回初始位姿」。开始计时，每次等上一步成功后再点击。表内数字为步长预设（mm），`×2` 表示两次独立点击。
+
+|目标|鼠标操作|
+|---|---|
+|下降到积木|80 → `-Z Down`；10 → `-Z Down` ×2|
+|抓取、抬升|`Close grip`；80 → `+Z Up`；10 → `+Z Up` ×2|
+|右移到盒上|80 → `-Y` ×2；40 → `-Y`|
+|放入盒中|80 → `-Z Down`；`Open grip`|
+
+通过标准：120 秒内看到积木脱离夹爪落在盒底，反馈为「积木已入盒」。记录人工用时和实际结果，自动化点击不能替代人工验收。急停按钮或 Escape 会中断并锁存；确认状态后点「解除急停」，被打断的动作不会重放。
+
+双臂场景采用桌面中转：左臂把积木放到中央标记并退回，右臂从中央接手后送到右盒。积木任务和礼盒交接的完整动作见 `sim/sequences.py`。+X 向桌面深处，+Y 向左，+Z 向上；`in_box` 在活动盒体的局部坐标系内判断积木质心，`task_success` 还要求接触盒底且只接触盒体。
+
+### 实时物理
+
+- 服务启动后，后台物理线程以 2 ms 固定步长按墙钟连续运行。四路 MJPEG 只在有订阅时从最新状态渲染，无人操作时积木和收纳盒仍受重力、碰撞与摩擦影响。
+- 积木、扫描物品与收纳盒各用一个自由关节。夹爪靠指垫接触抓取，无焊接或位置绑定。动作请求等待伺服到位或超时，不等待释放物体落稳；高处松爪后请以视频和实时状态为准。
+- 观察下落：单臂复位后沿 -Z 下降 100 mm，闭爪，再沿 +Z 分次上移 100、100、30 mm，查看台面侧视图并松爪。`tests/test_sim.py` 另用带初始倾角和水平速度的 250 mm 落体测试撞击盒沿、翻转与静止。
+
+### IK 与回撤
+
+- `mink` + DAQP 在当前场景的 home 姿态附近求解，每次点击从实际关节位置出发。40/80 mm 分为 4/8 个子步；关节贴限但误差合格时正常执行。预检拒绝时不下发控制量，可反向点击。动作开始后的急停、碰撞或超时会就地制动，不回滚已发生的物理运动。已有旧环境先执行 `. .\env.ps1` 和 `uv sync --locked --no-python-downloads`。
+- `tests/test_sim.py` 分别检查 40–200 mm 高度网格、两臂 J4 上限回撤和各 50 步往返。15 ms 门禁按一次点击的所有子步 IK 求解时间之和计算，不包含伺服仿真和 HTTP。
+
+## 复测
+
+在根目录执行。测试服务使用独立端口和临时日志，不操作正在使用的面板。浏览器检查使用已安装的 Microsoft Edge。
+
+```powershell
+. .\env.ps1
+.\.venv\Scripts\Activate.ps1
+python -m pytest -q -s
+node --check frontend/panel.js
+python -m frontend.check_ui   # Mock：按钮、遥测、急停、窗口布局
+python -m tests.check_panel   # MuJoCo：全屏与半屏，仅点击可见控件
+python -m tests.benchmark     # 4 路各 5 个 2 秒窗口，期间 20 次动作
+python -m tests.benchmark --continuous  # 10 秒连续动作，上一条完成后再发下一条
+python -m tests.benchmark --large       # 四路并发下 80/40 mm 大步往返
+python -m tests.benchmark --large --scene gso_semantic_sorting
+python -m tests.benchmark --large --scene gso_bimanual_handover
+python -m tests.benchmark --tidy --scene gso_semantic_sorting  # 黄罐一次请求，四路推流
+python -m tests.benchmark --skill  # 四路流 + 一次请求自动抓放回位
+python -m tests.benchmark --skill --scene gso_semantic_sorting  # 右臂抓杯把入盒
+python -m tests.benchmark --rua --scene gso_semantic_sorting  # 并发四路 + 弧线、拍照和测深
+```
+
+基准要求每路每窗口积木 ≥12 Hz、GSO ≥10 Hz、空载基准最大 HTTP 单步往返 <250 ms、服务峰值工作集 <2 GB。动作耗时包含实际行程；长距离负载搬运或倾斜夹持会限速，耗时可能超过 250 ms。文件审计覆盖测试服务 Python 的写入打开事件，不代表系统级或驱动级文件跟踪。性能测试应独占运行。
+
+- [任务书](spec.md) · [接口与单位](contracts/api_contract.md) · [进度与验收证据](PROGRESS.md)
+- [官方资产版本、许可与校验值](assets/piper_x/PROVENANCE.json)。仓库已含离线可用的 MJCF；仅在需要重建时执行 `python -m sim.scene_builder`，会重写衍生模型文件。
