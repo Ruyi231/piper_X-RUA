@@ -55,9 +55,27 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 `backend.app:app` 选择无参 `backend.mock_backend.MockRobotBackend` 或 `sim.mujoco_backend.MuJoCoBimanualBackend`，构造完成即处于单臂场景。同步驱动按 RobotBackend 签名，state() 快速返回一致快照，render(camera) 与 close() 由同一专用线程调用（延迟创建 GL），可与动作并行。服务以异步锁串行准入，忙时拒绝不排队。每次动作传独立 threading.Event，插值逐步检查，置位后停止并返回 ESTOP_ACTIVE。急停绕过动作锁，不得因解锁复用或清除旧事件；锁存时拒绝动作，成功复位可解锁，但不可覆盖复位期间的新急停。
 
-## 本地任务技能（RUA）
+## Agent 运动程序（RUA 默认）
 
-- 首选 `POST /api/tidy_item`：`{frame_id,target_uv:[u,v],destination_uv:[u,v],arm?:"auto"|"left"|"right"}`。仅接受本次头图的两个像素，其他选项同像素 `pick_and_place`。无需提前调用 `plan_grasp`。`auto` 默认许可在跨臂冲突时先移动空闲臂（TCP ≥140 mm，无双指负载），主臂回位后空闲臂回到先前 TCP；`return_home:false` 则仅主臂上退、空闲臂保持避让位。指定单臂绝不移动另一臂。两臂任一检测到负载即拒绝整理。先按距离排序，在离线副本中寻找整组可行解；开始运动后不再换臂或自动重试。
+以下均为本地 POST，使用同一 `look` 或 `observe` 的 `frame_id`。不接收自然语言、物品名和目标实例 ID。API 为 mm、外禀 XYZ 度；所有姿态均按 TCP 定义，局部 ±Y 对夹、−Z 接近。
+
+| 路由 | 输入与行为 |
+|---|---|
+| `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。含端点，步长 1–64，最多 4096 个采样像素。只反投影冻结帧，返回有效 `count,min_mm,max_mm,span_mm,median_mm`；后者额外返回等长的 `uv,xyz_mm` 数组，不将大数组写入 Episode。无有效点为 `SENSOR_ERROR`。 |
+| `/api/evaluate_grasp` | `{frame_id,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
+| `/api/preview_trajectory` | 与执行程序相同的请求和整组离线检查，不下发、不消耗帧。`preview[]` 按动作列出 `stage`；运动段另含 `duration_s,max_pos_err_mm,max_rot_err_deg,path`，路径由实际关节控制序列前向运动学采样，每段至多 33 个 `{t_s,xyz_mm,rpy_deg}`。 |
+| `/api/execute_program` | `{frame_id,arm:"left"或"right",actions:[...]}`。一次独占准入，自动重做预检，无需先调用预览。不会自动选臂、改道、回位或重发。 |
+
+程序 1–24 项，运动时间总计 ≤110 s。允许：
+
+- `move_linear` / `move_arc`：`{type,target_xyz_mm,target_rpy_deg?,clearance_mm?}`，仅弧线支持 `clearance_mm`（默认 80）。`move_spline`：`{type,waypoints:[{xyz_mm,rpy_deg?},...]}`，每段 1–64 个航点，整组样条最多 128 个航点。三种运动均支持 `duration_s`（期望最短时长）和 `max_speed_mps`（默认 0.25，最大 0.5）；姿态省略时保持前一姿态。速度连续经过同一样条的内部点，独立动作边界等待伺服稳定。
+- `{type:"gripper",action:"set",opening_mm}` 或 `action:"open"`（不带开度）。`{type:"gripper",action:"close",expected_width_mm,until?:"stable_contact"}` 每帧至多一次；宽度 2–98 mm，预张开度至少多 2 mm。闭爪始终要求稳定双指接触同一物体连续 20 ms 并核对实际宽度；`GRASP_FAILED` 不继续，转运时失夹 `GRASP_LOST`。已有负载时仅 `open` 可释放。可选 `{type:"assert_grasp"}` 及 `{type:"return_home"}`。
+- 执行前核对两路固定相机深度和头图外观，预检后再核对一次。帧被替换、已消耗或场景明显变化返回 `STALE_FRAME`，绝不平移 Agent 航点。开始执行即消耗该帧。预检用独立 FK 副本，按预计夹宽检测机械臂接触，不预测负载后续动力学；运行中按实测接触保护。旧 `sequence` 不是该安全协议的替代。
+- 返回 `selected_arm,planning_ms,step_ms,steps,failed_index,failed_waypoint_idx,grasp,preview` 等。失败索引从 0 起；空 `steps` 表示尚未执行，非空可能已运动。`ok` 仅指程序完成，`verification` 不自动填充，语义验收由 Agent 新拍照完成。急停、忙碌、Episode、阶段状态同技能接口。
+
+## 可选本地任务技能（RUA）
+
+- 快捷模式 `POST /api/tidy_item`：`{frame_id,target_uv:[u,v],destination_uv:[u,v],arm?:"auto"|"left"|"right"}`。仅接受本次头图的两个像素，其他选项同像素 `pick_and_place`。无需提前调用 `plan_grasp`。`auto` 默认许可在跨臂冲突时先移动空闲臂（TCP ≥140 mm，无双指负载），主臂回位后空闲臂回到先前 TCP；`return_home:false` 则仅主臂上退、空闲臂保持避让位。指定单臂绝不移动另一臂。两臂任一检测到负载即拒绝整理。先按距离排序，在离线副本中寻找整组可行解；开始运动后不再换臂或自动重试。
 - `tidy_item` 新增 `selected_arm`、`verification:{confirmed,reason,head_path,...}`（未执行或未采集为 null），`steps[].arm` 标明实际执行臂。`park`、`restore` 是避让与恢复，`approach` 同步两指调宽和连续接近，`verify` 仅为状态阶段。轨迹累计不超过 110 秒。双指接触同物体且开度 ≥1.2 mm、与视觉估计偏差 ≤min(12 mm,45% 估计宽度) 才允许搬运。`PLACEMENT_UNCONFIRMED` 表示释放后原目标未明显移走、落点未观察到相符新增物品或遮挡，`SENSOR_ERROR` 可能表示动作完成但验收采集失败。两者均不可重发。`ok:true` 要求动作和视觉复核通过，仍须查看 `head_path` 复核容器内位置；不以仿真任务标签为证据。
 
 - 像素模式保留最新照片的原始 RGB 与同步深度快照。目标点在不超过 3 px、按焦距和深度估算横向不超过 6 mm 范围内配准；中心深度差须 ≤5 mm，联合检查局部深度、外观与上下文。落点参考像素不跟随移动。执行前复查，像素任务仅在尚未运动、耗时未超过 4 秒且仍能与原图匹配时允许一次离线重算。持续变化、歧义或失效 ID 拒绝执行；不会重新发送已执行的动作。

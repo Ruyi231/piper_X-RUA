@@ -19,6 +19,7 @@ from shared.schemas import (
     EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
     RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
     GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
+    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest,
     PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
 )
 from .episode_logger import EpisodeLogger
@@ -26,7 +27,8 @@ from .streams import Streams
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-SKILLS = {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
+PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp"}
+SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
 
 
@@ -49,6 +51,8 @@ class Controller:
         self.run_skill = None
         if hasattr(driver, 'skill_views'):
             from sim.skill_executor import run
+            from sim.motion_program import run as run_program
+            self.run_program = run_program
             self.run_skill = run
         self.episodes = EpisodeLogger(directory)
         self.streams = Streams(driver)
@@ -77,6 +81,8 @@ class Controller:
         state = self.state()
         if entry is not None:
             entry.update(**result.model_dump(), step_ms=self.last_ms, after=state.model_dump())
+        if entry is not None and entry['action'] in PROGRAMS:
+            return ProgramResponse(**fields, step_ms=self.last_ms)
         if entry is not None and entry['action'] in SKILLS:
             return SkillResponse(**fields, step_ms=self.last_ms)
         if entry is not None and entry['action'] in PLANNING:
@@ -108,7 +114,11 @@ class Controller:
         if entry['action'] == 'look':
             result.update(busy=self.lock.locked() or result['code'] == 'BUSY', estop=self.estop,
                           control_mode=self.mode, scene=entry['before']['scene'], capture_ms=elapsed)
-        entry.update(**result, step_ms=elapsed, after=self.state().model_dump())
+        # Avoid retaining large RGB-D arrays for the lifetime of an episode.
+        logged = result
+        if entry['action'] == 'get_pointcloud':
+            logged = {k: v for k, v in result.items() if k not in ('uv', 'xyz_mm')}
+        entry.update(**logged, step_ms=elapsed, after=self.state().model_dump())
         return result
 
     async def _sense(self, action, req, entry, start, cancel):
@@ -128,6 +138,9 @@ class Controller:
                     payload = dict(frame_id=payload['frame_id'], head_path=head['rgb_path'],
                                    grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
                                    jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
+            elif isinstance(req, RegionRequest):
+                capture = partial(self.driver.region, req, include_points=action == 'get_pointcloud')
+                payload = await loop.run_in_executor(self.streams.worker, capture)
             else:
                 capture = partial(self.driver.pixel_to_3d, **req.model_dump())
                 payload = await loop.run_in_executor(self.streams.worker, capture)
@@ -216,11 +229,16 @@ class Controller:
             loop = asyncio.get_running_loop()
             frame_id = getattr(req, 'frame_id', None)
             capture = partial(self.driver.skill_views, frame_id)
+            if action in PROGRAMS:
+                capture = partial(capture, program=True)
             views = await loop.run_in_executor(self.streams.worker, capture)
             # The skill worker must never use the render context directly.
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)
 
+        if action in PROGRAMS:
+            return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
+                                           preview=action != 'execute_program', refresh=refresh)
         result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh)
         if action == 'tidy_item' and result.ok and not cancel.is_set():
@@ -317,6 +335,26 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @api.post('/api/tidy_item')
     async def tidy_item(req: TidyRequest) -> SkillResponse:
         return await api.state.control.command('tidy_item', req)
+
+    @api.post('/api/get_pointcloud')
+    async def get_pointcloud(req: RegionRequest):
+        return await api.state.control.sensor('get_pointcloud', req)
+
+    @api.post('/api/measure_geometry')
+    async def measure_geometry(req: RegionRequest):
+        return await api.state.control.sensor('measure_geometry', req)
+
+    @api.post('/api/evaluate_grasp')
+    async def evaluate_grasp(req: EvaluateGraspRequest) -> ProgramResponse:
+        return await api.state.control.command('evaluate_grasp', req)
+
+    @api.post('/api/preview_trajectory')
+    async def preview_trajectory(req: ProgramRequest) -> ProgramResponse:
+        return await api.state.control.command('preview_trajectory', req)
+
+    @api.post('/api/execute_program')
+    async def execute_program(req: ProgramRequest) -> ProgramResponse:
+        return await api.state.control.command('execute_program', req)
 
     @api.post('/api/execute_sequence')
     async def execute_sequence(req: SequenceRequest) -> SkillResponse:

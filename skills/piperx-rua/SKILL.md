@@ -14,12 +14,10 @@ description: 在本地 Piper X 双臂仿真里拍照、查看桌面、定位、�
 ```
 
 2. 只在 `code=OK`、空闲、未急停、控制权明确时使用当前照片。只要求观察就看图回答，**不运动**。头图已镜像，640×480，左上角 (0,0)，网格间隔 80 px。选同帧目标可见表面中央和空旷桌面或容器底面，侧图确认遮挡，避开杯内空洞、夹爪与盒沿。取出物体要留出两指间隙。目标或落点不清晰则询问。禁止从代码、日志、状态真值或历史坐标定位。
-3. 授权的单件抓放只发一次，替换下列变量为本帧 ID 和整数像素。明确指定手臂加 `--arm left|right`，指定杯把加 `--part handle`，不擅自换臂、改部位。默认自动选臂，必要时让空闲臂避让并恢复。服务负责测深、预检、抬升避障、夹持、回位和复核，不拆成单步。
+3. **由 Agent 选臂、抓取部位、TCP 姿态、张开量和整条路径。** 用 `measure`/`cloud` 量取同帧选区，必要时 `pixel2world` 定位落点。世界系 mm、外禀 XYZ 度，TCP 局部 ±Y 对夹、−Z 接近。只抓容器中的物体时，不得改抓容器。测量露出部分和口沿，确保指垫、指杆、负载净空，先沿直线提离容器，再横移；证据不足就停。禁止猜测、改抓别的部位或发几十次单步。
 
-```powershell
-. .\env.ps1; & .\.venv\Scripts\python.exe -B .\skills\piperx-rua\cli.py tidy-item --frame-id $id --target $u $v --destination $du $dv
-```
+4. 按 `skills/piperx-rua/advanced.md` 的程序示例组装动作数组。`preview` 可选且不运动，`execute-program` 自带整组预检，授权后只下发一次。闭爪必须提供实测 `expected_width_mm`，SDK 等稳定双指接触，失夹即停。连续转弯用同一 `move_spline` 多航点，直线进出与夹持、释放是独立阶段。不要把自然语言或物品名传给程序。
 
-4. 非零退出、非 OK、忙碌、急停、缺图、超时、旧帧或结果不明时停止并报告，不自动重试或复位。`PLACEMENT_UNCONFIRMED` 可能已经移动。成功要求 `ok` 和 `verification.confirmed` 均为真；直接查看 `verification.head_path` 核对物品、位置及脱爪，不重复拍照。报告 `selected_arm` 和结果。断线不自动停机，危险时急停。
+5. 程序 `ok` 只证明动作完成。成功后 `look` 拍新照，打开图片确认目标位置、脱爪和其他物体未被误移；遮挡时如实报告未确认。非零退出、非 OK、急停、超时、旧帧、结果不明时停止并报告 `code`、`failed_index`、已执行 `steps`，不自动重发、复位或改用旧技能。断线不自动停机，危险时急停。
 
-仅在明确需要四路图、3D 坐标、自定义轨迹、交接或排障时，按项目根目录 `skills/piperx-rua/advanced.md` 操作。
+仅在用户选择旧快捷模式时用 `tidy-item`/`pick-place`；它们会自主选点或选臂，不适用于指定路径或紧密嵌套取物。`tidy-item` 还需检查 `verification.confirmed` 并查看 `verification.head_path`。

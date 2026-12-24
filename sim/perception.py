@@ -196,3 +196,59 @@ def segment(head, uv, *, side=None, table=0.):
             if span.min() >= 65 and np.count_nonzero(sectors >= 2) >= 7:
                 rim = max(rim, float(level))
     return Segment(obj, image_mask, support, rim, obstacles)
+
+
+def region(depth, camera, req, *, include_points):
+    """Calibrated ROI samples only. Bounds describe visible surfaces, not an instance."""
+    (x, y), (u, v) = req.roi
+    rows, cols = np.mgrid[y:v+1:req.stride, x:u+1:req.stride]
+    z = depth[rows, cols].ravel()
+    pixels = np.column_stack((cols.ravel(), rows.ravel()))
+    rays = np.column_stack((pixels, np.ones(len(z)))) @ np.linalg.inv(camera['K']).T
+    t = np.asarray(camera['T_world_cam'])
+    xyz = ((rays*z[:, None]) @ t[:3, :3].T + t[:3, 3])*1000
+    valid = np.isfinite(xyz).all(axis=1) & (z > 0)
+    if req.z_range_mm:
+        lo, hi = req.z_range_mm
+        valid &= (xyz[:, 2] >= lo) & (xyz[:, 2] <= hi)
+    points = xyz[valid]
+    if not len(points):
+        return dict(code='SENSOR_ERROR', message='选区内没有符合条件的有效深度', count=0)
+    low, high = points.min(axis=0), points.max(axis=0)
+    out = dict(frame_id=req.frame_id, cam_id=req.cam_id, count=len(points),
+               min_mm=low.tolist(), max_mm=high.tolist(), span_mm=(high-low).tolist(),
+               median_mm=np.median(points, axis=0).tolist())
+    if include_points:
+        out.update(uv=pixels[valid].tolist(), xyz_mm=points.round(3).tolist())
+    return out
+
+
+def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm):
+    """Piper X TCP frame: close on ±Y, pads 24×8×20 mm; no object categories.
+
+    Check the visible closing corridor, not an inferred connected component.
+    Actual bilateral contact is still required by the controller.
+    """
+    if opening_mm < expected_width_mm+2:
+        raise VisionError('预张开度不足，至少保留 2 mm 余量', 'GRIPPER_CLEARANCE')
+    local = []
+    for depth, camera in views[:2]:
+        points = point_cloud(depth, camera).reshape(-1, 3) - xyz_mm
+        nearby = points[(np.abs(points) < 160).all(axis=1)]
+        local.append(nearby @ rotation.as_matrix())
+    x, y, z = np.vstack(local).T
+    a, b = np.abs(x), np.abs(y)
+    outer, inner = opening_mm/2, expected_width_mm/2
+    pad = (a < 13) & (abs(z) < 11) & (b > outer-1) & (b < outer+9)
+    shank = (a < 20) & (z > 10) & (z < 67) & (b > inner+1) & (b < outer+23)
+    palm = (a < 30) & (b < 45) & (z > 58) & (z < 125)
+    for name, mask in [('指垫', pad), ('指杆', shank), ('掌部', palm)]:
+        if mask.any():
+            raise VisionError(name+'与可见表面净空不足', 'GRIPPER_CLEARANCE')
+    # A top surface just above the pads is useful evidence when one side is occluded.
+    inside = (a <= 12) & (b <= inner+3) & (z >= -10) & (z <= 55)
+    if inside.sum() < 6:
+        raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
+    return dict(xyz_mm=list(xyz_mm), rpy_deg=rotation.as_euler('xyz', degrees=True).tolist(),
+                width_mm=expected_width_mm, opening_mm=opening_mm, visible_samples=int(inside.sum()),
+                visible_y_span_mm=float(np.ptp(y[inside])))

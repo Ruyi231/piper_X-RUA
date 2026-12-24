@@ -2,7 +2,15 @@
 
 ## 当前阶段
 
-2026-12-24 · 本地 Git 已建立，RUA 通用像素抓放重构通过 130 项回归和 200 次随机仿真。保留 4 个场景、原单步与命名接口。未重启用户 8000 服务，使用新版需重启。桌面自动预拍仍待用户审阅信任，人工鼠标门禁未签收。需求见 `spec.md`。
+2026-12-24 · 默认改为 Agent 编排，SDK 预检与执行。142 项测试通过。旧快捷技能、4 个场景和 Web 控制兼容。未重启用户 8000 服务，使用新路由需重启。预拍钩子仍待用户审阅信任，人工鼠标门禁未签收。需求见 `spec.md`。
+
+## 2026-12-24 · Agent 自主轨迹与运动程序
+
+- `sim/motion_program.py` 从 `sim/skill_executor.py` 提取共用编译和执行内核。`execute_program` 不调用语义分割、容器策略或自动选臂，严格按 Agent 给出的单臂动作、姿态、速度和样条航点执行。整组先用独立数据做 Mink 和接触预检；`preview_trajectory` 返回实际关节路径 FK 采样。动作边界有物理稳定等待，连续过点使用一个 `move_spline`。
+- `sim/perception.py`、`sim/frame_guard.py`、`sim/mujoco_backend.py`、`sim/safety.py`：同帧像素选区点云和测量、指定姿态可见净空评估、头侧复拍、执行消耗帧。空载防推挤，夹持按预计开度预检而非穿过实物扫至零；物理闭爪要求同一物体双指稳定接触 20 ms 并核对宽度，滑落中止。不会按物品名称改路，不保证遮挡区安全、负载动力学或语义正确性，完成后 Agent 须看新图。
+- `shared/schemas.py`、`backend/app.py`、`frontend/panel.js`、`skills/piperx-rua/`、`.agents/skills/piperx-rua/SKILL.md`：新增 `cloud`、`measure`、`evaluate-grasp`、`preview`、`execute-program`，支持 PowerShell `--actions -`；规程和契约见 `README.md`、`contracts/api_contract.md`。原 `tidy-item`/`pick-place` 为可选快捷技能，不作自动回退。
+- `tests/test_program.py` 12 项；全量 `python -X utf8 -u -m pytest -p no:cacheprovider -q -s --tb=short --basetemp=.tmp/program-all-01`：142/142 通过，395.58 s（`.tmp/program-all-01.log`）。隔离 GSO 嵌套测试用 RGB-D 代替 VLM 选点，直达路径跨臂碰撞预检拒绝、无运动；调用方指定侧绕后一次 9 项取出并转移玩偶，杯子位移 <3 mm。实拍 `docs/cameras/program_extraction.jpg`（左至右：初始、提离、放下；上头图下侧图）。不等于任意堆叠物体均可操作。
+- `tests/benchmark.py`：`python -m tests.benchmark --program` 与追加 `--scene gso_semantic_sorting`，10 s 四路 640×480 实时空载样条往返，经典/GSO 每路均值 14.0/13.3 Hz，最小 2 s 窗口 13.5/12.5 Hz，最大阶段**调度间隔** 0.056/0.060 ms（不含伺服稳定或 Agent 推理）。服务 C 盘 Python 写入审计通过，`.tmp/program-bench-{classic,gso}.log`。未单独验证 MX350。
 
 ## 2026-12-24 · Git 基线与 RUA 通用抓放
 

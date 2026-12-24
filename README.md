@@ -51,9 +51,17 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 `look` 只在空闲且未急停时采集两路，返回 `frame_id`、`head_path`、`grid_path`、`side_path`、状态与服务端 `capture_ms`。高级操作需要完整四路和标定时改用 `& $py $cli observe --grid`，不要连续调用两者。非默认端口请给客户端设置 `PIPERX_PORT`。参见 [技能](skills/piperx-rua/SKILL.md) 和 [高级用法](skills/piperx-rua/advanced.md)。
 
-四路照片默认存入 `logs/observations/<frame_id>/`。普通抓放用 `tidy-item`，不要反复调用 `pixel2world`、`check`、`move-arc` 和 `gripper`。CLI 过滤旧接口中的仿真物体标签和坐标。动作等待执行完毕才返回；Web 红色按钮、ESC 或独立终端的 `estop` 可抢占，断开客户端**不会**自动刹车。`reset` 会解除锁存并重置场景，不得用作急停。仅供本地仿真，未接真机。
+四路照片默认存入 `logs/observations/<frame_id>/`。Agent 自选轨迹使用 `execute-program`，不要反复调用 `pixel2world`、`check`、`move-arc` 和 `gripper`。CLI 过滤旧接口中的仿真物体标签和坐标。动作等待执行完毕才返回；Web 红色按钮、ESC 或独立终端的 `estop` 可抢占，断开客户端**不会**自动刹车。`reset` 会解除锁存并重置场景，不得用作急停。仅供本地仿真，未接真机。
 
-### 默认：一次请求整理一件物品
+### 默认：Agent 自选抓取姿态和路径
+
+`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 可选 `evaluate-grasp` 和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/advanced.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+
+- **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
+- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，预检不模拟自由物体随动或掉落。用新图核对容器与物品。
+- `tests/test_program.py` 在隔离的真实接触仿真中覆盖上述取出、主动绕障、失败不动、CLI、帧失效和急停；`python -m tests.benchmark --program --scene gso_semantic_sorting` 测并发四路视频与程序调度。
+
+### 可选快捷技能：一次请求整理一件物品
 
 更新后重启旧版服务。给 Agent 的指令示例：**把黄色罐头放到木盒空位。**
 
@@ -69,7 +77,7 @@ $result.verification.head_path
 - 先检查所有运动，再同步调爪和接近，预抓点不停顿。闭爪检查双指接触和开度，搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。
 - 服务自动拍摄验收图。`verification.confirmed` 是原处清空、落点新增物体的 RGB-D 证据，不是对物体身份、容器边界或稳定性的保证。请打开 `verification.head_path` 复核。`PLACEMENT_UNCONFIRMED` 表示动作已执行但证据不足，**不得自动重发**。脱离原位后不要复用旧帧。
 
-从木盒取出时仍只用一次 `tidy-item`。点物体表面中央与盒外空桌面。服务按局部深度识别盒底，估计盒沿并自动抬升。物体与盒壁粘连或夹爪净空不足时会拒绝执行，不适用于任意堆叠。
+选用快捷模式从宽木盒取出时只用一次 `tidy-item`。点物体表面中央与盒外空桌面。服务按局部深度识别盒底，估计盒沿并自动抬升。物体与盒壁粘连或夹爪净空不足时会拒绝执行，不适用于任意堆叠。
 
 实测：[黄罐入盒](docs/cameras/tidy_item.jpg) · [从木盒取出放到右侧桌面](docs/cameras/container_extract.jpg)。
 

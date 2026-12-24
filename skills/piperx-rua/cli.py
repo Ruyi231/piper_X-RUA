@@ -42,6 +42,24 @@ def request():
         if command == 'gripper':
             sub.add_argument('--action', choices=['open', 'close', 'set'], required=True)
             sub.add_argument('--opening', dest='opening_mm', type=float)
+    for name in ('cloud', 'measure'):
+        region = commands.add_parser(name)
+        region.add_argument('--frame-id', required=True)
+        region.add_argument('--cam', dest='cam_id', default='head_overview')
+        region.add_argument('--roi', nargs=4, type=int, required=True, metavar=('U0', 'V0', 'U1', 'V1'))
+        region.add_argument('--z-range', dest='z_range_mm', nargs=2, type=float)
+        region.add_argument('--stride', type=int, default=4)
+    evaluate = commands.add_parser('evaluate-grasp')
+    evaluate.add_argument('--frame-id', required=True)
+    evaluate.add_argument('--xyz', dest='xyz_mm', type=float, nargs=3, required=True)
+    evaluate.add_argument('--rpy', dest='rpy_deg', type=float, nargs=3, required=True)
+    evaluate.add_argument('--opening', dest='opening_mm', type=float, required=True)
+    evaluate.add_argument('--width', dest='expected_width_mm', type=float, required=True)
+    for name in ('preview', 'execute-program'):
+        program = commands.add_parser(name)
+        program.add_argument('--arm', choices=['left', 'right'], required=True)
+        program.add_argument('--frame-id', required=True)
+        program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     sequence = commands.add_parser('sequence')
     sequence.add_argument('--arm', choices=['left', 'right'], required=True)
     sequence.add_argument('--actions', type=json.loads, required=True)
@@ -66,6 +84,12 @@ def request():
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
     args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
     cmd = args.pop('command')
+    if cmd in ('cloud', 'measure'):
+        roi = args['roi']
+        args['roi'] = [roi[:2], roi[2:]]
+    if cmd in ('preview', 'execute-program'):
+        raw = args['actions']
+        args['actions'] = json.loads(sys.stdin.read() if raw == '-' else raw)
     if cmd == 'pick-place':
         if 'target' in args:
             if 'destination_uv' in args or 'frame_id' in args:
@@ -78,7 +102,8 @@ def request():
     if cmd == 'estop':
         args['active'] = True
     route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
-             'sequence': 'execute_sequence',
+             'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
+             'preview': 'preview_trajectory', 'execute-program': 'execute_program', 'evaluate-grasp': 'evaluate_grasp',
              'move-arc': 'move_arc', 'move-traj': 'move_trajectory', 'check': 'check_reachability',
              'pixel2world': 'pixel_to_3d'}.get(cmd, cmd)
     if cmd == 'observe':

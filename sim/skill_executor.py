@@ -1,24 +1,16 @@
 """Single-admission local skills. Plan on disposable data; only the PD driver moves."""
 from copy import copy
-from dataclasses import dataclass
 from time import perf_counter
 
 import mujoco as mj
 import numpy as np
 
-from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Guard, Linear, NamedPickRequest,
+from shared.schemas import (Arc, Grip, Guard, Linear, NamedPickRequest,
                             SequenceRequest, SkillProgress, SkillResult, TidyRequest, Waypoint)
 from . import frame_guard, grasp_planner, legacy_targets, perception, placement_planner, trajectory_planner
 from .ik_solver import ArmIK, arm_slice, pose
 from .safety import reject
-
-
-@dataclass
-class Approach:
-    pre: Arc
-    target: Linear
-    opening_mm: float
-    type = 'approach'
+from .motion_program import Approach, Stage, _execute, _failure, _holding, _prepare
 
 
 def _actions(req, grasp, drop):
@@ -74,124 +66,6 @@ def _rank(robot, data, req, options, cancel):
         if len(valid) >= 6:
             break
     return sorted(valid, key=lambda item: -item.score)
-
-
-@dataclass
-class Stage:
-    arm: str
-    name: str
-    start: np.ndarray
-    command: trajectory_planner.Plan | GripperRequest | None
-
-
-def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False):
-    """Dry-run every segment in order, including the predicted jaw envelope."""
-    d = copy(initial)
-    m = d.model
-    joints = arm_slice(m, arm)
-    fingers = slice(joints.stop, joints.stop+2)
-    other = 'right' if arm == 'left' else 'left'
-    home = m.key(robot.scene).qpos
-    prepared = []
-    duration = 0.
-    for i, action in enumerate(actions):
-        if cancel.is_set():
-            raise InterruptedError
-        name = action.action if isinstance(action, Grip) else action.type
-        opening = None
-        start = d.qpos[joints].copy()
-        if isinstance(action, Grip):
-            command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
-            opening = width if width and action.action == 'close' else command.target_mm
-            target = np.array([opening, -opening])/2000
-            error = robot.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other)
-            if error:
-                return None, i, error
-        elif action.type == 'assert_grasp':
-            command = None
-        else:
-            if action.type == 'return_home':
-                ref = copy(initial)
-                ref.qpos[joints] = home[joints]
-                mj.mj_fwdPosition(m, ref)
-                xyz, r = pose(ref, arm)
-                action = Arc(type='move_arc', target_xyz_mm=xyz*1000,
-                             target_rpy_deg=r.as_euler('xyz', degrees=True), clearance_mm=35)
-            leg = action.pre if isinstance(action, Approach) else action
-            arc = isinstance(leg, Arc)
-            points = (trajectory_planner.arc_waypoints(pose(d, arm)[0], leg.target_xyz_mm,
-                                                        leg.target_rpy_deg, leg.clearance_mm)
-                      if arc else [Waypoint(xyz_mm=leg.target_xyz_mm, rpy_deg=leg.target_rpy_deg)])
-            if isinstance(action, Approach):
-                opening = action.opening_mm
-                points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
-            command = trajectory_planner.plan(d, arm, points, home, robot._allowed, cancel,
-                                              arc=arc, opening_mm=opening, cruise=tidy)
-            if not command.report.ok:
-                return None, i, command.report
-            duration += command.report.duration_s
-            if duration > 110:
-                return None, i, reject('整组运动超过 110 s，请拆分任务', 'TRAJECTORY_LIMIT')
-            # The planner's final FK query is a spline midpoint, not its endpoint.
-            d.qpos[joints] = command.controls[-1, :6]
-            if opening is not None:
-                d.qpos[fingers] = command.controls[-1, 6:]
-            mj.mj_fwdPosition(m, d)
-        prepared.append(Stage(arm, name, start, command))
-    return prepared, None, None
-
-
-def _holding(robot, arm):
-    with robot._lock:
-        return robot._grasp_contact(robot._live, arm)
-
-
-def _execute(robot, live, prepared, cancel, result):
-    guarded = False
-    previous = None
-    for i, item in enumerate(prepared):
-        arm, stage, start, command = item.arm, item.name, item.start, item.command
-        if cancel.is_set():
-            raise InterruptedError
-        robot.skill_progress = SkillProgress(arm=arm, stage=stage, index=i, count=len(prepared))
-        t = perf_counter()
-        timing = dict(arm=arm, stage=stage, gap_ms=round((t-previous)*1000, 3) if previous else 0.)
-        if command is None:
-            guarded = _holding(robot, arm)
-            status = ActionResult() if guarded else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
-        elif isinstance(command, GripperRequest):
-            status = robot.gripper(command, cancel)
-            guarded = status.ok and command.action == 'close' and _holding(robot, arm)
-            with robot._lock:
-                d = robot._live
-                gap = d.joint(arm+'_gripper_joint1').qpos[0] - d.joint(arm+'_gripper_joint2').qpos[0]
-            timing['jaw_mm'] = round(float(gap)*1000, 2)
-            if status.ok and result.grasp and command.action == 'close':
-                width = result.grasp['width_mm']
-                if not guarded or timing['jaw_mm'] < 1.2:
-                    status = reject('未检测到可靠双指夹持，停止搬运', 'GRASP_FAILED')
-                elif abs(timing['jaw_mm']-width) > min(12., width*.45):
-                    status = reject('夹持宽度与视觉候选不符，停止搬运', 'GRASP_FAILED')
-            if status.ok and command.action == 'open' and _holding(robot, arm):
-                status = reject('张爪后仍有夹持接触', 'RELEASE_FAILED')
-        elif guarded and not _holding(robot, arm):
-            status = reject('搬运前失去夹持', 'GRASP_LOST')
-        elif np.max(abs(robot.data.qpos[arm_slice(robot.model, arm)]-start)) > .01:
-            status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
-        else:
-            status = robot.submit_plan(command, arm, cancel, live, require_grasp=guarded)
-        previous = perf_counter()
-        result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
-        if not status.ok:
-            return _failure(result, status, i)
-    return result
-
-
-def _failure(result, error, index=None):
-    result.failed_index = index
-    for key in ActionResult.model_fields:
-        setattr(result, key, getattr(error, key))
-    return result
 
 
 def _reposition(robot, d, arm, xyz, angles, name, cancel):

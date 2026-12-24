@@ -156,6 +156,82 @@ class SequenceRequest(Model):
     actions: list[Annotated[Arc | Linear | Grip | Guard, Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
 
+FrameId = Annotated[str, Field(min_length=1, max_length=64)]
+Speed = Annotated[float, Field(strict=True, gt=0, le=.5)]
+Width = Annotated[float, Field(strict=True, ge=2, le=98)]
+
+
+class RegionRequest(Model):
+    frame_id: FrameId
+    cam_id: Camera
+    roi: tuple[Pixel, Pixel]
+    z_range_mm: tuple[Number, Number] | None = None
+    stride: int = Field(default=4, strict=True, ge=1, le=64)
+
+    @model_validator(mode='after')
+    def bounds(self):
+        (x, y), (u, v) = self.roi
+        if x > u or y > v or (self.z_range_mm and self.z_range_mm[0] > self.z_range_mm[1]):
+            raise ValueError('ROI and height range must be ordered')
+        if ((u-x)//self.stride+1)*((v-y)//self.stride+1) > 4096:
+            raise ValueError('At most 4096 samples; increase stride or narrow ROI')
+        return self
+
+
+class EvaluateGraspRequest(Model):
+    frame_id: FrameId
+    xyz_mm: Coordinates
+    rpy_deg: Coordinates
+    opening_mm: float = Field(strict=True, gt=2, le=100)
+    expected_width_mm: Width
+
+
+class ProgramLine(Linear):
+    max_speed_mps: Speed = .25
+    duration_s: Duration | None = None
+
+
+class ProgramArc(Arc):
+    max_speed_mps: Speed = .25
+    duration_s: Duration | None = None
+
+
+class Spline(Model):
+    type: Literal['move_spline']
+    waypoints: list[Waypoint] = Field(min_length=1, max_length=64)
+    max_speed_mps: Speed = .25
+    duration_s: Duration | None = None
+
+
+class ProgramGrip(Grip):
+    expected_width_mm: Width | None = None
+    until: Literal['stable_contact'] | None = None
+
+    @model_validator(mode='after')
+    def check_contact(self):
+        if self.action == 'close':
+            if self.expected_width_mm is None:
+                raise ValueError('close requires measured expected_width_mm')
+        elif self.expected_width_mm is not None or self.until is not None:
+            raise ValueError('Only close accepts contact parameters')
+        return self
+
+
+class ProgramRequest(Model):
+    arm: Arm
+    frame_id: FrameId
+    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | Guard,
+                            Field(discriminator='type')]] = Field(min_length=1, max_length=24)
+
+    @model_validator(mode='after')
+    def budget(self):
+        if sum(len(a.waypoints) for a in self.actions if isinstance(a, Spline)) > 128:
+            raise ValueError('Program exceeds 128 spline waypoints')
+        if sum(isinstance(a, ProgramGrip) and a.action == 'close' for a in self.actions) > 1:
+            raise ValueError('Observe again before another pickup')
+        return self
+
+
 class SkillProgress(Model):
     arm: Arm
     stage: str
@@ -251,6 +327,15 @@ class SkillResult(ActionResult):
 
 
 class SkillResponse(SkillResult):
+    step_ms: float
+
+
+class ProgramResult(SkillResult):
+    preview: list[dict] | None = None
+    failed_waypoint_idx: int | None = None
+
+
+class ProgramResponse(ProgramResult):
     step_ms: float
 
 

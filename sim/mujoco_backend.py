@@ -42,6 +42,10 @@ class _Motion:
     clamped: bool
     trajectory: bool = False
     require_grasp: bool = False
+    allowed: np.ndarray | None = None
+    stable_close: bool = False
+    stable_ticks: int = 0
+    contact_body: int | None = None
     missed_contacts: int = 0
     index: int = 0
     done: Event = field(default_factory=Event)
@@ -168,12 +172,12 @@ class MuJoCoBimanualBackend(RobotBackend):
             return plan.report
         return self.submit_plan(plan, req.arm, cancel, live)
 
-    def submit_plan(self, plan, arm, cancel, live, require_grasp=False):
+    def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None):
         joints = arm_slice(self.model, arm)
         if plan.controls.shape[1] == 8:  # synchronized arm + both fingers
             joints = slice(joints.start, joints.stop+2)
         motion = _Motion(joints, plan.controls, cancel, arm, plan.goal,
-                         clamped=False, trajectory=True, require_grasp=require_grasp)
+                         clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed)
         result = self._submit(motion, plan.report.duration_s, expected=live)
         return plan.report if result.ok else result
 
@@ -231,7 +235,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                                 clamped=warning is not None)
         return warning if outcome.ok and warning else outcome
 
-    def gripper(self, req: GripperRequest, cancel: Event) -> ActionResult:
+    def gripper(self, req: GripperRequest, cancel: Event, *, allowed=None, expected_width=None) -> ActionResult:
         actuator = self.model.actuator(req.arm+'_gripper_joint1').id
         fingers = slice(actuator, actuator+2)
         target = np.array([1., -1.]) * (req.target_mm / 2000)
@@ -240,23 +244,27 @@ class MuJoCoBimanualBackend(RobotBackend):
         d = self.data
         start = d.qpos[fingers].copy()
         other = 'right' if req.arm == 'left' else 'left'
-        if error := self.sweep_jaws(d, req, start, target, fingers, other):
+        # Check the predicted stop, not a fictitious sweep through a solid load.
+        # The PD command still closes to contact; the live guard runs every tick.
+        stop = target if expected_width is None else np.array([1., -1.])*(expected_width/2000)
+        if error := self.sweep_jaws(d, req, start, stop, fingers, other, allowed):
             return error
-        return self._execute(req.arm, fingers, np.array([start, target]), cancel)
+        return self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
+                             stable_close=expected_width is not None)
 
-    def sweep_jaws(self, d, req, start, target, fingers, other):
+    def sweep_jaws(self, d, req, start, target, fingers, other, allowed=None):
         # Sweep the jaws on the private FK copy; never position the live joints.
         for q in np.linspace(start, target, 11)[1:]:
             d.qpos[fingers] = q
             mj.mj_fwdPosition(self.model, d)
-            if error := self._contact_error(d):
+            if error := self._contact_error(d, allowed):
                 return error
             if error := unsafe(self.model, d, req.arm, d.site(req.arm+'_tcp').xpos,
                                None, d.site(other+'_tcp').xpos):
                 return error
         return None
 
-    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False):
+    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False, allowed=None, stable_close=False):
         # The service serializes commands. This worker plans controls and sleeps;
         # the physics thread owns time and applies one setpoint per tick.
         speed = 5.8 if goal else .53
@@ -274,7 +282,8 @@ class MuJoCoBimanualBackend(RobotBackend):
         phase = u**3 * (10 - 15*u + 6*u*u) * (len(path)-1)
         knots = np.arange(len(path))
         controls = np.stack([np.interp(phase, knots, col) for col in path.T], axis=1)
-        return self._submit(_Motion(joints, controls, cancel, arm, goal, clamped), duration)
+        motion = _Motion(joints, controls, cancel, arm, goal, clamped, allowed=allowed, stable_close=stable_close)
+        return self._submit(motion, duration)
 
     def _submit(self, motion, duration, expected=None):
         with self._lock:
@@ -303,15 +312,29 @@ class MuJoCoBimanualBackend(RobotBackend):
         motion.result = result
         motion.done.set()
 
-    def _contact_error(self, d):
+    def program_contacts(self, arm, allow_pads):
+        """Unlike manual jog, a programmed approach must not push task objects."""
+        mask = self._allowed.copy()
+        moving = [i for i in range(self.model.ngeom)
+                  if self.model.body(self.model.geom_bodyid[i]).name.startswith(arm+'_')
+                  and not (allow_pads and i in self._pads[arm])]
+        objects = np.flatnonzero(np.isin(self.model.geom_bodyid, list(self._targets)))
+        mask[np.ix_(moving, objects)] = mask[np.ix_(objects, moving)] = False
+        return mask
+
+    def _contact_error(self, d, policy=None):
         if d.ncon:
             pairs = d.contact.geom
-            allowed = self._allowed[pairs[:, 0], pairs[:, 1]]
+            matrix = self._allowed if policy is None else policy
+            allowed = matrix[pairs[:, 0], pairs[:, 1]]
             if not allowed.all():
                 return contact_error(self.model, d, pairs[allowed.argmin()])
         return None
 
     def _grasp_contact(self, d, arm):
+        return self._contact_body(d, arm) is not None
+
+    def _contact_body(self, d, arm):
         # Both jaws must touch the same body, not necessarily the same hull.
         p, q = self._pads[arm]
         touching = {p: set(), q: set()}
@@ -319,7 +342,8 @@ class MuJoCoBimanualBackend(RobotBackend):
             for pad, other in (pair, pair[::-1]):
                 if pad in touching:
                     touching[pad].add(self.model.geom_bodyid[other])
-        return bool(self._targets & touching[p] & touching[q])
+        shared = self._targets & touching[p] & touching[q]
+        return next(iter(shared)) if len(shared) == 1 else None
 
     def _tick(self):
         d, motion = self._live, self._motion
@@ -338,13 +362,21 @@ class MuJoCoBimanualBackend(RobotBackend):
         diff = d.site('left_tcp').xpos - d.site('right_tcp').xpos
         if diff @ diff < MIN_GAP_SQ:
             return self._finish(separation_error(np.linalg.norm(diff)))
-        if error := self._contact_error(d):
+        if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
         if motion.require_grasp:
             # Allow isolated contact solver flicker; brake after 20 ms without a bilateral grasp.
             motion.missed_contacts = 0 if self._grasp_contact(d, motion.arm) else motion.missed_contacts+1
             if motion.missed_contacts >= 10:
                 return self._finish(reject('搬运中失去双指接触', 'GRASP_LOST'))
+        # Program close is a physical barrier, not an instantaneous contact test.
+        if motion.stable_close:
+            body = self._contact_body(d, motion.arm)
+            if body != motion.contact_body:
+                motion.stable_ticks = 0
+                motion.contact_body = body
+            stable = body is not None and np.max(abs(d.qvel[motion.joints])) < .004
+            motion.stable_ticks = motion.stable_ticks + 1 if stable else 0
         settled = (motion.index - len(motion.controls)) * self.model.opt.timestep
         # At a workspace stop allow the last microns of servo error to decay.
         if settled < (.10 if motion.clamped else .03):
@@ -362,11 +394,15 @@ class MuJoCoBimanualBackend(RobotBackend):
             closing = motion.controls[-1, 0] < motion.controls[0, 0]
             ready = ((speed < .0005 and delta < .000004) or
                      (closing and speed < .004 and self._grasp_contact(d, motion.arm)))
+        if motion.stable_close:
+            ready = motion.stable_ticks >= 10
+            if not ready and (settled >= .36 or (speed < .0005 and delta < .000004)):
+                return self._finish(reject('未形成连续 20 ms 稳定双指接触', 'GRASP_FAILED'))
         if not ready and settled < .36:
             return
         # mj_step reports contacts before integration; sample the final pose too.
         mj.mj_forward(self.model, d)
-        if error := self._contact_error(d):
+        if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
         for arm, other in (('left', 'right'), ('right', 'left')):
             if error := unsafe(self.model, d, arm, d.site(arm+'_tcp').xpos, None,
@@ -441,7 +477,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         cameras = perception.save_images(save_dir, images, overlay_grid, grid_camera=grid_camera)
         return dict(**metadata, cameras=cameras)
 
-    def skill_views(self, frame_id):
+    def skill_views(self, frame_id, *, program=False):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
         frame = self._frame
@@ -458,7 +494,24 @@ class MuJoCoBimanualBackend(RobotBackend):
             if frame[2] is None:
                 return None
             views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
+            if program:
+                views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
         return views
+
+    def consume_frame(self, frame_id):
+        with self._lock:
+            if not self._frame or self._frame[0] != frame_id:
+                return False
+            self._frame = None
+            return True
+
+    def region(self, req, *, include_points):
+        frame = self._frame
+        if not frame or frame[0] != req.frame_id:
+            return dict(code='STALE_FRAME')
+        frozen = frame[1]
+        image = perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
+        return perception.region(*image, req, include_points=include_points)
 
     def pixel_to_3d(self, cam_id, u, v, patch_radius=2, frame_id=None):
         PixelRequest(cam_id=cam_id, u=u, v=v, patch_radius=patch_radius, frame_id=frame_id)

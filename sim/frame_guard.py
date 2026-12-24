@@ -79,3 +79,25 @@ def changed(previous, latest, target, destination):
         if np.count_nonzero((np.isfinite(a) != np.isfinite(b)) | (abs(a-b) > .005)) > 40:
             return True
     return False
+
+
+def validate_program(views):
+    """A world-space program cannot follow a shifted pixel. Never warp its waypoints."""
+    if not views:
+        _stale('程序引用的照片已失效')
+    for fresh, frozen in ((views[0], views[2]), (views[1], views[5])):
+        a, b = fresh[0], frozen[0]
+        if any(not np.allclose(fresh[1][k], frozen[1][k], atol=1e-6, rtol=0)
+               for k in ('K', 'T_world_cam')):
+            _stale('相机标定已变化')
+        valid = np.isfinite(a) & np.isfinite(b) & (a > 0) & (b > 0)
+        if not valid.any():
+            _stale('无有效深度')
+        diff = (np.isfinite(a) != np.isfinite(b)) | (valid & (abs(a-b) > .005))
+        if fresh is views[0]:
+            diff |= np.max(abs(views[3][0].astype(np.int16)-views[4][0]), axis=2) > 48
+        # Reject coherent 4×4 patches; tolerate isolated silhouette jitter.
+        if diff.any():
+            from scipy.ndimage import uniform_filter
+            if uniform_filter(diff.astype(np.float32), size=4).max() >= .75:
+                _stale('程序规划所用场景已变化')

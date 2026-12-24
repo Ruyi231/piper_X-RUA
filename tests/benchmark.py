@@ -68,7 +68,27 @@ def run_rua(client, start, initial):
     print(moves, 'arc + observe + pixel_to_3d cycles')
 
 
-def measure(backend, continuous=False, large=False, scene='single_pick_place', rua=False, skill=False, tidy=False):
+def run_program(client, start, initial):
+    # A calibrated, empty-space repeatability test. No task objects or body poses.
+    x, y, z = initial['left']['xyz_mm']
+    moves = 0
+    worst_gap = 0.
+    while perf_counter() < start + WINDOW*WINDOWS:
+        frame = client.get('/api/look').raise_for_status().json()
+        assert frame['ok'], frame
+        actions = [dict(type='move_spline', waypoints=[dict(xyz_mm=[x+20, y, z+30]),
+                                                      dict(xyz_mm=[x+40, y-15, z+15])]),
+                   dict(type='move_linear', target_xyz_mm=[x, y, z])]
+        req = dict(arm='left', frame_id=frame['frame_id'], actions=actions)
+        result = client.post('/api/execute_program', json=req).raise_for_status().json()
+        assert result['ok'], result
+        moves += 1
+        worst_gap = max(worst_gap, result['steps'][1]['gap_ms'])
+    print(moves, 'look + program cycles; max dispatch gap ms:', worst_gap)
+
+
+def measure(backend, continuous=False, large=False, scene='single_pick_place', rua=False, skill=False,
+            tidy=False, program=False):
     continuous = continuous or large
     skill = skill or tidy
     clock = []
@@ -126,9 +146,11 @@ def measure(backend, continuous=False, large=False, scene='single_pick_place', r
                 assert result['ok'], result
                 print('skill ms:', result['step_ms'], 'planning:', result['planning_ms'])
                 assert client.get('/api/state').json()['task_success']
+            elif program:
+                run_program(client, clock[0], initial)
             elif rua:
                 run_rua(client, clock[0], initial)
-            while not (rua or skill) and perf_counter() < clock[0] + WINDOW * WINDOWS:
+            while not (rua or skill or program) and perf_counter() < clock[0] + WINDOW * WINDOWS:
                 sleep(max(0, clock[0] + interval * i - perf_counter()))
                 if perf_counter() >= clock[0] + WINDOW * WINDOWS:
                     break
@@ -153,7 +175,7 @@ def measure(backend, continuous=False, large=False, scene='single_pick_place', r
         for cam, values in rates.items():
             print(f'{cam}: {values} Hz; mean={sum(values) / len(values):.2f}')
         print(f'peak={peak/2**20:.1f} MiB')
-        if not (rua or skill):
+        if not (rua or skill or program):
             print(f'{len(times)} HTTP actions: max={max(times):.1f} ms, mean={sum(times)/len(times):.1f} ms')
             assert max(times) < 250
         assert min(min(values) for values in rates.values()) >= (10 if scene in GSO_LAYOUTS else 12)
@@ -171,7 +193,10 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--skill', action='store_true')
     mode.add_argument('--tidy', action='store_true')
+    mode.add_argument('--program', action='store_true')
     args = parser.parse_args()
+    if args.program and (args.mock or args.rua):
+        parser.error('--program requires MuJoCo without --rua')
     if (args.skill or args.tidy) and (args.scene not in ('single_pick_place', 'gso_semantic_sorting') or args.mock or args.rua):
         parser.error('--skill/--tidy requires MuJoCo single_pick_place or gso_semantic_sorting without --rua')
-    measure('mock' if args.mock else None, args.continuous, args.large, args.scene, args.rua, args.skill, args.tidy)
+    measure('mock' if args.mock else None, args.continuous, args.large, args.scene, args.rua, args.skill, args.tidy, args.program)

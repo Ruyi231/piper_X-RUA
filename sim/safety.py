@@ -97,7 +97,7 @@ def contact_error(model, data, pair):
     parts = [model.geom(int(g)).name or model.body(model.geom_bodyid[g]).name for g in pair]
     if 'table' in parts:
         return reject(f'{parts[1-parts.index("table")]} 触及桌面 Z=0mm', 'TABLE_COLLISION')
-    if 'bin' in parts or any(name.endswith('_riser') or name == 'floor' for name in parts):
+    if not all(name.startswith(('left_', 'right_')) for name in parts) or any(name.endswith('_riser') or name == 'floor' for name in parts):
         return reject(' 与 '.join(parts)+' 碰撞', 'OBSTACLE_COLLISION')
     distance = np.linalg.norm(data.site('left_tcp').xpos-data.site('right_tcp').xpos)
     return reject(f'{parts[0]} 与 {parts[1]} 碰撞，双臂间距 {distance*1000:.1f}mm '

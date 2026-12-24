@@ -2,6 +2,50 @@
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
+## 默认：Agent 编排，SDK 验证和执行
+
+先打开本轮照片。原图上选择像素范围，所有测量使用同一 `$id`。`measure` 返回选区内可见点的最小值、最大值、中位数与跨度；不是实例分割，不包含被遮挡部分。`cloud` 额外返回一一对应的 `uv` 和 `xyz_mm`，每次最多 4096 点。可用 `--cam table_side` 换视角，像素也必须相应重选。先测支撑面、杯沿和目标露出部分，再用 `--z-range` 限定世界 Z 范围，避免把其他物体误算进宽度。
+
+```powershell
+& $py $cli measure --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 2
+& $py $cli cloud --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 1 --z-range $low $high
+& $py $cli pixel2world --frame-id $id --cam head_overview --u $du --v $dv
+& $py $cli evaluate-grasp --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
+```
+
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下是模板，不是固定轨迹：
+
+```powershell
+$actions = @(
+  @{type='gripper'; action='set'; opening_mm=$opening},
+  @{type='move_arc'; target_xyz_mm=$pre; target_rpy_deg=$rpy; clearance_mm=25},
+  @{type='move_linear'; target_xyz_mm=$pick; target_rpy_deg=$rpy; max_speed_mps=0.10},
+  @{type='gripper'; action='close'; until='stable_contact'; expected_width_mm=$width},
+  @{type='move_linear'; target_xyz_mm=$lift; max_speed_mps=0.12},
+  @{type='move_spline'; waypoints=@(@{xyz_mm=$via}, @{xyz_mm=$above})},
+  @{type='move_linear'; target_xyz_mm=$release},
+  @{type='gripper'; action='open'},
+  @{type='move_linear'; target_xyz_mm=$above}
+)
+$json = ConvertTo-Json -InputObject $actions -Compress -Depth 8
+# 可选：只预览，检查实际采样路径。失败时停止，不继续执行。
+$json | & $py $cli preview --arm $arm --frame-id $id --actions -
+```
+
+将数值 JSON 通过标准输入传递，避免 PowerShell 5.1 丢掉引号。已获授权、已核对预览或选择内置预检后，**只发一次**：
+
+```powershell
+$json | & $py $cli execute-program --arm $arm --frame-id $id --actions -
+```
+
+程序只控制一臂，不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。失败时区分 `steps=[]`（未下发）与已有执行记录；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。
+
+## 可选快捷模式：tidy-item
+
+```powershell
+& $py $cli tidy-item --frame-id $id --target $u $v --destination $du $dv
+```
+
 - 从低盒取物时，点物体可见表面中央，不要点盒底。图中应能看到物体周围的底面及留给两指的间隙；以同帧空桌面为落点。服务按测得的支撑面和盒沿自动调整高度，无需另发抬升命令。
 - `SEGMENTATION_FAILED` 表示无法分离目标或支撑面，`GRIPPER_CLEARANCE` 表示缺少可对夹的空间或支撑，`INVALID_DESTINATION` 表示落点不合适。报告具体原因，不绕过预检。
 - `--arm auto|left|right` 默认 `auto`，允许必要时让空闲臂先避让、结束后恢复；`--no-home` 会把它留在避让位。用户指定手臂时按要求传入，此时另一臂不动。`--part body|auto|handle` 默认 `auto`；明确要求杯把时必须传 `--part handle`，无解也不得改抓杯身。
@@ -18,9 +62,9 @@
 & $py $cli plan-grasp --arm right --frame-id $id --target $u $v --part handle
 ```
 
-### 自定义连续动作
+### 旧版 sequence（无程序帧保护）
 
-只在标准抓放不适用时，按下方方式测量出实际坐标。一次请求限定单臂，动作序列最多 24 项。明确给出角度时使用世界系 XYZ 外禀角，`move_linear` 沿直线接近；提起后再返回，`return_home` 不复位场景。夹持后一定插入 `assert_grasp`，失败即停，不执行余下动作。
+仅供兼容，不用来绕过程序预检。一次请求限定单臂，动作序列最多 24 项。明确给出角度时使用世界系 XYZ 外禀角，`move_linear` 沿直线接近；提起后再返回，`return_home` 不复位场景。夹持后一定插入 `assert_grasp`，失败即停，不执行余下动作。
 
 ```powershell
 $actions = @(

@@ -1,0 +1,233 @@
+"""Shared motion compiler and PD executor. Plan on disposable data; only the PD driver moves."""
+from copy import copy
+from dataclasses import dataclass
+from time import perf_counter
+
+import mujoco as mj
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest,
+                            ProgramResult, SkillProgress, Spline, Waypoint)
+from . import frame_guard, perception, trajectory_planner
+from .ik_solver import arm_slice, pose
+from .safety import reject
+
+
+@dataclass
+class Approach:
+    pre: Arc
+    target: Linear
+    opening_mm: float
+    type = 'approach'
+
+
+@dataclass
+class Stage:
+    arm: str
+    name: str
+    start: np.ndarray
+    command: trajectory_planner.Plan | GripperRequest | None
+    allowed: np.ndarray | None = None
+
+
+def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None):
+    """Dry-run every segment in order, including the predicted jaw envelope."""
+    d = copy(initial)
+    m = d.model
+    joints = arm_slice(m, arm)
+    fingers = slice(joints.stop, joints.stop+2)
+    other = 'right' if arm == 'left' else 'left'
+    home = m.key(robot.scene).qpos
+    prepared = []
+    duration = 0.
+    strict = program is not None
+    carrying = strict and robot._grasp_contact(initial, arm)
+    if strict:
+        policies = {pads: robot.program_contacts(arm, pads) for pads in (False, True)}
+    for i, action in enumerate(actions):
+        if cancel.is_set():
+            raise InterruptedError
+        name = action.action if isinstance(action, Grip) else action.type
+        opening = None
+        start = d.qpos[joints].copy()
+        policy = policies[carrying or name == 'close'] if strict else None
+        if isinstance(action, Grip):
+            command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
+            if strict:
+                if carrying and name != 'open':
+                    return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
+                if name == 'close':
+                    xyz, rot = pose(d, arm)
+                    gap = float((d.qpos[fingers][0]-d.qpos[fingers][1])*1000)
+                    width = action.expected_width_mm
+                    try:
+                        program.grasp = perception.evaluate_grasp(views, xyz*1000, rot, gap, width)
+                    except perception.VisionError as exc:
+                        return None, i, reject(str(exc), exc.code)
+                carrying = name == 'close'
+            opening = width if width and action.action == 'close' else command.target_mm
+            target = np.array([opening, -opening])/2000
+            error = robot.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other, policy)
+            if error:
+                return None, i, error
+        elif action.type == 'assert_grasp':
+            if strict and not carrying:
+                return None, i, reject('此阶段没有预期夹持', 'GRASP_FAILED')
+            command = None
+        else:
+            if action.type == 'return_home':
+                ref = copy(initial)
+                ref.qpos[joints] = home[joints]
+                mj.mj_fwdPosition(m, ref)
+                xyz, r = pose(ref, arm)
+                action = Arc(type='move_arc', target_xyz_mm=xyz*1000,
+                             target_rpy_deg=r.as_euler('xyz', degrees=True), clearance_mm=35)
+            leg = action.pre if isinstance(action, Approach) else action
+            arc = isinstance(leg, Arc)
+            if arc:
+                points = trajectory_planner.arc_waypoints(pose(d, arm)[0], leg.target_xyz_mm,
+                                                          leg.target_rpy_deg, leg.clearance_mm)
+            elif isinstance(leg, Spline):
+                points = leg.waypoints
+            else:
+                points = [Waypoint(xyz_mm=leg.target_xyz_mm, rpy_deg=leg.target_rpy_deg)]
+            if isinstance(action, Approach):
+                opening = action.opening_mm
+                points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
+            command = trajectory_planner.plan(
+                d, arm, points, home, policy if strict else robot._allowed, cancel,
+                arc=arc, opening_mm=opening, cruise=tidy or strict,
+                duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
+            if not command.report.ok:
+                return None, i, command.report
+            duration += command.report.duration_s
+            if duration > 110:
+                return None, i, reject('整组运动超过 110 s，请拆分任务', 'TRAJECTORY_LIMIT')
+            # The planner's final FK query is a spline midpoint, not its endpoint.
+            d.qpos[joints] = command.controls[-1, :6]
+            if opening is not None:
+                d.qpos[fingers] = command.controls[-1, 6:]
+            mj.mj_fwdPosition(m, d)
+        prepared.append(Stage(arm, name, start, command, policy))
+    return prepared, None, None
+
+
+def _holding(robot, arm):
+    with robot._lock:
+        return robot._grasp_contact(robot._live, arm)
+
+
+def _execute(robot, live, prepared, cancel, result):
+    guarded = isinstance(result, ProgramResult) and _holding(robot, result.selected_arm)
+    previous = None
+    for i, item in enumerate(prepared):
+        arm, stage, start, command = item.arm, item.name, item.start, item.command
+        if cancel.is_set():
+            raise InterruptedError
+        robot.skill_progress = SkillProgress(arm=arm, stage=stage, index=i, count=len(prepared))
+        t = perf_counter()
+        timing = dict(arm=arm, stage=stage, gap_ms=round((t-previous)*1000, 3) if previous else 0.)
+        if command is None:
+            guarded = _holding(robot, arm)
+            status = ActionResult() if guarded else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
+        elif isinstance(command, GripperRequest):
+            expected = (result.grasp['width_mm'] if item.allowed is not None and stage == 'close' else None)
+            status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=expected)
+            guarded = status.ok and command.action == 'close' and _holding(robot, arm)
+            with robot._lock:
+                d = robot._live
+                gap = d.joint(arm+'_gripper_joint1').qpos[0] - d.joint(arm+'_gripper_joint2').qpos[0]
+            timing['jaw_mm'] = round(float(gap)*1000, 2)
+            if status.ok and result.grasp and command.action == 'close':
+                width = result.grasp['width_mm']
+                if not guarded or timing['jaw_mm'] < 1.2:
+                    status = reject('未检测到可靠双指夹持，停止搬运', 'GRASP_FAILED')
+                elif abs(timing['jaw_mm']-width) > min(12., width*.45):
+                    status = reject('夹持宽度与视觉候选不符，停止搬运', 'GRASP_FAILED')
+            if status.ok and command.action == 'open' and _holding(robot, arm):
+                status = reject('张爪后仍有夹持接触', 'RELEASE_FAILED')
+        elif guarded and not _holding(robot, arm):
+            status = reject('搬运前失去夹持', 'GRASP_LOST')
+        elif np.max(abs(robot.data.qpos[arm_slice(robot.model, arm)]-start)) > .01:
+            status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
+        else:
+            status = robot.submit_plan(command, arm, cancel, live, require_grasp=guarded, allowed=item.allowed)
+        previous = perf_counter()
+        result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
+        if not status.ok:
+            return _failure(result, status, i)
+    return result
+
+
+def _failure(result, error, index=None):
+    result.failed_index = index
+    if isinstance(result, ProgramResult):
+        result.failed_waypoint_idx = getattr(error, 'failed_waypoint_idx', None)
+    for key in ActionResult.model_fields:
+        setattr(result, key, getattr(error, key))
+    return result
+
+
+def _preview(initial, prepared, cancel):
+    """Decimate the actual timed joint controls, not a line between TCP endpoints."""
+    d = copy(initial)
+    segments = []
+    for item in prepared:
+        plan = item.command
+        row = dict(stage=item.name)
+        if isinstance(plan, trajectory_planner.Plan):
+            joints = arm_slice(d.model, item.arm)
+            path = []
+            for i in np.linspace(0, len(plan.controls)-1, min(33, len(plan.controls)), dtype=int):
+                if cancel.is_set():
+                    raise InterruptedError
+                d.qpos[joints] = plan.controls[i, :6]
+                mj.mj_fwdPosition(d.model, d)
+                xyz, rot = pose(d, item.arm)
+                path.append(dict(t_s=(int(i)+1)*d.model.opt.timestep, xyz_mm=(xyz*1000).round(3).tolist(),
+                                 rpy_deg=rot.as_euler('xyz', degrees=True).round(3).tolist()))
+            row.update(duration_s=plan.report.duration_s, path=path,
+                       max_pos_err_mm=plan.report.max_pos_err_mm, max_rot_err_deg=plan.report.max_rot_err_deg)
+        segments.append(row)
+    return segments
+
+
+def run(robot, req, cancel, views, *, preview, refresh):
+    """No semantic policy, target search, automatic arm choice or retries."""
+    start = perf_counter()
+    result = ProgramResult(selected_arm=getattr(req, 'arm', None))
+    try:
+        frame_guard.validate_program(views)
+        if isinstance(req, EvaluateGraspRequest):
+            rot = Rotation.from_euler('xyz', req.rpy_deg, degrees=True)
+            result.grasp = perception.evaluate_grasp(views, req.xyz_mm, rot, req.opening_mm, req.expected_width_mm)
+            return result
+        robot.skill_progress = SkillProgress(arm=req.arm, stage='planning', index=0, count=len(req.actions))
+        with robot._lock:
+            live = robot._live
+        initial = robot.data
+        prepared, index, error = _prepare(robot, initial, req.arm, req.actions, cancel,
+                                          program=result, views=views)
+        if error:
+            return _failure(result, error, index)
+        if preview:
+            result.preview = _preview(initial, prepared, cancel)
+            return result
+        if cancel.is_set():
+            raise InterruptedError
+        frame_guard.validate_program(refresh())
+        if not robot.consume_frame(req.frame_id):
+            return _failure(result, reject('预检期间照片已失效', 'STALE_FRAME'))
+        result.planning_ms = round((perf_counter()-start)*1000, 2)
+        return _execute(robot, live, prepared, cancel, result)
+    except perception.VisionError as exc:
+        return _failure(result, reject(str(exc), exc.code))
+    except TimeoutError:
+        return _failure(result, reject('预检复拍超时', 'SENSOR_ERROR'))
+    except InterruptedError:
+        return _failure(result, reject('程序已中断', 'ESTOP_ACTIVE'))
+    finally:
+        if not result.planning_ms:
+            result.planning_ms = round((perf_counter()-start)*1000, 2)
+        robot.skill_progress = None
