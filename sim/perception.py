@@ -224,16 +224,26 @@ def region(depth, camera, req, *, include_points):
     k = np.array(camera['K'], dtype=float)
     k[:2, 2] -= [x, y]
     k[:2] /= req.stride
-    xyz = point_cloud(patch, dict(camera, K=k))
-    valid = np.isfinite(xyz).all(axis=2) & (patch > 0)
+    with np.errstate(invalid='ignore'):  # infinite depth is a missing return
+        xyz = point_cloud(patch, dict(camera, K=k))
+    raw = np.isfinite(xyz).all(axis=2) & (patch > 0)
+    valid = raw
     if req.z_range_mm:
         lo, hi = req.z_range_mm
-        valid &= (xyz[..., 2] >= lo) & (xyz[..., 2] <= hi)
+        valid = raw & (xyz[..., 2] >= lo) & (xyz[..., 2] <= hi)
     points = xyz[valid]
     out = dict(frame_id=req.frame_id, cam_id=req.cam_id, stride=req.stride,
                count=len(points), valid_count=len(points), downsampled=False)
     if not len(points):
-        return dict(out, code='SENSOR_ERROR', message='选区内没有符合条件的有效深度')
+        if raw.any():
+            z = xyz[..., 2][raw]
+            return dict(out, code='EMPTY_SELECTION', raw_valid_count=len(z),
+                        raw_z_range_mm=[float(z.min()), float(z.max())],
+                        message='Z 筛选后选区为空，可在同一帧调整或取消 z_range_mm 后重试')
+        if np.any(np.isfinite(depth) & (depth > 0)):
+            return dict(out, code='INSUFFICIENT_POINTS',
+                        message='选区采样点没有有效深度，可在同一帧调整选区或减小步长')
+        return dict(out, code='SENSOR_ERROR', message='整帧没有有效深度')
     low, high = points.min(axis=0), points.max(axis=0)
     out.update(min_mm=low.tolist(), max_mm=high.tolist(), span_mm=(high-low).tolist(),
                median_mm=np.median(points, axis=0).tolist())
