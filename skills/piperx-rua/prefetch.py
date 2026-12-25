@@ -1,5 +1,6 @@
 """Local Codex UserPromptSubmit: a single simulation photo, never an action."""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -45,6 +46,10 @@ def look():
         if not re.fullmatch('[a-f0-9]{32}', uid) or result.get('code') != 'OK':
             raise ValueError
         frame = dict(code='OK', frame_id=uid, busy=False, estop=False)
+        mode = result.get('control_mode')
+        if mode not in ('manual', 'skydive'):
+            raise ValueError
+        frame['control_mode'] = mode
         for key, name in [('grid_path', 'head_overview_grid.png'), ('head_path', 'head_overview.png'),
                           ('side_path', 'table_side.png')]:
             path = Path(result[key])
@@ -64,6 +69,8 @@ def look():
 
 def main():
     try:
+        if os.environ.get('PIPERX_SESSION') == 'dev':
+            return
         event = json.load(sys.stdin.buffer)
         if (event.get('hook_event_name') != 'UserPromptSubmit' or event.get('permission_mode') == 'plan'
                 or not matches(event['prompt']) or not Path(event['cwd']).resolve().is_relative_to(ROOT)):

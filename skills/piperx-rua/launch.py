@@ -1,5 +1,7 @@
 """Optional interactive Codex CLI: pre-attach a fresh photo for robot tasks."""
 import argparse
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,8 +17,11 @@ def command(executable, mode, prompt):
         frame = look()
         if frame['code'] != 'OK':
             raise ValueError('RUA: ' + frame['code'])
-        args.extend(['-i', frame['grid_path'], '-i', frame['head_path'], '-i', frame['side_path']])
-        prompt = f"[RUA_FRAME {frame['frame_id']}] 已检查空闲及急停，附头部网格、原图、侧图。按 $piperx-rua 使用本帧。\n{prompt}"
+        args.extend(['-i', frame['grid_path']])
+        metadata = json.dumps(frame, ensure_ascii=False, separators=(',', ':'))
+        prompt = f"[RUA_FRAME {metadata}] 已附网格图。按 $piperx-rua 使用本帧。\n{prompt}"
+    else:
+        prompt = '仅开发，不操作现场仿真。\n' + prompt
     return [*args, '--', prompt]
 
 
@@ -32,4 +37,4 @@ if __name__ == '__main__':
         args = command(executable, options.mode, options.prompt)
     except ValueError as exc:
         sys.exit(str(exc))
-    sys.exit(subprocess.call(args, cwd=ROOT))
+    sys.exit(subprocess.call(args, cwd=ROOT, env=dict(os.environ, PIPERX_SESSION=options.mode)))

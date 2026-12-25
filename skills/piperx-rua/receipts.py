@@ -1,0 +1,67 @@
+"""Small agent receipts; local drill-down never contacts the simulation."""
+import json
+from pathlib import Path
+import re
+from uuid import uuid4
+
+DIRECTORY = Path(__file__).resolve().parents[2] / 'logs' / 'rua'
+
+
+def read(uid, section):
+    if not re.fullmatch('[0-9a-f]{32}', uid):
+        raise ValueError('invalid diagnostics id')
+    path = DIRECTORY / (uid + '.json')
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError('diagnostics not found')
+    report = json.loads(path.read_text(encoding='utf-8'))
+    # A successful read does not imply the original action succeeded.
+    return dict(ok=True, diagnostics_id=uid, result=report if section == 'all' else report.get(section))
+
+
+def receipt(command, result):
+    """Distinguish dispatch (including scans) from placement confirmation."""
+    steps = result.get('steps')
+    last = steps[-1] if steps else None
+    code = result.get('code', 'INVALID_REQUEST' if result.get('status') == 422 else 'UNKNOWN')
+    ok = result.get('ok') is True and code == 'OK'
+    # No recorded steps after a disconnect, driver fault or interruption is
+    # not proof of no motion. Never suggest resubmitting such a command.
+    executed = None
+    if last:
+        executed = True
+    elif result.get('status') == 422 or (steps == [] and not ok and code not in ('ESTOP_ACTIVE', 'UNKNOWN')
+                                        and not result.get('verification')):
+        executed = False
+    brief = dict(ok=ok, code=code, executed=executed)
+    if result.get('selected_arm'):
+        brief['arm'] = result['selected_arm']
+    if 'step_ms' in result:
+        brief['duration_s'] = round(result['step_ms'] / 1000, 3)
+    if last:
+        brief.update(last_stage=last['stage'], last_arm=last['arm'])
+    for step in steps or []:
+        if step['stage'] == 'inspect':
+            brief['scan_arm'] = step['arm']
+            break
+    verification = result.get('verification') or {}
+    if verification:
+        brief.update(confirmed=verification.get('confirmed') is True, image=verification.get('head_path'))
+    if not ok:
+        brief['message'] = result.get('message', code)
+        for key in ('failed_index', 'failed_waypoint_idx'):
+            if result.get(key) is not None:
+                brief[key] = result[key]
+    elif not last or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
+        brief.update(ok=False, code='UNCONFIRMED', message='Incomplete action evidence; do not retry')
+    try:
+        if DIRECTORY.resolve() != DIRECTORY:
+            raise OSError('redirected diagnostics directory')
+        DIRECTORY.mkdir(parents=True, exist_ok=True)
+        uid = uuid4().hex
+        with (DIRECTORY / (uid + '.json')).open('x', encoding='utf-8') as file:
+            json.dump(result, file, ensure_ascii=False, allow_nan=False)
+        brief['diagnostics_id'] = uid
+    except (OSError, ValueError):
+        # A local disk error must not turn a completed action into a retry.
+        brief['diagnostics_unavailable'] = True
+    return brief

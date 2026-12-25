@@ -48,7 +48,9 @@ def test_direct_task_filter_and_launcher(rua, monkeypatch):
     monkeypatch.setattr(launch, 'look', lambda: dict(code='OK', frame_id='abc', grid_path='grid',
                                                     head_path='rgb', side_path='side'))
     args = launch.command('codex.exe', 'robot', '拍照')
-    assert 'model_reasoning_effort=low' in args and args.count('-i') == 3
+    assert 'model_reasoning_effort=low' in args and args.count('-i') == 1
+    assert args[args.index('-i') + 1] == 'grid'
+    assert 'rgb' in args[-1] and 'side' in args[-1]
     assert 'abc' in args[-1] and not hook.matches(args[-1])
 
 
@@ -89,7 +91,7 @@ def test_look_admission_and_stop(tmp_path):
         assert http.get('/api/look').json()['code'] == 'ESTOP_ACTIVE'
 
 
-def run_hook(http, text):
+def run_hook(http, text, mode='robot'):
     setup = json.loads((ROOT/'.codex/hooks.json').read_text(encoding='utf8'))
     command = setup['hooks']['UserPromptSubmit'][0]['hooks'][0]['command'].split()
     # Exercise the hook even in relocated copies of the project, without
@@ -99,7 +101,7 @@ def run_hook(http, text):
     event = dict(hook_event_name='UserPromptSubmit', cwd=str(ROOT), prompt=text)
     p = subprocess.run([sys.executable, *command[1:-1], SKILL/'prefetch.py'], timeout=5,
                        input=json.dumps(event, ensure_ascii=False), capture_output=True, encoding='utf8',
-                       env=dict(os.environ, PIPERX_PORT=str(http.base_url.port)))
+                       env=dict(os.environ, PIPERX_SESSION=mode, PIPERX_PORT=str(http.base_url.port)))
     assert p.returncode == 0, p.stderr
     if p.stdout:
         output = json.loads(p.stdout)['hookSpecificOutput']
@@ -116,6 +118,7 @@ def test_prefetch_to_tidy_one_capture():
 def check_capture(tmp_path):
     with service(tmp_path/'episodes') as (http, _):
         assert run_hook(http, '为什么还没拍照') is None
+        assert run_hook(http, '看看桌面', mode='dev') is None
         full = cli(http, 'observe', '--grid')
         quick = cli(http, 'look')
         assert quick['ok'] and not quick['busy'] and not quick['estop'] and quick['jaw_mm']['left'] > 99
@@ -125,7 +128,7 @@ def check_capture(tmp_path):
         photo = run_hook(http, '把橙色积木放入木盒')
         print('look ms', quick['capture_ms'], 'hook wall ms', round((perf_counter()-t)*1000, 1),
               'JSON chars', len(json.dumps(full)), len(json.dumps(quick)))
-        assert photo['code'] == 'OK', photo
+        assert photo['code'] == 'OK' and photo['control_mode'] == quick['control_mode'], photo
         for key in ('head_path', 'grid_path', 'side_path'):
             with Image.open(photo[key]) as im:
                 assert im.size == (640, 480)
@@ -134,8 +137,16 @@ def check_capture(tmp_path):
         target, dest = pixels({'cameras': {'head_overview': {'rgb_path': photo['head_path']}}}, 'cube')
         request = dict(frame_id=quick['frame_id'], target_uv=target, destination_uv=dest)
         assert http.post('/api/tidy_item', json=request).json()['code'] == 'STALE_FRAME'
-        result = cli(http, 'tidy-item', '--frame-id', photo['frame_id'], '--target', *target, '--destination', *dest)
-        assert result['ok'] and result['verification']['confirmed']
+        result = cli(http, 'tidy-item', '--brief', '--scan', 'auto', '--frame-id', photo['frame_id'],
+                     '--target', *target, '--destination', *dest)
+        assert result['ok'] and result['confirmed'] and result['executed']
+        assert Path(result['image']).is_file() and result['arm'] in ('left', 'right')
+        detail = cli(http, 'diagnostics', result['diagnostics_id'])['result']
+        assert detail['verification']['head_path'] == result['image'] and detail['steps']
+        assert cli(http, 'diagnostics', result['diagnostics_id'], '--section', 'steps')['result'] == detail['steps']
+        sizes = [len(json.dumps(r, ensure_ascii=False, separators=(',', ':')).encode()) for r in (detail, result)]
+        print('full vs brief bytes', sizes)
+        assert sizes[1] < sizes[0] / 3
         cli(http, 'estop')
         assert run_hook(http, '看看桌面') == {'code': 'ESTOP_ACTIVE'}
     log = json.loads(next((tmp_path/'episodes').glob('*.json')).read_text(encoding='utf8'))

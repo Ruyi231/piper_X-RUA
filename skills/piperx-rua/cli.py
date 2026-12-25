@@ -14,6 +14,9 @@ class Parser(argparse.ArgumentParser):
 def request():
     parser = Parser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    diagnostics = commands.add_parser('diagnostics', help='read a saved --brief result locally; no HTTP')
+    diagnostics.add_argument('uid')
+    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'all'), default='all')
     commands.add_parser('state')
     commands.add_parser('look', help='idle check + head grid and side image, one request')
     commands.add_parser('estop')
@@ -85,8 +88,15 @@ def request():
             skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
             skill.add_argument('--no-home', dest='return_home', action='store_false')
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
+    for name in ('tidy-item', 'execute-program'):
+        commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
     cmd = args.pop('command')
+    brief = args.pop('brief', False)
+    if brief or cmd == 'diagnostics':
+        import receipts
+    if cmd == 'diagnostics':
+        return receipts.read(**args)
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
@@ -113,7 +123,13 @@ def request():
         route += '?overlay_grid=' + str(args.pop('grid')).lower()
     method = 'GET' if cmd in ('observe', 'state', 'look') else 'POST'
     body = json.dumps(args, allow_nan=False) if method == 'POST' else None
-    return send(method, route, body, timeout=4 if cmd == 'look' else 150)
+    try:
+        result = send(method, route, body, timeout=4 if cmd == 'look' else 150)
+    except (ValueError, OSError, HTTPException) as exc:
+        if not brief:
+            raise
+        result = dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
+    return receipts.receipt(cmd, result) if brief else result
 
 
 def send(method, route, body=None, *, timeout):
@@ -122,6 +138,8 @@ def send(method, route, body=None, *, timeout):
         conn.request(method, '/api/'+route, body, {'Content-Type': 'application/json'})
         response = conn.getresponse()
         result = json.loads(response.read())
+        if response.status == 200 and not isinstance(result, dict):
+            raise ValueError('Invalid server response')
         if response.status != 200:
             failure = dict(ok=False, status=response.status, error=result)
             if isinstance(result, dict):
@@ -146,5 +164,5 @@ if __name__ == '__main__':
         data = request()
     except (ValueError, OSError, HTTPException) as error:
         data = dict(ok=False, error=str(error))
-    print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+    print(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')))
     sys.exit(0 if data.get('ok', True) and data.get('valid', True) else 1)
