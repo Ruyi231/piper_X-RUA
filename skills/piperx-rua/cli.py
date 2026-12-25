@@ -82,6 +82,8 @@ def request():
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     compare = commands.add_parser('compare-programs', help='independent offline PD rehearsals; check each evaluation')
     compare.add_argument('--frame-id', required=True)
+    compare.add_argument('--repair-retreat', action='store_true', default=None,
+                         help='offline only: propose a tested detour for a blocked post-handover exit')
     compare.add_argument('--programs', required=True,
                          help='1-4 programs (optional arm, required actions) as JSON array or - for stdin')
     sequence = commands.add_parser('sequence')

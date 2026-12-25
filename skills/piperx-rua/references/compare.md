@@ -10,33 +10,51 @@
 
 `duplicate_of` 是整案重复，不算新尝试；`similar_pickup_to` 表示同臂起手位置差 ≤4 mm、姿态差 ≤5° 且夹宽差 ≤3 mm。同一夹姿失败时优先改变未限定的夹持部位或方向；若已接稳只需改撤离，则保留此前缀。`reused_prefix_steps` 是离线检查点复用数，不是实动步数。
 
+## 松爪后撤离受阻
+
+空中交接且用户未限定撤离路径时，首轮就给 `compare-programs` 加 `--repair-retreat`。已指定严格直线、路线、时序或不允许绕行时禁用。它只做离线搜索，不额外移动、不改变夹持分工，不放宽限位。仅接稳同物并明确松爪后的交出臂直线撤离可替换成样条，终点、终姿、速度上限不变。保留所有前后动作，重新验证后续搬运与释放。
+
+- 原方案仍看 `passed_indices`。原案失败时，独立看 `repaired_indices` 和对应的 `repair.ok`，**不得执行被拒的原直线**。`repair.action_index` 从 0 起；只把该项换成 `repair.replacement`。用 `repair.contacts` 核对同物接手，检查中间航点、`exit_direction` 和 `duration_s` 是否符合授权。无通过修复不自行套用方向。
+- `collision.parts` 和 `clearance_mm` 指失败采样点的部件与有符号间隙，负值表示重叠；`kind=tcp` 时是距 TCP 安全下限的余量。`normal_0_to_1` 是接触法向，不能当作无碰撞路径。`repair.ok=false` 只说明本次有界搜索未通过。
+
 在项目根目录使用 PowerShell。`$id` 是当前帧 ID；`$planA`、`$planB` 分别由本轮实测值构造，如 `@{arm=$arm; actions=$actions}`。用 `-InputObject` 保留单元素数组，保留原始方案及顺序，不从回执重建动作。
 
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
 $cli = '.\skills\piperx-rua\cli.py'
 $choice = $null
+$opts = @() # 空中交接且允许改撤离路径时：$opts = @('--repair-retreat')
 $programs = @($planA, $planB)
 $batch = ConvertTo-Json -InputObject $programs -Depth 12 -Compress
-$r = $batch | & $py $cli compare-programs --frame-id $id --programs - --brief | ConvertFrom-Json
+$r = $batch | & $py $cli compare-programs --frame-id $id --programs - --brief @opts | ConvertFrom-Json
 $r | ConvertTo-Json -Depth 12
 ```
 
 ## 读回执，选定后单独执行
 
-1. 顶层 `ok=true` 只表示比较完成，**不是候选通过**。核对 `executed=false`，按输入顺序看 `evaluations`。`index` 从 0 起；只考虑 `ok=true` 且列入 `passed_indices` 的组。空列表不执行。
+1. 顶层 `ok=true` 只表示比较完成，**不是候选通过**。核对 `executed=false`，按输入顺序看 `evaluations`。`index` 从 0 起；仅考虑通过的原案或通过的修复案；两个列表都空则不执行。
 2. 对照每次闭爪的 `contacts[].arm`、`jaw_mm` 与 `expected_mm`、双指接触 `bilateral`、稳定闭合 `stable` 与两指法向力 `pad_normal_n`；接手还要确认 `same_load=true`。结合路径净空和任务终态选案，不默认选第一组或最快组。行内 `duration_s` 是已预演的模拟时长，失败时可能只是一段；顶层耗时不是动作时长。
 3. 被拒时查看该组 `code/message`、`failed_index`（组内动作）、`failed_stage`、`failed_arm`、`failed_waypoint_idx`。`diagnostics <diagnostics_id> --section evaluations` 只读本地详情。仅按 [停止与诊断](recovery.md) 处理可纠正的离线拒绝，合计最多三轮离线改案，不重复同案。
-4. 仅在有实动授权、帧与控制权仍有效、空闲且未急停时，把核对过的通过索引赋给整数 `$choice`，用同一 `$id`、原组默认臂和原动作**只发一次**。不得拼接或改写通过方案。
+4. 仅在有实动授权、帧与控制权仍有效、空闲且未急停时，把核对过的通过索引赋给整数 `$choice`，用同一 `$id`、原组默认臂和选定方案**只发一次**。不得拼接多组或自行改写通过方案。
 
 ```powershell
 if ($r.ok -ne $true -or $r.executed -ne $false -or ($choice -isnot [int] -and $choice -isnot [long]) -or
-    $choice -lt 0 -or $choice -ge $programs.Count -or $r.passed_indices -notcontains $choice -or
-    $r.evaluations[$choice].index -ne $choice -or $r.evaluations[$choice].ok -ne $true) { return }
+    $choice -lt 0 -or $choice -ge $programs.Count -or $r.evaluations[$choice].index -ne $choice) { return }
 $plan = $programs[$choice]
+$row = $r.evaluations[$choice]
+$selected = @($plan.actions)
+if ($row.ok -ne $true -or $r.passed_indices -notcontains $choice) {
+    $fix = $row.repair
+    if ($opts -notcontains '--repair-retreat' -or $r.repaired_indices -notcontains $choice -or
+        $fix.ok -ne $true -or $fix.contacts[-1].same_load -ne $true -or
+        $null -eq $fix.action_index -or $fix.action_index -ne $row.failed_index -or
+        $fix.action_index -lt 0 -or $fix.action_index -ge $selected.Count -or
+        $fix.replacement.type -ne 'move_spline') { return }
+    $selected[$fix.action_index] = $fix.replacement
+}
 $armArgs = @()
 if ($plan.arm) { $armArgs = @('--arm', $plan.arm) }
-$json = ConvertTo-Json -InputObject $plan.actions -Depth 12 -Compress
+$json = ConvertTo-Json -InputObject $selected -Depth 12 -Compress
 $json | & $py $cli execute-program --brief --frame-id $id @armArgs --actions -
 ```
 

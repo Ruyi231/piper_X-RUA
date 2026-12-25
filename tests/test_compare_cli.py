@@ -50,7 +50,7 @@ def test_compare_wire_evidence_and_local_diagnostics(client, brief):
     assert result['ok'] and result['executed'] is False
     if brief:
         assert result['passed_indices'] == [1]
-        assert result['evaluations'] == [{k: v for k, v in rows[0].items() if k != 'collision'}, rows[1]]
+        assert result['evaluations'] == rows
     else:
         assert result['evaluations'] == rows
     assert run('diagnostics', result['diagnostics_id'], '--section', 'evaluations')['result'] == rows
@@ -105,3 +105,15 @@ def test_compare_timeout_is_not_replayed(client):
     assert not result['ok'] and result['code'] == 'UNKNOWN' and result['executed'] is False
     assert 'sent' not in result and 'passed_indices' not in result
     conn.request.assert_called_once()
+
+
+def test_repaired_candidates_are_not_original_passes(client):
+    run, conn = client
+    patch = dict(ok=True, action_index=0, replacement=dict(type='move_spline'), reused_prefix_steps=13)
+    row = dict(index=0, ok=False, code='SELF_COLLISION', repair=patch, similar_pickup_to=1)
+    reply = dict(ok=True, code='OK', steps=[], evaluations=[row])
+    result = run('compare-programs', '--repair-retreat', '--brief', '--frame-id', 'f',
+                 '--programs', json.dumps([LEFT]), reply=reply)
+    assert json.loads(conn.request.call_args.args[2])['repair_retreat'] is True
+    assert not result['executed'] and result['passed_indices'] == []
+    assert result['repaired_indices'] == [0] and result['evaluations'][0] == row

@@ -180,7 +180,7 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
         if len(pairs):
             safe = allowed[pairs[:, 0], pairs[:, 1]]
             if not safe.all():
-                return contact_error(model, data, pairs[safe.argmin()])
+                return contact_error(model, data, int(safe.argmin()))
 
     if error := collision():
         return fail(0, error)

@@ -35,6 +35,7 @@ class RolloutEvidence:
     cache: PrefixCache | None = None
     key: tuple = ()
     reused: int = 0
+    start_pose: tuple | None = None
     duration_s: float = 0.
     contacts: list[dict] = field(default_factory=list)
 
@@ -71,7 +72,13 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
             return None, index, reject('共同夹持时先明确释放一臂，不可拖动另一臂', 'BUSY')
         # A payload in flight no longer occupies the photographed pixels. Only
         # an explicit receive can use the donor's physical contact as evidence.
-        steps, _, error = _prepare(sim, sim.data, arm, [action], cancel, protect=True, views=views,
+        origin = sim.data
+        if evidence is not None and name == 'move_linear':
+            from .ik_solver import pose
+            tcp, rot = pose(origin, arm)
+            other = 'right' if arm == 'left' else 'left'
+            evidence.start_pose = (tcp*1000, rot, pose(origin, other)[0]*1000)
+        steps, _, error = _prepare(sim, origin, arm, [action], cancel, protect=True, views=views,
                                    width=action.expected_width_mm if donor else None,
                                    program=None if donor else result, rollout_payload=holds.get(arm))
         if error:

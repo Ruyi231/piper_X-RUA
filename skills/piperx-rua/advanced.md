@@ -6,7 +6,7 @@
 
 双臂或自定义规划先按 [目标分析](references/perception.md) 用一次 `analyze-region --scan auto --arm $scanArm --frame-id $id --target $u $v --brief`。操作授权内无需另行提示；仅双臂均获准可选 `--arm auto`。只读或禁止近拍时用 `--scan off`，不得移动。复用返回的 `frame_id` 和 `geometry`，不重复近拍。普通单件抓放不加此前置步骤。
 
-Agent 按当帧图像确认身份、按实测截面设计夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；按 `evaluations` 和 `passed_indices` 选通过组，获准后原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
+Agent 按当帧图像确认身份、按实测截面设计夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；交接撤离可绕行时加 `--repair-retreat`，按 compare.md 区分 `passed_indices` 原案与 `repaired_indices` 修复案，获准后原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
 
 ## 兼容命令（仅在明确指定或排障时使用）
 

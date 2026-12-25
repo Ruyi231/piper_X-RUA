@@ -358,7 +358,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             matrix = self._allowed if policy is None else policy
             allowed = matrix[pairs[:, 0], pairs[:, 1]]
             if not allowed.all():
-                return contact_error(self.model, d, pairs[allowed.argmin()])
+                return contact_error(self.model, d, int(allowed.argmin()))
         return None
 
     def _grasp_contact(self, d, arm):

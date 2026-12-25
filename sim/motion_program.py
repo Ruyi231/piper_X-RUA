@@ -253,6 +253,7 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
 def _compare(robot, req, cancel, views, refresh, result):
     from .serial_program import RolloutEvidence
     from .rollout_cache import PrefixCache, program_key, similar_pickup
+    from .retreat_planner import search
     initial = robot.data
     cache, robot._comparison_cache = robot._comparison_cache, None
     if cache is None or not cache.matches(req.frame_id, initial):
@@ -280,10 +281,20 @@ def _compare(robot, req, cancel, views, refresh, result):
                 if arm in masks:
                     attributes['arm_depth_m'] = masks[arm]
                 local[i] = depth, attributes
-        verdict = ProgramResult()
-        evidence = RolloutEvidence(cache=cache, key=tuple((plan.pickup_arm, part) for part in key))
-        _compile(robot, initial, plan, cancel, local, verdict, evidence=evidence)
+
+        def rehearse(candidate):
+            verdict = ProgramResult()
+            prefix = tuple((candidate.pickup_arm, part) for part in program_key(candidate))
+            evidence = RolloutEvidence(cache=cache, key=prefix)
+            _compile(robot, initial, candidate, cancel, local, verdict, evidence=evidence)
+            return verdict, evidence
+
+        verdict, evidence = rehearse(plan)
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
+        if req.repair_retreat and not verdict.ok:
+            repair = search(plan, verdict, evidence, cancel, rehearse)
+            if repair is not None:
+                row['repair'] = repair
         if plan.pickup_arm:
             row['pickup_arm'] = plan.pickup_arm
             similar = similar_pickup(rows, verdict.grasp, plan.pickup_arm)

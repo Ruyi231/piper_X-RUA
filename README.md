@@ -61,7 +61,9 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 指定路径：Agent 自选抓取姿态和路径
 
-自定义轨迹、双臂交接：`look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原方案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+自定义轨迹、双臂交接：`look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原案或修复案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+
+交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可在确认同物接手、交出臂松爪后，针对撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预演通过的替代方案；按 [选案规程](skills/piperx-rua/references/compare.md) 替换指定动作。比较复用同帧同初态的已验证前缀，实动前仍从起点完整预检。
 
 `analyze-region --frame-id $id --target $u $v --brief` 默认不动。获准操作可加 `--scan auto --arm left`（或获准的 `right`，两臂均获准才用 `auto`）。先看固定视图，证据不足才做一次双视点近拍并回位。复用返回的 `frame_id` 和 `geometry`，不再拍新照。`EMPTY_SELECTION` 只表示高度过滤为空，可在原帧调整。普通单件 `tidy-item` 已内置观察，不额外调用。
 

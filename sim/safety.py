@@ -75,7 +75,8 @@ def table_error(arm, z, depth):
 
 def separation_error(distance):
     return reject(f'双臂间距 {distance*1000:.7g}mm < 安全距离 {SEPARATION*1000:g}mm',
-                  'SELF_COLLISION')
+                  'SELF_COLLISION', collision=dict(kind='tcp', tcp_distance_mm=round(float(distance)*1000, 3),
+                                                   clearance_mm=round(float(distance-SEPARATION)*1000, 3)))
 
 
 def unsafe(model, data, arm, xyz, orientation, other):
@@ -93,16 +94,22 @@ def unsafe(model, data, arm, xyz, orientation, other):
     return None
 
 
-def contact_error(model, data, pair):
+def contact_error(model, data, index):
+    contact = data.contact[index]
+    pair = contact.geom
     parts = [model.geom(int(g)).name or model.body(model.geom_bodyid[g]).name for g in pair]
     # Robot FK only. Never expose an obstacle's simulated pose as a target.
-    collision = dict(parts=parts, tcp_mm={arm: (data.site(arm+'_tcp').xpos*1000).round(2).tolist()
-                                         for arm in LABEL if any(p.startswith(arm+'_') for p in parts)})
+    collision = dict(kind='geometry', parts=parts,
+                     clearance_mm=round(float(contact.dist)*1000, 4),
+                     normal_0_to_1=contact.frame[:3].round(6).tolist(),
+                     tcp_mm={arm: (data.site(arm+'_tcp').xpos*1000).round(2).tolist()
+                             for arm in LABEL if any(p.startswith(arm+'_') for p in parts)})
     if 'table' in parts:
         return reject(f'{parts[1-parts.index("table")]} 触及桌面 Z=0mm', 'TABLE_COLLISION', collision=collision)
     if not all(name.startswith(('left_', 'right_')) for name in parts) or any(name.endswith('_riser') or name == 'floor' for name in parts):
         return reject(' 与 '.join(parts)+' 碰撞', 'OBSTACLE_COLLISION', collision=collision)
     distance = np.linalg.norm(data.site('left_tcp').xpos-data.site('right_tcp').xpos)
+    collision['tcp_distance_mm'] = round(float(distance)*1000, 3)
     return reject(f'{parts[0]} 与 {parts[1]} 碰撞，双臂间距 {distance*1000:.1f}mm '
                   f'（下限 {SEPARATION*1000:g}mm）', 'SELF_COLLISION', collision=collision)
 
