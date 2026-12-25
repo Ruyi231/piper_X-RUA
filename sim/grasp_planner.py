@@ -118,22 +118,55 @@ def _support(xy, normal):
     return hi-lo, min(quality)
 
 
+def _tilts(strategy, *, outward, dense=False):
+    # Pitch about the closing axis leaves both fingers level. An outward
+    # approach constraint may discard samples, never add favoured angles.
+    # Fixed views search one height; fusion spends its extra budget on
+    # multiple heights, yaws and openings instead.
+    angles = (10, 15, 22, 25, 40) if dense else (15, 25, 40)
+    grid = {'top': (0,), 'tilted': [t for a in angles for t in (a, -a)], 'side': (70, -70)}
+    return [t for kind, values in grid.items() if strategy in ('auto', kind)
+            for t in values if not outward or t >= 0]
+
+
+def _score(quality, contact, width, tilt, origin, center, mid):
+    # Use the same payload reference for all contact regions. Horizontal
+    # eccentricity increases load torque; a narrow grip is not itself better.
+    lever = np.linalg.norm(origin[:2]-center)
+    lost_margin = max(0., width+22-100)
+    score = (75*quality + 15*contact - .22*abs(tilt) - .20*lever
+             - .22*abs(origin[2]-mid) - .40*lost_margin)
+    return round(float(score), 10)  # Ignore roundoff in equivalent rotations.
+
+
+def _rank_key(g):
+    # Break ties by pose, not discovery order. Opposite jaw directions are
+    # equivalent for alignment with the nominal closing axis.
+    return (-g.score, -abs(g.rotation.as_matrix()[1, 1]), *g.xyz,
+            *g.rotation.as_quat(), g.width, getattr(g, 'opening_mm', 0.))
+
+
 def closing_risk(points, grasp):
     """Compare the actual pad band with the silhouette and wider shank sweep."""
-    x, y, z = ((points-grasp.xyz) @ grasp.rotation.as_matrix()).T
+    local = (points-grasp.xyz) @ grasp.rotation.as_matrix()
+    return _closing_evidence(*local.T, grasp.width)[0]
+
+
+def _closing_evidence(x, y, z, expected):
     band = y[(abs(x) <= 12) & (abs(z) <= 10)]
     if len(band) < 16 or np.count_nonzero(band < -2) < 4 or np.count_nonzero(band > 2) < 4:
-        return 'uncertain_width'
+        return 'uncertain_width', 0.
     low, high = np.percentile(band, [.4, 99.6])
     width = high-low
-    if abs(width-grasp.width) > 2 or abs(high+low) > 3:
-        return 'uncertain_width'
+    if abs(width-expected) > 2 or abs(high+low) > 3:
+        return 'uncertain_width', 0.
     # The shank's inner face is recessed just 2 mm from each pad. Keep
     # 1 mm for compliance and registration; ignore isolated depth specks.
     reach = abs(y[(abs(x) < 20) & (z > 9) & (z < 67)])
-    if np.count_nonzero((reach > width/2+1) & (reach < grasp.width/2+34)) >= 3:
-        return 'shank_clearance'
-    return None
+    if np.count_nonzero((reach > width/2+1) & (reach < expected/2+34)) >= 3:
+        return 'shank_clearance', 0.
+    # Symmetric pad distances reduce the push before bilateral contact.
+    return None, 1.-abs(high+low)/3
 
 
 def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None, upper_band=False):
@@ -151,7 +184,8 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None,
     else:
         shape = points
     xy = shape[:, :2]
-    height = support + max(15., ((ring.height if ring else top)-support)*.52)
+    mid = support + ((ring.height if ring else top)-support)*.52
+    height = max(support+15., mid)
     # Piper X: the palm begins about 62 mm behind the TCP. Leave a
     # clearance reserve while retaining pad overlap on the supporting wall.
     height = max(height, points[:, 2].max()-55)
@@ -176,6 +210,7 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None,
         xy = tip[:, :2]
         angles = [np.rad2deg(np.arctan2(outward[1], outward[0]))]
     proposals = []
+    tilts = _tilts(strategy, outward=part == 'handle', dense=True)
     seen = []
     for yaw in angles:
         yaw = (yaw+90)%180-90 if part != 'handle' else yaw
@@ -191,14 +226,7 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None,
         width, opposition = _support(xy, basis[:, 1])
         if not 6 <= width <= 86 or opposition < .25:
             continue
-        if part == 'handle':
-            tilts = [25, 15, 10, 40, 0, 70]
-        else:
-            tilts = [0, 22, -22, 40, -40, 70, -70]
         for tilt in tilts:
-            kind = 'top' if not tilt else 'side' if abs(tilt) >= 65 else 'tilted'
-            if strategy not in ('auto', kind):
-                continue
             rot = Rotation.from_euler('xyz', [0, tilt, yaw], degrees=True)
             origin = np.r_[target, height]
             # TCP closes along local Y. Reject sweeps where an open pad or
@@ -226,10 +254,10 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None,
                 shank = (abs(ox)<20) & (oz>9) & (b<gap+23) & (b > np.where(oz<67, width/2+1, gap+1))
                 if np.any((pad | shank) & (oz < max(75., top-height+35.))):
                     continue
-            score = 100*opposition - .16*width - .10*abs(yaw) - .22*abs(tilt)
-            if part == 'handle' and tilt in (10, 15, 25):
-                score += 12
-            proposals.append(Candidate('handle' if part == 'handle' else 'body', center if ring else target,
+            _, contact = _closing_evidence(x, y, z, width)
+            reference = center if ring else target
+            score = _score(opposition, contact, width, tilt, origin, reference, mid)
+            proposals.append(Candidate('handle' if part == 'handle' else 'body', reference,
                                        origin, rot, width, score, top, support, rim, bool(ring and ring.loaded)))
     if part == 'auto' and ring and not upper_band:
         try:
@@ -238,4 +266,4 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None,
             pass  # Only auto may fall back to a body grasp.
     if not proposals:
         raise VisionError('没有满足开度、对夹支撑和指垫净空的候选姿态', 'GRIPPER_CLEARANCE')
-    return sorted(proposals, key=lambda c: -c.score)
+    return sorted(proposals, key=_rank_key)

@@ -17,8 +17,6 @@ class LocalCandidate(planner.Candidate):
         return {**super().describe(), 'opening_mm': self.opening_mm}
 
 
-# Pitch is about the closing axis: the two fingers stay level even at 70°.
-_TILTS = {'top': (0,), 'tilted': (15, -15, 25, -25, 40, -40), 'side': (70, -70)}
 _EXTRA = np.array([22., 12., 6., 32.])
 
 
@@ -70,7 +68,8 @@ def _handle(points, ring):
 def _seeds(region, part, strategy, segment, ring, top):
     points, center, target, yaws, heights = region
     support = segment.support_mm
-    tilts = [t for k, values in _TILTS.items() if strategy in ('auto', k) for t in values]
+    tilts = planner._tilts(strategy, outward=part == 'handle')
+    mid = support + .52*((ring.height if ring else top)-support)
     xy = points[:, :2]-target
     top_only = np.ptp(points[:, 2]) < 3.
     for yaw in yaws:
@@ -100,8 +99,6 @@ def _seeds(region, part, strategy, segment, ring, top):
             strips = [abs(across-shift-sign*width/2) < 2.5 for sign in (-1, 1)]
             opposed = all(np.any(strip & (abs(along) <= 12)) for strip in strips)
             for tilt in tilts:
-                if part == 'handle' and tilt < 0:
-                    continue  # Approach from outside the annulus only.
                 rot = Rotation.from_euler('xyz', [0, tilt, yaw], degrees=True)
                 s, c = rot.as_matrix()[2, [0, 2]]
                 # Lowest pad or shank corner, including 1 mm floor clearance.
@@ -124,8 +121,7 @@ def _seeds(region, part, strategy, segment, ring, top):
                     continue
                 # Touching just the visible lid is not evidence of side contact.
                 contact = 0. if top_only else min(hits/8, 1.)
-                score = (75*quality + 15*contact - .12*width - .20*abs(tilt)
-                         - .22*abs(height-heights[0]) - .05*abs(yaw) - abs(shift) - offset)
+                score = planner._score(quality, contact, width, tilt, origin, center, mid)
                 yield LocalCandidate(part, center, origin, rot, float(width), float(score), top,
                                      support, segment.rim_mm, bool(ring and ring.loaded),
                                      opening_mm=min(100., width+22))
@@ -197,21 +193,20 @@ def _shortlist(options):
     # same pose at four openings. Reserve alternatives for every approach.
     directions, poses, taken = set(), set(), Counter()
     selected = []
-    for g in sorted(options, key=lambda g: -g.score):
+    for g in sorted(options, key=planner._rank_key):
         _, pitch, yaw = np.rint(g.rpy)
         kind = 'top' if pitch == 0 else 'side' if abs(pitch) >= 65 else 'tilted'
-        direction = (g.part, pitch, yaw)
-        pose = (*direction, g.xyz[2])
-        variant = 'gap' if pose in poses else 'height' if direction in directions else 'direction'
-        bucket = (g.part, kind, variant)
+        direction = (pitch, yaw)
+        pose = (*direction, *g.xyz)
+        variant = 'gap' if pose in poses else 'position' if direction in directions else 'direction'
+        bucket = (kind, variant)
         if taken[bucket] >= (10 if variant == 'direction' else 4):
             continue
         taken[bucket] += 1
         directions.add(direction)
         poses.add(pose)
-        g.score -= {'direction': 0, 'height': 4, 'gap': 8}[variant]
         selected.append(g)
-    return sorted(selected, key=lambda g: -g.score)
+    return selected
 
 
 def propose(segment: Segment, obstacles_mm, part='auto', strategy='auto', *,

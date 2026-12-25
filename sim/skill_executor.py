@@ -34,7 +34,10 @@ def _actions(req, grasp, drop):
             offset = grasp.rotation.inv().apply(offset)
         end = drop + offset
         offset_z = grasp.xyz[2]-grasp.support_mm
-        end[2] = max(65., grasp.release_min, drop[2]+offset_z+25., 85. if grasp.part == 'handle' else 0.)
+        # An eccentric hold can swing further under gravity. Reserve extra
+        # clearance by measured lever length, independent of the part label.
+        swing = min(20., .5*np.linalg.norm(offset))
+        end[2] = max(65.+swing, grasp.release_min, drop[2]+offset_z+25.)
         clearance = req.clearance_mm
         if grasp.rim_mm > grasp.support_mm:
             # The rounded arc starts moving laterally up to 30 mm below
@@ -190,7 +193,7 @@ def _visual_plan(req, views, fused=None):
         options = propose(obj, fused.points, req.grasp_part, req.strategy, keep_upright=req.keep_upright)
     else:
         options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy, segment=obj, ring=ring)
-        if (options[0].part == 'body' and not (ring and ring.loaded) and
+        if (req.grasp_part != 'handle' and not (ring and ring.loaded) and
                 grasp_planner.closing_risk(obj.points, options[0])):
             # Preserve the requested part and strategy, and check the whole
             # silhouette and neighbouring obstacles at the new height too.
@@ -201,7 +204,11 @@ def _visual_plan(req, views, fused=None):
                 if exc.code != 'GRIPPER_CLEARANCE':
                     raise
             else:
-                options = [g for g in upper if not grasp_planner.closing_risk(obj.points, g)] + options
+                # An upper grip is another geometric alternative, not an
+                # unconditional override of other clear contact regions.
+                options.extend(g for g in upper if not grasp_planner.closing_risk(obj.points, g))
+                options.sort(key=lambda g: (bool(grasp_planner.closing_risk(obj.points, g)),
+                                            grasp_planner._rank_key(g)))
     placement = None
     if destination is not None:
         # Check the full silhouette, not the narrow strip between the pads.
