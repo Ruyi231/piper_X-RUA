@@ -8,6 +8,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from shared.schemas import Reachability, Waypoint
 from .ik_solver import ArmIK, pose, within_tolerance
+from .path_timing import retime
 from .safety import HIGH, LOW, contact_error, reject, unsafe
 
 
@@ -136,15 +137,6 @@ def _bounded_spline(phase, path, solver):
     return spline, None
 
 
-def _cruise(t):
-    """Integrated cubic smoothstep ramps and a constant-speed middle section."""
-    ramp = .2
-    x = np.minimum(t, 1-t)
-    v = np.minimum(x/ramp, 1.)
-    phase = (ramp*(v**3-.5*v**4) + np.maximum(x-ramp, 0.))/(1-ramp)
-    return np.where(t < .5, phase, 1-phase)
-
-
 def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_speed_mps=.25,
          arc=False, opening_mm=None, cruise=False):
     """Only the caller's disposable MjData and a private QP workspace are mutated."""
@@ -257,32 +249,22 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
             peak_mm, peak_deg = max(peak_mm, mid_mm), max(peak_deg, mid_deg)
             break
 
-    # Account for the peak derivative of the time law and local stretch of
-    # the spline (including turns), joint velocity and pure rotation limits.
-    ds = np.diff(samples)
-    distance = np.linalg.norm(np.diff(reference, axis=0), axis=1)
-    angle = (orientation[1:]*orientation[:-1].inv()).magnitude()
-    peak = 1.25 if cruise else 1.875
-    duration = max(.16, duration_s or 0, peak*distance.sum()/max_speed_mps,
-                   peak*max(distance/ds)/max_speed_mps, peak*max(angle/ds)/1.5,
-                   peak*abs(spline(samples, 1)).max()/3.)
-    # Bound lateral acceleration on tight bends. This also prevents the
-    # commanded velocity from reversing in one tick on short out-and-back paths.
-    slopes = np.diff(reference, axis=0)/ds[:, None]
-    curvature = np.linalg.norm(np.diff(slopes, axis=0), axis=1) / ((ds[1:]+ds[:-1])/2)
-    duration = max(duration, peak*np.sqrt(curvature.max()/3.))
-    if cruise:
-        # Peak normalized rate is 1.25 instead of 1.875. Limit the ramp's
-        # tangential acceleration independently of the bend constraint.
-        duration = max(.32, duration, np.sqrt(9.375*max(distance/ds)/1.5))
-    if approach:
-        duration = max(duration, 1.875*peak*abs(delta).max()/(.35*.53))
-    if duration > 120:
-        return fail(owners[-1], reject('轨迹超过 120 s，请拆分任务', 'TRAJECTORY_LIMIT'))
     dt = model.opt.timestep
-    steps = int(np.ceil(duration/dt))
-    clock = _cruise if cruise else ease
-    u = np.clip(clock(np.arange(1, steps+1)/steps), 0., 1.)
+    try:
+        u = retime(samples, reference, orientation, spline, max_speed_mps=max_speed_mps,
+                   duration_s=duration_s, dt=dt, cruise=cruise)
+        if approach:
+            # The shared clock must also respect the finger speed (m/s per jaw).
+            max_rate = np.max(abs(np.diff(jaws(np.r_[0., u]), axis=0)))/dt
+            if max_rate > .53:
+                u = retime(samples, reference, orientation, spline, max_speed_mps=max_speed_mps,
+                           duration_s=len(u)*dt*max_rate/.53*1.01, dt=dt, cruise=cruise)
+                if np.max(abs(np.diff(jaws(np.r_[0., u]), axis=0))) > .53*dt:
+                    raise ValueError('预张开速度超限')
+    except ValueError as exc:
+        return fail(owners[-1], reject(f'轨迹时间规划失败: {exc}', 'TRAJECTORY_LIMIT'))
+    if cancel.is_set():
+        raise InterruptedError
     controls = spline(u)
     bad = np.flatnonzero(np.any((controls < solver.low-1e-9) | (controls > solver.high+1e-9), axis=1))
     if len(bad):
@@ -292,5 +274,5 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
     if approach:
         controls = np.column_stack((controls, jaws(u)))
     report = Reachability(reachable=True, max_pos_err_mm=peak_mm, max_rot_err_deg=peak_deg,
-                          duration_s=steps*dt)
+                          duration_s=len(u)*dt)
     return Plan(report, controls, (positions[-1], rotations[-1], translate))

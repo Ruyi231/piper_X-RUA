@@ -2,7 +2,7 @@
 
 ## 当前阶段
 2026-12-25 · 轨迹 Phase 1：`sim/trajectory_planner.py` 检查导数根，仅过冲轴回退 PCHIP，真实越界报关节/角度/上限或下限/超量；中点残差超限最多细化 3 次，碰撞不绕过。8 项通过（`.tmp/path-p101.log`），含斜夹杯把转水平、曲线速度、四路 GSO 10.54/13.02 Hz。未复现现场原始轨迹或验证茶杯交接。
-
+- Phase 2：`sim/path_timing.py` 前后向局部速度包络，借鉴 TOPP-RA、不依赖外部求解服务；修正 PD 末速超标并验证预张开速度。合成旋转瓶颈 7.809→3.316 s（规划时长）；28 项通过（`.tmp/path-p203.log`），含积木交接、单臂杯把入盒、GSO 四路 13.70/18.41 Hz。
 - 上轮全量 pytest 201/201（`.tmp/agent-suite02.log`）。`752ae2b` 兼容 PowerShell 5.1 负数变字符串，整组本地预检，`diagnostics --section issues` 定位到轴。隔离 65 通过，含 17 步积木交接（`.tmp/rua-adapter02.log`）。未单独验证 MX350，人工门禁未签收。
 - `6400123`：开发前检查工作区，每功能验证后独立本地提交，不擅自推送。`9e11e45`、`62f8694`：`evaluate-grasps` 一帧 ≤32 个候选、干涉区域；`inspect-grasps` 经授权才动，回位复核后换发绑定腕部证据的帧令牌。
 - `7955965`：`execute-program` 支持默认臂及逐动作 `arm` 覆盖，无并行。`sim/serial_program.py` 独立 PD 预演，显式 `receive_from`、持续监测原物接触。隔离 CLI 17 步积木空中交接入盒；不是任意物体成功保证。
