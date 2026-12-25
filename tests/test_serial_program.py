@@ -69,3 +69,53 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
         assert [s['arm'] for s in result['steps']] == [a['arm'] for a in actions]
         assert result['steps'][9]['same_load'] is True and result['steps'][10]['stage'] == 'open'
         assert http.get('/api/state').json()['objects'][0]['released_in_box']
+
+
+def test_tilted_handle_then_rotate_horizontally_toward_bin():
+    """The caller chooses a tilted pose and an escape route, not a named SDK task."""
+    import mujoco as mj
+    from shared.schemas import EvaluateGraspsRequest
+    from sim import grasp_planner, perception
+    from sim.ik_solver import pose
+
+    robot = OfflineRobot()
+    try:
+        robot.reset('gso_semantic_sorting')
+        mj.mj_step(robot.model, robot._live, nstep=250)
+        _, meta = robot.capture_observation(('head_overview', 'table_side'))
+        fid = meta['frame_id']
+
+        def refresh():
+            return robot.skill_views(fid, program=True, moving_arm='left')
+
+        views = refresh()
+        head, side = (perception.point_cloud(*v) for v in views[:2])
+        segment = perception.segment(head, (279, 196), side=side)
+        options = grasp_planner.candidates(segment.points, 'handle', 'tilted', segment=segment)
+        candidates = [dict(xyz_mm=g.xyz, rpy_deg=g.rpy, opening_mm=g.width+22, expected_width_mm=g.width)
+                      for g in options]
+        batch = EvaluateGraspsRequest(arm='left', frame_id=fid, candidates=candidates)
+        checked = motion_program.run(robot, batch, Event(), views, preview=True, refresh=refresh)
+        g = min((options[e['index']] for e in checked.evaluations if e['ok']), key=lambda g: abs(g.rpy[1]-15))
+        actions = [dict(type='move_linear', arm='right', target_xyz_mm=[115,-250,190], max_speed_mps=.17),
+                   grip('left', 'set', opening_mm=g.width+22),
+                   dict(type='move_arc', target_xyz_mm=g.xyz-g.approach*80, target_rpy_deg=g.rpy, clearance_mm=25),
+                   dict(type='move_linear', target_xyz_mm=g.xyz, max_speed_mps=.17),
+                   grip('left', 'close', expected_width_mm=g.width),
+                   dict(type='move_linear', target_xyz_mm=g.xyz+[0,0,140], max_speed_mps=.17),
+                   # Sideways transfer: the handle must not remain frozen behind the jaws.
+                   dict(type='move_linear', target_xyz_mm=[-49,53,198], target_rpy_deg=[-60,7,6], max_speed_mps=.17),
+                   dict(type='move_linear', target_xyz_mm=[0,-100,305], target_rpy_deg=[-90,35,0], max_speed_mps=.17)]
+        program = ProgramRequest(arm='left', frame_id=fid, actions=actions)
+        initial = robot.data
+        preview = motion_program.run(robot, program, Event(), views, preview=True, refresh=refresh)
+        assert preview.ok and not preview.steps, preview
+        np.testing.assert_array_equal(initial.qpos, robot.data.qpos)
+        result = motion_program.run(robot, program, Event(), views, preview=False, refresh=refresh)
+        assert result.ok and result.steps[4]['contact']['bilateral'], result
+        # Independent postconditions: the handle is retained, tool points horizontally toward -Y.
+        final = robot.data
+        assert robot._contact_body(final, 'left') == robot.model.body('blue_mug').id
+        np.testing.assert_allclose(-pose(final, 'left')[1].as_matrix()[:,2], [0,-1,0], atol=.003)
+    finally:
+        robot.close()

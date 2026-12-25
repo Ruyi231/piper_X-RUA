@@ -42,7 +42,7 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views):
         # an explicit receive can use the donor's physical contact as evidence.
         steps, _, error = _prepare(sim, sim.data, arm, [action], cancel, protect=True, views=views,
                                    width=action.expected_width_mm if donor else None,
-                                   program=None if donor else result)
+                                   program=None if donor else result, rollout_payload=holds.get(arm))
         if error:
             return None, index, error
         step = steps[0]

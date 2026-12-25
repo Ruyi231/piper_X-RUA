@@ -34,7 +34,8 @@ class Stage:
     receive_from: str | None = None
 
 
-def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False):
+def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
+             rollout_payload=None):
     """Dry-run every segment in order, including the predicted jaw envelope."""
     d = copy(initial)
     m = d.model
@@ -103,8 +104,17 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if isinstance(action, Approach):
                 opening = action.opening_mm
                 points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
+            fk_policy = policy if protect else robot._allowed
+            if rollout_payload is not None and carrying:
+                # Static FK cannot move a free body with its gripper. Defer
+                # ONLY the held pair to the mandatory physical rollout; keep
+                # the original stage policy for every simulated and live tick.
+                fk_policy = fk_policy.copy()
+                load = np.flatnonzero(m.geom_bodyid == rollout_payload)
+                moving = [i for i, b in enumerate(m.geom_bodyid) if m.body(b).name.startswith(arm+'_')]
+                fk_policy[np.ix_(moving, load)] = fk_policy[np.ix_(load, moving)] = True
             command = trajectory_planner.plan(
-                d, arm, points, home, policy if protect else robot._allowed, cancel,
+                d, arm, points, home, fk_policy, cancel,
                 arc=arc, opening_mm=opening, cruise=tidy or protect,
                 duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
             if not command.report.ok:
