@@ -7,7 +7,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest, EvaluateGraspsRequest,
+from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
@@ -205,13 +205,19 @@ def _preview(initial, prepared, cancel):
     return segments
 
 
-def run(robot, req, cancel, views, *, preview, refresh):
+def run(robot, req, cancel, views, *, preview, refresh, scan=None):
     """No semantic policy, target search, automatic arm choice or retries."""
     start = perf_counter()
     result = ProgramResult(selected_arm=getattr(req, 'arm', None))
     try:
         frame_guard.validate_program(views)
         if isinstance(req, EvaluateGraspsRequest):
+            if isinstance(req, InspectGraspsRequest):
+                from .active_perception import inspect_candidates
+                points = inspect_candidates(robot, req, views, refresh, scan, cancel, result)
+                if points is None:
+                    return result
+                views[0][1]['wrist_points_mm'] = points
             cloud = perception.grasp_cloud(views)
             result.evaluations = []
             for index, candidate in enumerate(req.candidates):
@@ -225,6 +231,10 @@ def run(robot, req, cancel, views, *, preview, refresh):
                 except perception.VisionError as exc:
                     row = dict(ok=False, code=exc.code, message=str(exc), obstruction=getattr(exc, 'detail', None))
                 result.evaluations.append(dict(index=index, **row))
+            if isinstance(req, InspectGraspsRequest):
+                if cancel.is_set():
+                    raise InterruptedError
+                result.inspection['frame_id'] = robot.bind_inspection(req.frame_id, points)
             return result
         if isinstance(req, EvaluateGraspRequest):
             rot = Rotation.from_euler('xyz', req.rpy_deg, degrees=True)
@@ -256,6 +266,8 @@ def run(robot, req, cancel, views, *, preview, refresh):
     except InterruptedError:
         return _failure(result, reject('程序已中断', 'ESTOP_ACTIVE'))
     finally:
+        if isinstance(req, InspectGraspsRequest) and result.steps:
+            robot.consume_frame(req.frame_id)
         if not result.planning_ms:
-            result.planning_ms = round((perf_counter()-start)*1000, 2)
+            result.planning_ms = round((perf_counter()-start)*1000-sum(s['elapsed_ms'] for s in result.steps), 2)
         robot.skill_progress = None

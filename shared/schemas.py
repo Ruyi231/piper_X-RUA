@@ -196,6 +196,10 @@ class EvaluateGraspsRequest(Model):
     candidates: list[GraspPose] = Field(min_length=1, max_length=32)
 
 
+class InspectGraspsRequest(EvaluateGraspsRequest):
+    target_uv: Pixel
+
+
 class ProgramLine(Linear):
     max_speed_mps: Speed = .25
     duration_s: Duration | None = None

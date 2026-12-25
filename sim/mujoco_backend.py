@@ -546,12 +546,24 @@ class MuJoCoBimanualBackend(RobotBackend):
             views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
             if program:
                 views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
+                if len(frame) == 4:
+                    views[0][1]['wrist_points_mm'] = frame[3]
                 opt = self._arm_options.get(moving_arm)
                 if opt is not None:
                     for (_, params), camera in zip(views[:2], ('head_overview', 'table_side')):
                         predicted, _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
                         params['arm_depth_m'] = predicted
         return views
+
+    def bind_inspection(self, frame_id, points):
+        # Rotate the token while retaining the exact registered reference.
+        # Any new photo, reset or successful program drops the extra samples.
+        with self._lock:
+            if not self._frame or self._frame[0] != frame_id:
+                raise perception.VisionError('观察帧已替换', 'STALE_FRAME')
+            uid = uuid4().hex
+            self._frame = (uid, *self._frame[1:3], points)
+            return uid
 
     def consume_frame(self, frame_id):
         with self._lock:

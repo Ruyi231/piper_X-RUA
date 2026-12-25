@@ -39,3 +39,21 @@ def test_batch_feedback_and_reusable_frame(tmp_path):
         assert http.post('/api/evaluate_grasps', json=body).status_code == 422
         cli(http, 'look')
         assert http.post('/api/evaluate_grasps', json=dict(body,candidates=[pose])).json()['code'] == 'STALE_FRAME'
+
+
+def test_explicit_inspection_rotates_reference_and_reuses_evidence(tmp_path):
+    with service(tmp_path/'episodes') as (http, _):
+        frame = cli(http, 'look')['frame_id']
+        pose = dict(xyz_mm=[0,100,20], rpy_deg=[0,0,0], opening_mm=70, expected_width_mm=40)
+        args = ['--arm', 'left', '--candidates', json.dumps([pose])]
+        before = cli(http, 'evaluate-grasps', '--frame-id', frame, *args)
+        result = cli(http, 'inspect-grasps', '--frame-id', frame, '--target', 253,255, *args)
+        assert [s['stage'] for s in result['steps']] == ['inspect','inspect','scan_return']
+        new = result['inspection']['frame_id']
+        assert new != frame and result['evaluations'][0]['ok']
+        body = dict(frame_id=frame, arm='left', candidates=[pose])
+        assert http.post('/api/evaluate_grasps', json=body).json()['code'] == 'STALE_FRAME'
+        repeat = http.post('/api/inspect_grasps', json=dict(body, frame_id=new, target_uv=[253,255])).json()
+        assert repeat['code'] == 'STALE_FRAME' and not repeat['steps']
+        again = cli(http, 'evaluate-grasps', '--frame-id', new, *args)
+        assert again['evaluations'][0]['grasp']['visible_samples'] > before['evaluations'][0]['grasp']['visible_samples']

@@ -19,7 +19,7 @@ from shared.schemas import (
     EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
     RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
     GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
-    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest,
+    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
     PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
 )
 from .episode_logger import EpisodeLogger
@@ -27,7 +27,7 @@ from .streams import Streams
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps"}
+PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
 SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
 
@@ -251,13 +251,13 @@ class Controller:
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)
 
-        if action in PROGRAMS:
-            return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
-                                           preview=action != 'execute_program', refresh=refresh)
         scan = None
-        if isinstance(req, TidyRequest) and req.scan != 'off':
+        if isinstance(req, InspectGraspsRequest) or (isinstance(req, TidyRequest) and req.scan != 'off'):
             def scan(camera):
                 return self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
+        if action in PROGRAMS:
+            return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
+                                           preview=action != 'execute_program', refresh=refresh, scan=scan)
         result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh, scan=scan)
         if action == 'tidy_item' and result.ok and not cancel.is_set():
@@ -366,6 +366,10 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @api.post('/api/measure_geometry')
     async def measure_geometry(req: RegionRequest):
         return await api.state.control.sensor('measure_geometry', req)
+
+    @api.post('/api/inspect_grasps')
+    async def inspect_grasps(req: InspectGraspsRequest) -> ProgramResponse:
+        return await api.state.control.command('inspect_grasps', req)
 
     @api.post('/api/evaluate_grasps')
     async def evaluate_grasps(req: EvaluateGraspsRequest) -> ProgramResponse:

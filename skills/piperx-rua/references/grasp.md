@@ -17,3 +17,4 @@
 
 详细字段见本次回执对应的 [诊断](recovery.md)。指定角度、轨迹或只取紧密嵌套的内容物时，按 [程序](trajectory.md) 处理，不能改抓容器。
 - Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。随后用 `preview` 检查所选完整路径。
+- 固定视角不足且用户允许空臂近拍时，Agent 可明确选择 `inspect-grasps --arm left --frame-id $id --target $u $v --candidates -`，输入同上。这会移动！只发一次，成功后用 `inspection.frame_id` 继续评估和预览，勿再拍照覆盖证据。失败、取消或未知立即停，不自动重发。

@@ -1,7 +1,7 @@
 """Bounded wrist inspection. Only camera calibration, robot FK and measured surfaces.
 
-An inspection is an admitted, contact-free PD round trip. Its point cloud never
-survives the request. Grasp execution is a separate, later commit point.
+An inspection is an admitted, contact-free PD round trip. Extra agent-requested evidence
+lives only on its revalidated frame. Grasp execution is a separate, later commit point.
 """
 from dataclasses import dataclass
 
@@ -131,9 +131,7 @@ def check_scene(before, latest, survey, destination):
         raise VisionError('侧面深度发生变化，丢弃局部点云', 'STALE_FRAME')
 
 
-def inspect(robot, live, req, survey, views, refresh, capture, cancel, result):
-    from .local_fusion import fuse
-
+def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result):
     stages = plan_inspection(robot, req, survey, cancel)
     arm = stages[0].arm
     report = result.inspection
@@ -155,7 +153,8 @@ def inspect(robot, live, req, survey, views, refresh, capture, cancel, result):
     depth, params = samples[0]
     if not np.isfinite(depth[v, u]) or abs(depth[v, u]-params['arm_depth_m'][v, u]) <= .0005:
         raise VisionError('目标被机械臂遮挡', 'SEGMENTATION_FAILED')
-    check_scene(views, refresh(), survey, req.destination_uv)
+    check_scene(views[:5], latest[:5] if (latest := refresh()) else None, survey,
+                getattr(req, 'destination_uv', None))
 
     def sample(step):
         if step.name == 'inspect':
@@ -168,13 +167,51 @@ def inspect(robot, live, req, survey, views, refresh, capture, cancel, result):
         raise InterruptedError
     # Recheck from the original viewpoint after the arm leaves the field.
     # Never treat an occluded region behind the moving wrist as observed.
-    check_scene(views, refresh(), survey, req.destination_uv)
+    check_scene(views[:5], latest[:5] if (latest := refresh()) else None, survey,
+                getattr(req, 'destination_uv', None))
     robot.skill_progress = SkillProgress(arm=arm, stage='fusion', index=0, count=0)
     a, b = (np.asarray(view['origin_mm']) for view in report['views'][2:])
     baseline = float(np.linalg.norm(a-b))
     report['baseline_mm'] = round(baseline, 2)
     if baseline < 30:
         raise VisionError('腕部视点基线不足，不能确认多视角几何', 'SENSOR_ERROR')
+    return samples
+
+
+def inspect_candidates(robot, req, views, refresh, capture, cancel, result):
+    """Scan a click without imposing object segmentation or selecting a pose."""
+    from .local_fusion import _samples
+    uv = frame_guard.register(views, req.target_uv)
+    anchor = perception.point_cloud(*views[0])[uv[1], uv[0]]
+    if not np.isfinite(anchor).all() or not 4 < anchor[2] < perception.MAX_HEIGHT:
+        raise VisionError('请选择可见目标表面', 'SEGMENTATION_FAILED')
+    if 'wrist_points_mm' in views[0][1]:
+        raise VisionError('本帧已近拍，不能重复运动', 'STALE_FRAME')
+    with robot._lock:
+        live = robot._live
+    survey = Survey(uv, anchor, None, 'agent_requested')
+    result.inspection = dict(mode='explicit', reason=survey.reason)
+    samples = _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result)
+    if samples is None:
+        return None
+    frame_guard.validate_program(refresh())
+    points = []
+    for sample, report in zip(samples[2:], result.inspection['views'][2:]):
+        xyz = _samples(*sample, anchor)[0].T
+        report['points'] = len(xyz)
+        report['near_anchor'] = int(np.count_nonzero(np.linalg.norm(xyz-anchor, axis=1) < 35))
+        if report['near_anchor'] < 20:
+            raise VisionError('腕部视点缺少选区证据', 'SEGMENTATION_FAILED')
+        points.append(xyz)
+    return np.vstack(points)
+
+
+def inspect(robot, live, req, survey, views, refresh, capture, cancel, result):
+    from .local_fusion import fuse
+    samples = _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result)
+    if samples is None:
+        return None
+    report = result.inspection
     fused = fuse(samples, survey.anchor, survey.segment)
     report.update(voxel_mm=fused.voxel_mm, local_voxels=len(fused.points),
                   target_voxels=len(fused.segment.points))

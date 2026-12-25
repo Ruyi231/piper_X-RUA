@@ -264,6 +264,9 @@ def grasp_cloud(views):
             excluded += int(own.sum())
             depth = np.where(own, np.nan, depth)
         clouds.append(point_cloud(depth, camera).reshape(-1, 3))
+    wrists = views[0][1].get('wrist_points_mm')
+    if wrists is not None:
+        clouds.append(wrists)
     return np.vstack(clouds), excluded
 
 
@@ -273,6 +276,8 @@ def _depth_speck(views, index, point):
     if len(views) < 2:
         return False
     first = views[0][0].size
+    if index >= first + views[1][0].size:
+        return False
     source = int(index >= first)
     image = views[source][0]
     y, x = divmod(index-source*first, image.shape[1])

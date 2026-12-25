@@ -95,3 +95,4 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 - 私有 MjData 按动作顺序预检夹爪扫掠、轨迹和安全限制，缓存通过的关节控制序列，执行时核对起点。预检不是完整负载动力学预测。双指必须接触同一抓取物，检查失败 `GRASP_FAILED`、携带中连续约 20 ms 失去双指接触 `GRASP_LOST`、张开仍夹持 `RELEASE_FAILED`。失败或急停跳过余下动作，不回滚或重发。除 `tidy_item` 自动生成验收图外，抓放成功仅表示动作完成，需复拍确认放置结果。
 ### Agent 批量抓姿评估
 - `POST /api/evaluate_grasps`：`{arm,frame_id,candidates:[{xyz_mm,rpy_deg,opening_mm,expected_width_mm}]}`，1–32 个同臂候选，同帧只反投影一次，不运动、不消费帧。顶层 `ok` 仅表示完成评估；看 `evaluations[].index/ok/code`，成功有 `grasp`，失败可带 `obstruction`（部件、样本数、世界中心、TCP 坐标包围范围或最小预开度）。单姿评估和程序预检也提供干涉详情。本检查不代替 IK 或全路径预检。
+- `POST /api/inspect_grasps`：参数同批量评估，另加 `target_uv`。这是运动指令，明确授权指定空臂双视点近拍后回位，无夹取。检查前后场景，返回 `inspection.frame_id` 作为原注册照片的新令牌；旧 ID 失效。仅新 ID 的评估及程序预检叠加腕部证据，换图/复位/提交执行即丢弃。该帧不可再次近拍。

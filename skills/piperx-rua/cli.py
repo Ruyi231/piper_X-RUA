@@ -52,10 +52,13 @@ def request():
         region.add_argument('--roi', nargs=4, type=int, required=True, metavar=('U0', 'V0', 'U1', 'V1'))
         region.add_argument('--z-range', dest='z_range_mm', nargs=2, type=float)
         region.add_argument('--stride', type=int, default=4)
-    batch = commands.add_parser('evaluate-grasps')
-    batch.add_argument('--arm', choices=['left', 'right'], required=True)
-    batch.add_argument('--frame-id', required=True)
-    batch.add_argument('--candidates', required=True, help='JSON array or - for stdin')
+    for name in ('evaluate-grasps', 'inspect-grasps'):
+        batch = commands.add_parser(name)
+        batch.add_argument('--arm', choices=['left', 'right'], required=True)
+        batch.add_argument('--frame-id', required=True)
+        batch.add_argument('--candidates', required=True, help='JSON array or - for stdin')
+        if name == 'inspect-grasps':
+            batch.add_argument('--target', dest='target_uv', type=int, nargs=2, required=True)
     evaluate = commands.add_parser('evaluate-grasp')
     evaluate.add_argument('--arm', choices=['left', 'right'], help='exclude only the moving arm from depth checks')
     evaluate.add_argument('--frame-id', required=True)
@@ -104,7 +107,7 @@ def request():
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
-    if cmd == 'evaluate-grasps':
+    if cmd in ('evaluate-grasps', 'inspect-grasps'):
         raw = args['candidates']
         args['candidates'] = json.loads(sys.stdin.read() if raw == '-' else raw)
     if cmd in ('preview', 'execute-program'):
@@ -124,7 +127,7 @@ def request():
     route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
              'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
              'preview': 'preview_trajectory', 'execute-program': 'execute_program', 'evaluate-grasp': 'evaluate_grasp',
-             'evaluate-grasps': 'evaluate_grasps',
+             'evaluate-grasps': 'evaluate_grasps', 'inspect-grasps': 'inspect_grasps',
              'move-arc': 'move_arc', 'move-traj': 'move_trajectory', 'check': 'check_reachability',
              'pixel2world': 'pixel_to_3d'}.get(cmd, cmd)
     if cmd == 'observe':
