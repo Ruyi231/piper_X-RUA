@@ -67,6 +67,8 @@ def request():
     for name in ('plan-grasp', 'pick-place', 'tidy-item'):
         skill = commands.add_parser(name)
         if name == 'tidy-item':
+            skill.add_argument('--scan', choices=['off', 'auto', 'always'],
+                               help='authorize wrist observation motion before grasping (default off)')
             skill.add_argument('--arm', choices=['auto', 'left', 'right'], default='auto')
         else:
             skill.add_argument('--arm', choices=['left', 'right'], required=True)

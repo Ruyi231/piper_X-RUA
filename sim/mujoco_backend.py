@@ -481,6 +481,17 @@ class MuJoCoBimanualBackend(RobotBackend):
         cameras = perception.save_images(save_dir, images, overlay_grid, grid_camera=grid_camera)
         return dict(**metadata, cameras=cameras)
 
+    def inspection_depth(self, camera):
+        """One synchronized depth channel and robot-only FK projection on the GL worker."""
+        current = self.data
+        gl = self._graphics(current).gl
+        opt = self._arm_options.get('both')
+        if opt is None:
+            raise perception.VisionError('当前模型没有双臂深度掩码', 'SENSOR_ERROR')
+        depth, params = perception.capture(gl, current, camera, depth=True)
+        params['arm_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+        return depth, params
+
     def skill_views(self, frame_id, *, program=False, moving_arm=None):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.

@@ -55,7 +55,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 `backend.app:app` 选择无参 `backend.mock_backend.MockRobotBackend` 或 `sim.mujoco_backend.MuJoCoBimanualBackend`，构造完成即处于单臂场景。同步驱动按 RobotBackend 签名，state() 快速返回一致快照，render(camera) 与 close() 由同一专用线程调用（延迟创建 GL），可与动作并行。服务以异步锁串行准入，忙时拒绝不排队。每次动作传独立 threading.Event，插值逐步检查，置位后停止并返回 ESTOP_ACTIVE。急停绕过动作锁，不得因解锁复用或清除旧事件；锁存时拒绝动作，成功复位可解锁，但不可覆盖复位期间的新急停。
 
-## Agent 运动程序（RUA 默认）
+## Agent 运动程序（指定路径）
 
 以下均为本地 POST，使用同一 `look` 或 `observe` 的 `frame_id`。不接收自然语言、物品名和目标实例 ID。API 为 mm、外禀 XYZ 度；所有姿态均按 TCP 定义，局部 ±Y 对夹、−Z 接近。
 
@@ -75,13 +75,16 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 - 执行前核对两路固定相机深度和头图外观，预检后再核对一次。帧被替换、已消耗或场景明显变化返回 `STALE_FRAME`，绝不平移 Agent 航点。开始执行即消耗该帧。预检用独立 FK 副本，按预计夹宽检测机械臂接触，不预测负载后续动力学；运行中按实测接触保护。旧 `sequence` 不是该安全协议的替代。
 - 返回 `selected_arm,planning_ms,step_ms,steps,failed_index,failed_waypoint_idx,grasp,preview` 等。失败索引从 0 起；空 `steps` 表示尚未执行，非空可能已运动。`ok` 仅指程序完成，`verification` 不自动填充，语义验收由 Agent 新拍照完成。急停、忙碌、Episode、阶段状态同技能接口。
 
-## 可选本地任务技能（RUA）
+## 本地任务技能（RUA）
 
-- 快捷模式 `POST /api/tidy_item`：`{frame_id,target_uv:[u,v],destination_uv:[u,v],arm?:"auto"|"left"|"right"}`。仅接受本次头图的两个像素，其他选项同像素 `pick_and_place`。无需提前调用 `plan_grasp`。`auto` 默认许可在跨臂冲突时先移动空闲臂（TCP ≥140 mm，无双指负载），主臂回位后空闲臂回到先前 TCP；`return_home:false` 则仅主臂上退、空闲臂保持避让位。指定单臂绝不移动另一臂。两臂任一检测到负载即拒绝整理。先按距离排序，在离线副本中寻找整组可行解；开始运动后不再换臂或自动重试。
+- 快捷模式 `POST /api/tidy_item`：`{frame_id,target_uv:[u,v],destination_uv:[u,v],arm?:"auto"|"left"|"right",scan?:"off"|"auto"|"always"}`。仅接受本次头图的两个像素，其他选项同像素 `pick_and_place`。无需提前调用 `plan_grasp`。`auto` 默认许可在跨臂冲突时先移动空闲臂（TCP ≥140 mm，无双指负载），主臂回位后空闲臂回到先前 TCP；`return_home:false` 则仅主臂上退、空闲臂保持避让位。指定单臂绝不移动另一臂。两臂任一检测到负载即拒绝整理。先按距离排序，在离线副本中寻找可行解；开始抓取后不再换臂或重试。
+- `scan` 仅适用于 `tidy_item`。`off`（兼容默认）不额外移动，`auto` 允许按需扫描，`always` 请求扫描。无效帧、明显无效像素、已有负载或观察预检失败不会开始扫描。`auto` 根据头图毫米/像素、目标跨度、可见面积、盒沿、指定部位与离线几何判断；只有几何证据不足才升级为一次观察，不在实动失败后重试。自动选臂时可由一臂观察、另一臂抓取；显式指定臂则观察、抓放均限该臂。
+- 两个提交点：先离线检查空臂完整往返（含碰撞、关节与 IK），执行 `inspect` ×2、`scan_return`，回到观察前 TCP；再检查固定视角变化、融合有效视角并离线检查抓放。`fusion` 仅为状态阶段。只融合本次请求内同一目标的可见深度，不补全未知体积、不使用物体位姿。视角不一致或证据不足时可在仅完成观察后终止，`steps` 不能忽略。发生观察运动后原帧不可重用，急停时不保证回位。
+- `inspection` 可空；启用时含 `mode,reason`，`sufficient` 为无额外运动的快速路径。扫描时逐步填充 `arm`（观察臂）、`motion_s`（计划观察运动时长）、`views[]:{camera,origin_mm,range_mm,points?,target_points?}`、`baseline_mm,voxel_mm,local_voxels,target_voxels,candidates`。`range_mm` 到原选点；点数按每路有效深度像素计，体素数已去重；候选数为 IK 之前。`planning_ms` 不含已执行的运动耗时，`step_ms` 含整个请求与验收。`failed_index` 若有则从 0 起，包含观察阶段。
 - `tidy_item` 新增 `selected_arm`、`verification:{confirmed,reason,head_path,...}`（未执行或未采集为 null），`steps[].arm` 标明实际执行臂。`park`、`restore` 是避让与恢复，`approach` 同步两指调宽和连续接近，`verify` 仅为状态阶段。轨迹累计不超过 110 秒。双指接触同物体且开度 ≥1.2 mm、与视觉估计偏差 ≤min(12 mm,45% 估计宽度) 才允许搬运。`PLACEMENT_UNCONFIRMED` 表示释放后原目标未明显移走、落点未观察到相符新增物品或遮挡，`SENSOR_ERROR` 可能表示动作完成但验收采集失败。两者均不可重发。`ok:true` 要求动作和视觉复核通过，仍须查看 `head_path` 复核容器内位置；不以仿真任务标签为证据。
 
-- 像素模式保留最新照片的原始 RGB 与同步深度快照。目标点在不超过 3 px、按焦距和深度估算横向不超过 6 mm 范围内配准；中心深度差须 ≤5 mm，联合检查局部深度、外观与上下文。落点参考像素不跟随移动。执行前复查，像素任务仅在尚未运动、耗时未超过 4 秒且仍能与原图匹配时允许一次离线重算。持续变化、歧义或失效 ID 拒绝执行；不会重新发送已执行的动作。
-- `destination_uv` 是可见支撑面的参考点，不是精确释放中心。在同一连通面、距离参考点 ≤45 mm 内寻找整个负载可容纳的最近可见空位，估计张爪最低高度。`grasp` 增补 `target_uv`、`protruding_load`、`release_min_mm`，有落点时返回 `destination_uv`、`destination_xyz_mm`、`destination_shift_mm`，执行前复查时返回 `replans`。验收以实际选点为准；突出负载还单独比对上部颜色和高度。标志是几何推断，并不证明内容物身份或姿态。
+- 像素模式保留最新照片的原始 RGB 与同步深度快照。目标点在不超过 3 px、按焦距和深度估算横向不超过 6 mm 范围内配准；中心深度差须 ≤5 mm，联合检查局部深度、外观与上下文。落点参考像素不跟随移动。执行前复查，未启用扫描的像素任务仅在尚未运动、耗时未超过 4 秒且仍能与原图匹配时允许一次离线重算。持续变化、歧义或失效 ID 拒绝执行；不会重新发送已执行的动作。
+- `destination_uv` 是可见支撑面的参考点，不是精确释放中心。在同一连通面、距离参考点 ≤45 mm 内寻找整个负载可容纳的最近可见空位，估计张爪最低高度。`grasp` 增补 `target_uv`、`protruding_load`、`release_min_mm`，有落点时返回 `destination_uv`、`destination_xyz_mm`、`destination_shift_mm`，旧像素流程执行前复查时返回 `replans`。验收以实际选点为准；突出负载还单独比对上部颜色和高度。标志是几何推断，并不证明内容物身份或姿态。
 - `POST /api/plan_grasp`：`{arm,frame_id,target_uv:[u,v],grasp_part?:"auto"|"body"|"handle",strategy?:"auto"|"top"|"tilted"|"side"}`。不下发动作，预检至闭爪，`steps` 为空。使用最新照片 ID 与头图整数像素；当前头图对比历史深度后，与同一时刻的侧图融合。`STALE_FRAME` 表示照片已替换、复位、标定变化或 RGB-D 配准不可靠。`SEGMENTATION_FAILED` 表示支撑面或目标轮廓不可靠，`GRIPPER_CLEARANCE` 表示无满足开度、对夹支撑与指垫净空的姿态，`INVALID_DESTINATION` 表示落点不是独立低平面、空间不足或无法安全张爪。`NO_GRASP` 用于未确认命名目标或指定部位。候选使用局部点云，不读取对象位置、名称或成功标签。
 - `POST /api/pick_and_place`：同上，另需 `destination_uv:[u,v]`，可选 `clearance_mm:80`（40–180）、`keep_upright:true`（搬运中维持夹持时的 TCP 姿态，而非强制约束自由物体）、`return_home:true`（返回场景初始 TCP，false 仅上退 90 mm）。从像素直接生成预张爪、弧线预接近、沿抓取方向接近、闭爪、确认、搬运、再确认、释放和退回。明确 `handle` 不得改抓杯身；`side` 为约 70° 倾斜接近，不保证可达。适用桌面或低盒内可独立分割的物体和空旷低平放置区，非任意障碍物路径搜索。
 - 命名模式也用 `POST /api/pick_and_place`，以 `target:"blue_mug"|"orange_cube",destination:"storage_box"` **代替** `frame_id,target_uv,destination_uv`，不混用。其余参数相同。按需拍摄同一快照的头部 RGB、头部和侧面深度，颜色连通域选点并复核物体几何；没有唯一匹配时拒绝。CLI 对应 `pick-place --arm right --object blue_mug --part handle`。

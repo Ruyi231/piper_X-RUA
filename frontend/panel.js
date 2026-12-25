@@ -221,7 +221,8 @@ function showResult() {
   if (!state.online) return feedback('连接中断 · 控制禁用', 'error');
   if (state.skill) {
     const { arm, stage, index, count } = state.skill;
-    const labels = { park: '空闲臂避让', restore: '空闲臂回位', approach: '同步调爪与接近', verify: '视觉复核', planning: '运动预检', move_spline: '样条移动', move_arc: '弧线移动', move_linear: '直线移动',
+    const labels = { inspect: '腕部近拍', scan_return: '观察臂回位', fusion: '局部点云融合',
+      park: '空闲臂避让', restore: '空闲臂回位', approach: '同步调爪与接近', verify: '视觉复核', planning: '运动预检', move_spline: '样条移动', move_arc: '弧线移动', move_linear: '直线移动',
       set: '调整开度', open: '释放', close: '夹持', assert_grasp: '确认夹持', return_home: '安全回位' };
     const percent = state.trajectory ? ` (${Math.round(state.trajectory.progress * 100)}%)` : '';
     return feedback(`${arm === 'left' ? '左臂' : '右臂'} · ${labels[stage] || stage}${count ? ` ${index + 1}/${count}` : ''}${percent}`);

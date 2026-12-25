@@ -37,6 +37,10 @@ def arm_depth_options(model):
         opt.geomgroup[group] = 1
         opt.sitegroup[:] = 0
         options[arm] = opt
+    both = mj.MjvOption()
+    both.geomgroup[:] = options['left'].geomgroup | options['right'].geomgroup
+    both.sitegroup[:] = 0
+    options['both'] = both
     return options
 
 

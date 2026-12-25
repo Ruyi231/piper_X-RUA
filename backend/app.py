@@ -214,7 +214,11 @@ class Controller:
                 method = self.driver.step if action == "step" else self.driver.gripper
                 result = await asyncio.to_thread(method, req, cancel)
             if cancel.is_set() and result.code != "ESTOP_ACTIVE":
-                result = ActionResult(ok=False, code="ESTOP_ACTIVE", message="Interrupted by E-stop")
+                # Preserve actual steps, including an already completed wrist inspection.
+                if isinstance(result, SkillResult):
+                    result.ok, result.code, result.message = False, 'ESTOP_ACTIVE', 'Interrupted by E-stop'
+                else:
+                    result = ActionResult(ok=False, code="ESTOP_ACTIVE", message="Interrupted by E-stop")
         except Exception as exc:
             self.estop = True
             logger.exception("Driver failed during %s; E-stop latched", action)
@@ -250,8 +254,12 @@ class Controller:
         if action in PROGRAMS:
             return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
                                            preview=action != 'execute_program', refresh=refresh)
+        scan = None
+        if isinstance(req, TidyRequest) and req.scan != 'off':
+            def scan(camera):
+                return self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
         result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
-                                         preview=action == 'plan_grasp', refresh=refresh)
+                                         preview=action == 'plan_grasp', refresh=refresh, scan=scan)
         if action == 'tidy_item' and result.ok and not cancel.is_set():
             from shared.schemas import SkillProgress
             from sim.placement_check import verify

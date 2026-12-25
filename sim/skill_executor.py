@@ -7,14 +7,14 @@ import numpy as np
 
 from shared.schemas import (Arc, Grip, Guard, Linear, NamedPickRequest,
                             SequenceRequest, SkillProgress, SkillResult, TidyRequest, Waypoint)
-from . import frame_guard, grasp_planner, legacy_targets, perception, placement_planner, trajectory_planner
+from . import active_perception, frame_guard, grasp_planner, legacy_targets, perception, placement_planner, trajectory_planner
 from .ik_solver import ArmIK, arm_slice, pose
 from .safety import reject
 from .motion_program import Approach, Stage, _execute, _failure, _holding, _prepare
 
 
 def _actions(req, grasp, drop):
-    width = min(100., grasp.width+22)
+    width = getattr(grasp, 'opening_mm', min(100., grasp.width+22))
     distance = max(60., grasp.height-grasp.xyz[2]+30)
     if grasp.rim_mm > grasp.support_mm:
         distance = max(distance, (grasp.rim_mm+35.-grasp.xyz[2]) / -grasp.approach[2])
@@ -55,37 +55,55 @@ def _rank(robot, data, req, options, cancel):
     solver = ArmIK(data.model, req.arm, data.model.key(robot.scene).qpos)
     q = data.qpos[solver.joints]
     valid = []
+    poses = {}
+    local = bool(options) and hasattr(options[0], 'opening_mm')
     for candidate in options:
         if cancel.is_set():
             raise InterruptedError
+        key = (*candidate.xyz, *candidate.rotation.as_quat())
+        if local and key in poses:
+            continue
+        if local and len(poses) >= 48:
+            break
         solution = solver.solve(copy(data), candidate.xyz/1000, candidate.rotation, cancel=cancel)
+        poses[key] = solution.ok
         if solution.ok:
             margin = np.minimum(solution.q-solver.low, solver.high-solution.q).min()
             candidate.score += 5*min(.5, margin) - 2*np.linalg.norm(solution.q-q)
             valid.append(candidate)
         if len(valid) >= 6:
             break
-    return sorted(valid, key=lambda item: -item.score)
+    ranked = sorted(valid, key=lambda item: -item.score)
+    if local and valid:
+        # Try diverse poses first; retain alternate widths for approach collisions.
+        ids = {id(c) for c in valid}
+        for candidate in options:
+            if id(candidate) not in ids and poses.get((*candidate.xyz, *candidate.rotation.as_quat())):
+                ranked.append(candidate)
+                if len(ranked) >= 12:
+                    break
+    return ranked
 
 
-def _reposition(robot, d, arm, xyz, angles, name, cancel):
+def _reposition(robot, d, arm, xyz, angles, name, cancel, protect):
     """Plan an empty-arm move, then advance the offline start for both arms."""
     joints = arm_slice(d.model, arm)
     q0 = d.qpos[joints].copy()
     # Both endpoints of an empty-arm yield are already above the workpiece
     # envelope. Avoid an extra up/down excursion, but still check every knot.
     points = [Waypoint(xyz_mm=xyz, rpy_deg=angles)]
+    policy = robot.program_contacts(arm, False) if protect else robot._allowed
     plan = trajectory_planner.plan(d, arm, points, d.model.key(robot.scene).qpos,
-                                   robot._allowed, cancel, arc=True, cruise=True)
+                                   policy, cancel, arc=True, cruise=True)
     if not plan.report.ok:
         return None, plan.report
-    step = Stage(arm, name, q0, plan)
+    step = Stage(arm, name, q0, plan, policy)
     d.qpos[joints] = plan.controls[-1]
     mj.mj_fwdPosition(d.model, d)
     return step, None
 
 
-def _tidy_plan(robot, initial, req, candidates, drop, cancel):
+def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
     """Search only offline. A live failure must never start another attempt."""
     arms = ['left', 'right'] if req.arm == 'auto' else [req.arm]
     # Bias towards a short approach; use the return distance to break close calls.
@@ -108,7 +126,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel):
         parked = None
         for g in options:
             actions = _actions(req, g, drop)
-            stages, idx, error = _prepare(robot, initial, arm, actions, cancel, g.width, tidy=True)
+            stages, idx, error = _prepare(robot, initial, arm, actions, cancel, g.width, tidy=True, protect=protect)
             if stages:
                 return arm, g, stages, None, None
             failure, failed = error, idx
@@ -119,11 +137,11 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel):
                 # A clearance pose for the robot, independent of object locations.
                 side = 1 if other == 'left' else -1
                 parked, obstacle = _reposition(robot, d, other, [115., side*250., 190.],
-                                                rot.as_euler('xyz', degrees=True), 'park', cancel)
+                                                rot.as_euler('xyz', degrees=True), 'park', cancel, protect)
                 if obstacle:
                     failure, failed = obstacle, 0
                     continue
-            stages, idx, error = _prepare(robot, d, arm, actions, cancel, g.width, tidy=True)
+            stages, idx, error = _prepare(robot, d, arm, actions, cancel, g.width, tidy=True, protect=protect)
             if error:
                 failure, failed = error, idx+1
                 continue
@@ -135,7 +153,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel):
                 final.qpos[joints.stop:joints.stop+2] = [.05, -.05]
                 mj.mj_fwdPosition(final.model, final)
                 restore, error = _reposition(robot, final, other, partner*1000,
-                                               rot.as_euler('xyz', degrees=True), 'restore', cancel)
+                                               rot.as_euler('xyz', degrees=True), 'restore', cancel, protect)
                 if error:
                     failure, failed = error, len(stages)
                     continue
@@ -144,7 +162,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel):
     return None, None, None, failed, failure
 
 
-def _visual_plan(req, views):
+def _visual_plan(req, views, fused=None):
     """Resolve only measured geometry. No motion, model state or scene metadata."""
     named = isinstance(req, NamedPickRequest)
     if named:
@@ -155,14 +173,18 @@ def _visual_plan(req, views):
         if destination is not None:
             frame_guard.register(views, destination, destination=True)
     head, side = (perception.point_cloud(*view) for view in views[:2])
-    obj = perception.segment(head, target, side=side)
+    obj = fused.segment if fused else perception.segment(head, target, side=side)
     ring = grasp_planner.ring_profile(obj.points, obj.support_mm)
     if named:
         legacy_targets.validate(req.target, obj, ring)
     if ring and ring.loaded:
         if not req.keep_upright or head[target[1], target[0], 2] > ring.height+5:
             raise perception.VisionError('检测到突出物，请选容器外壁并保持直立', 'SEGMENTATION_FAILED')
-    options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy, segment=obj, ring=ring)
+    if fused:
+        from .local_grasps import propose
+        options = propose(obj, fused.points, req.grasp_part, req.strategy, keep_upright=req.keep_upright)
+    else:
+        options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy, segment=obj, ring=ring)
     placement = None
     if destination is not None:
         # Check the full silhouette, not the narrow strip between the pads.
@@ -185,8 +207,9 @@ def _visual_plan(req, views):
     return options, target, placement
 
 
-def _plan_once(robot, req, cancel, views):
-    result = SkillResult()
+def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
+    if result is None:
+        result = SkillResult()
     arm = req.arm
     initial = robot.data
     drop = None
@@ -199,14 +222,18 @@ def _plan_once(robot, req, cancel, views):
             return None, _failure(result, reject('照片已被替换或复位，请重新拍照', 'STALE_FRAME'))
         if arm != 'auto' and _holding(robot, arm):
             return None, _failure(result, reject('夹爪已有负载，禁止自动张爪', 'BUSY'))
-        options, target, placement = _visual_plan(req, views)
+        options, target, placement = _visual_plan(req, views, fused)
+        if fused:
+            result.inspection['candidates'] = len(options)
         drop = placement.xyz if placement else None
         if isinstance(req, TidyRequest):
-            arm, grasp, prepared, index, error = _tidy_plan(robot, initial, req, options, drop, cancel)
+            arm, grasp, prepared, index, error = _tidy_plan(
+                robot, initial, req, options, drop, cancel, protect=req.scan != 'off')
             if error:
-                return None, _failure(result, error, index)
-            if sum(s.command.report.duration_s for s in prepared
-                   if isinstance(s.command, trajectory_planner.Plan)) > 110:
+                return None, _failure(result, error, len(result.steps)+index if index is not None else None)
+            duration = sum(s.command.report.duration_s for s in prepared
+                           if isinstance(s.command, trajectory_planner.Plan))
+            if duration + (result.inspection or {}).get('motion_s', 0) > 110:
                 return None, _failure(result, reject('整组运动超过 110 s', 'TRAJECTORY_LIMIT'))
             result.selected_arm = arm
         else:
@@ -230,7 +257,48 @@ def _plan_once(robot, req, cancel, views):
     return prepared, result
 
 
-def run(robot, req, cancel, views=None, preview=False, refresh=None):
+def _active(robot, live, req, cancel, views, refresh, scan, result, start):
+    survey = active_perception.assess(req, views)
+    if not survey.reason:
+        # A simple target should incur no extra motion. Only missing geometric
+        # evidence may upgrade a dry run to a survey, never a live failure.
+        try:
+            prepared, result = _plan_once(robot, req, cancel, views, result=result)
+        except perception.VisionError as exc:
+            if exc.code not in ('NO_GRASP', 'GRIPPER_CLEARANCE'):
+                raise
+            survey.reason = exc.code
+        else:
+            if not result.ok:
+                return result
+            result.inspection = dict(mode=req.scan, reason='sufficient', views=[])
+            active_perception.check_scene(views, refresh(), survey, result.grasp['destination_uv'])
+            return _commit(robot, live, req, prepared, cancel, result, start)
+    result.inspection = dict(mode=req.scan, reason=survey.reason)
+    fused = active_perception.inspect(robot, live, req, survey, views, refresh, scan, cancel, result)
+    if fused is None:
+        return result
+    arm = result.inspection['arm']
+    robot.skill_progress = SkillProgress(arm=arm, stage='planning', index=0, count=0)
+    prepared, result = _plan_once(robot, req, cancel, views, fused=fused, result=result)
+    if not result.ok:
+        return result
+    active_perception.check_scene(views, refresh(), survey, result.grasp['destination_uv'])
+    return _commit(robot, live, req, prepared, cancel, result, start)
+
+
+def _planning_ms(start, result):
+    return round((perf_counter()-start)*1000-sum(s['elapsed_ms'] for s in result.steps), 2)
+
+
+def _commit(robot, live, req, prepared, cancel, result, start):
+    if not robot.consume_frame(req.frame_id):
+        raise perception.VisionError('抓取前照片已失效', 'STALE_FRAME')
+    result.planning_ms = _planning_ms(start, result)
+    return _execute(robot, live, prepared, cancel, result)
+
+
+def run(robot, req, cancel, views=None, preview=False, refresh=None, scan=None):
     """At most one *offline* replan. Never replay a live action on failure."""
     start = perf_counter()
     result = SkillResult()
@@ -239,6 +307,19 @@ def run(robot, req, cancel, views=None, preview=False, refresh=None):
     try:
         with robot._lock:
             live = robot._live
+        if not preview and isinstance(req, TidyRequest) and req.scan != 'off':
+            if not refresh or not scan:
+                raise perception.VisionError('缺少观察回调', 'SENSOR_ERROR')
+            try:
+                result = _active(robot, live, req, cancel, views, refresh, scan, result, start)
+                return result
+            except TimeoutError:
+                return _failure(result, reject('主动观察采集超时', 'SENSOR_ERROR'))
+            finally:
+                if result.steps and not result.planning_ms:
+                    # Failed after observation but before grasp admission.
+                    robot.consume_frame(req.frame_id)
+                    result.planning_ms = _planning_ms(start, result)
         for attempt in range(2):
             prepared, result = _plan_once(robot, req, cancel, views)
             if not result.ok or preview:

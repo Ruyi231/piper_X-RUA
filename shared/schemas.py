@@ -122,6 +122,8 @@ class PickRequest(GraspRequest):
 
 class TidyRequest(PickRequest):
     arm: Literal['auto', 'left', 'right'] = 'auto'
+    # Additional camera motion requires explicit admission, never implied by a photo.
+    scan: Literal['off', 'auto', 'always'] = 'off'
 
 
 class Linear(Model):
@@ -318,6 +320,7 @@ class ActionResult(Model):
 
 class SkillResult(ActionResult):
     selected_arm: Arm | None = None
+    inspection: dict | None = None
     verification: dict | None = None
     grasp: dict | None = None
     steps: list[dict] = Field(default_factory=list)

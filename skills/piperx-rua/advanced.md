@@ -2,7 +2,7 @@
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
-## 默认：Agent 编排，SDK 验证和执行
+## 指定路径：Agent 编排，SDK 验证和执行
 
 先打开本轮照片。若另一臂已获授权且完成避让，先用 `look` 获取新帧，不重复避让。原图上选择像素范围，所有测量使用同一 `$id`。`measure` 返回选区内可见点的最小值、最大值、中位数与跨度；不是实例分割，不包含被遮挡部分。测量细窄盒沿用 `measure --stride 1`，不必手动拆分大选区。`cloud` 额外返回一一对应的 `uv` 和 `xyz_mm`，超过 4096 个有效点时自动抽样并标记 `downsampled=true`。统计量来自全部 `valid_count` 个有效点，不要用抽样数组替代完整测量。可用 `--cam table_side` 换视角，像素也必须相应重选。先测支撑面、杯沿和目标露出部分，再用 `--z-range` 限定世界 Z 范围，避免把其他物体误算进宽度。
 
@@ -40,12 +40,14 @@ $json | & $py $cli execute-program --arm $arm --frame-id $id --actions -
 
 程序只控制一臂，不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。失败时区分 `steps=[]`（未下发）与已有执行记录；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。
 
-## 可选快捷模式：tidy-item
+## 已授权的单件抓放：tidy-item
 
 ```powershell
-& $py $cli tidy-item --frame-id $id --target $u $v --destination $du $dv
+& $py $cli tidy-item --scan auto --frame-id $id --target $u $v --destination $du $dv
 ```
 
+- `--scan auto` 仅用于授权的抓放；不用于只看图。目标较远、可见像素少、盒沿遮挡、指定 `--part handle` 或初始分割/夹姿证据不足时，SDK 会在同一请求内先移动一只空臂，从两个近距离视点测深并回位，再规划抓取。`--arm` 同时限制观察和执行；`--scan off`（省略参数的默认值）禁止额外观察，`always` 强制近拍。`look`、`observe`、`measure`、`cloud`、`preview` 均不扫描或移动。
+- 仅提交一次，不重复发 `look` 干扰旧帧。`inspection.reason=sufficient` 表示未补拍；`inspection.views` 列出视角和目标点贡献。若 `steps` 含 `inspect`/`scan_return`，即使后续规划失败，手臂也已执行过观察动作。场景变化、无有效腕部证据、碰撞或急停即停止，禁止自动重试。成功查看 `verification.head_path`，不要仅凭抓取状态判断。
 - 从低盒取物时，点物体可见表面中央，不要点盒底。图中应能看到物体周围的底面及留给两指的间隙；以同帧空桌面为落点。服务按测得的支撑面和盒沿自动调整高度，无需另发抬升命令。
 - `SEGMENTATION_FAILED` 表示无法分离目标或支撑面，`GRIPPER_CLEARANCE` 表示缺少可对夹的空间或支撑，`INVALID_DESTINATION` 表示落点不合适。报告具体原因，不绕过预检。
 - `--arm auto|left|right` 默认 `auto`，允许必要时让空闲臂先避让、结束后恢复；`--no-home` 会把它留在避让位。用户指定手臂时按要求传入，此时另一臂不动。`--part body|auto|handle` 默认 `auto`；明确要求杯把时必须传 `--part handle`，无解也不得改抓杯身。

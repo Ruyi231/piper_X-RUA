@@ -2,7 +2,15 @@
 
 ## 当前阶段
 
-2026-12-25 · 修复大选区测量错误触发 HTTP 422，完整复测 149 项通过。旧快捷技能、4 个场景和 Web 控制兼容。未重启用户 8000 服务，使用新路由需重启。预拍钩子仍待用户审阅信任，人工鼠标门禁未签收。需求见 `spec.md`。
+2026-12-25 · 单件抓放支持按需腕部近拍、融合与候选筛选，179 项通过。未重启用户 8000 服务；新字段需重启加载，重启会重置仿真。预拍钩子仍待用户审阅信任，人工鼠标门禁未签收。需求见 `spec.md`。
+
+## 2026-12-25 · 主动感知与局部抓取规划
+
+- `shared/schemas.py`、`backend/app.py`、`skills/piperx-rua/` 和项目技能副本：授权单件抓放一次 `tidy-item --scan auto`；`off`（省略时兼容默认）或 `always` 可选。`look`、`observe`、`preview` 不运动。显式手臂约束全程，指定把手不换部位。`frontend/panel.js` 显示观察、回位、融合阶段。接口见 `contracts/api_contract.md`。
+- `sim/active_perception.py`、`sim/camera_renderer.py`、`sim/mujoco_backend.py`：按分辨率、几何证据和任务部位决定是否近拍。观察臂从实时手眼外参规划两个视点，先预检完整往返，在 PD 到位后采深度，不从物体真值读取位姿。回位后检查头侧变化；`steps` 保留已经执行的观察，失败不重发。
+- `sim/local_fusion.py`、`sim/local_grasps.py`、`sim/skill_executor.py`、`sim/motion_program.py`：按请求融合头、侧、两次腕部深度（1.5 mm 体素），过滤双臂投影与不一致观测；搜索多方向、高度、开度，筛查扫掠净空、Mink IK 和完整路径。近拍不是全物体补全；不可见、紧贴或动态目标仍可能拒绝，松爪后遮挡可导致验收未确认。
+- `tests/test_active_perception.py`、`tests/test_local_fusion.py`、`tests/test_local_grasps.py`：新增 30 项。隔离测试远端积木头图 454 个目标点、腕部 7298/7384；右臂从盒内夹杯把放右侧桌面通过。跨臂冲突落点仍被拒绝。实时 CLI 杯把入盒用时 16.89 s（观察运动计划 4.96 s），左腕两次近拍基线 104.74 mm，筛出 27 个候选，右臂一次闭爪，验收通过。
+- 全量 pytest 179/179，465.43 s（`.tmp/ap_suite01.log`），GSO 分拣/交接渲染 13.53/18.29 Hz。`python -m tests.benchmark --scan --scene gso_semantic_sorting` 强制近拍罐头入盒 16.54 s，24 s 四路 640×480 HTTP 每路平均 14.08 Hz，最低 2 s 窗口 13 Hz，峰值 471 MiB，服务 Python C 盘写入审计通过（`.tmp/ap_bench_final.log`）；未单独验证 MX350。
 
 ## 2026-12-25 · 选区测量与点云返回上限分离
 

@@ -31,7 +31,7 @@ class Stage:
     allowed: np.ndarray | None = None
 
 
-def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None):
+def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False):
     """Dry-run every segment in order, including the predicted jaw envelope."""
     d = copy(initial)
     m = d.model
@@ -42,8 +42,9 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
     prepared = []
     duration = 0.
     strict = program is not None
-    carrying = strict and robot._grasp_contact(initial, arm)
-    if strict:
+    protect = protect or strict
+    carrying = protect and robot._grasp_contact(initial, arm)
+    if protect:
         policies = {pads: robot.program_contacts(arm, pads) for pads in (False, True)}
     for i, action in enumerate(actions):
         if cancel.is_set():
@@ -51,13 +52,13 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         name = action.action if isinstance(action, Grip) else action.type
         opening = None
         start = d.qpos[joints].copy()
-        policy = policies[carrying or name == 'close'] if strict else None
+        policy = policies[carrying or name == 'close'] if protect else None
         if isinstance(action, Grip):
             command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
-            if strict:
+            if protect:
                 if carrying and name != 'open':
                     return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
-                if name == 'close':
+                if strict and name == 'close':
                     xyz, rot = pose(d, arm)
                     gap = float((d.qpos[fingers][0]-d.qpos[fingers][1])*1000)
                     width = action.expected_width_mm
@@ -96,8 +97,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 opening = action.opening_mm
                 points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
             command = trajectory_planner.plan(
-                d, arm, points, home, policy if strict else robot._allowed, cancel,
-                arc=arc, opening_mm=opening, cruise=tidy or strict,
+                d, arm, points, home, policy if protect else robot._allowed, cancel,
+                arc=arc, opening_mm=opening, cruise=tidy or protect,
                 duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
             if not command.report.ok:
                 return None, i, command.report
@@ -118,9 +119,10 @@ def _holding(robot, arm):
         return robot._grasp_contact(robot._live, arm)
 
 
-def _execute(robot, live, prepared, cancel, result):
+def _execute(robot, live, prepared, cancel, result, *, on_step=None):
     guarded = isinstance(result, ProgramResult) and _holding(robot, result.selected_arm)
     previous = None
+    offset = len(result.steps)
     for i, item in enumerate(prepared):
         arm, stage, start, command = item.arm, item.name, item.start, item.command
         if cancel.is_set():
@@ -156,7 +158,9 @@ def _execute(robot, live, prepared, cancel, result):
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
-            return _failure(result, status, i)
+            return _failure(result, status, offset+i)
+        if on_step:
+            on_step(item)
     return result
 
 

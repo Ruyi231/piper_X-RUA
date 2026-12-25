@@ -19,13 +19,13 @@ WINDOW = 2
 WINDOWS = 5
 
 
-def observe(port, camera, barrier, clock):
+def observe(port, camera, barrier, clock, windows=WINDOWS):
     connection = HTTPConnection('127.0.0.1', port, timeout=10)
     try:
         connection.request('GET', '/api/stream/' + camera)
         stream = connection.getresponse()
         assert stream.status == 200 and 'multipart/x-mixed-replace' in stream.getheader('Content-Type')
-        counts = [0] * WINDOWS
+        counts = [0] * windows
         for index in range(1000):
             assert stream.readline().startswith(b'--frame')
             headers = parse_headers(stream)
@@ -42,7 +42,7 @@ def observe(port, camera, barrier, clock):
                     barrier.wait(timeout=30)
                 continue
             window = int((perf_counter() - clock[0]) / WINDOW)
-            if window >= WINDOWS:
+            if window >= windows:
                 return [n / WINDOW for n in counts]
             counts[window] += 1
         raise AssertionError('stream not throttled')
@@ -88,8 +88,9 @@ def run_program(client, start, initial):
 
 
 def measure(backend, continuous=False, large=False, scene='single_pick_place', rua=False, skill=False,
-            tidy=False, program=False):
+            tidy=False, program=False, scan=False):
     continuous = continuous or large
+    tidy = tidy or scan
     skill = skill or tidy
     clock = []
     barrier = Barrier(len(CAMERAS) + 1, action=lambda: clock.append(perf_counter()))
@@ -116,9 +117,14 @@ def measure(backend, continuous=False, large=False, scene='single_pick_place', r
             target = ((r > 215) & (g > 200) & (b < 105) if scene in GSO_LAYOUTS else
                       (r > 230) & (g < 130) & (b < 50))
             floor = (r > 175) & (r < 222) & (r-g > 41) & (g-b > 39) & (b > 70)
-            tidy_request = dict(frame_id=photo['frame_id'], target_uv=center(target), destination_uv=center(floor))
+            tidy_request = dict(scan='always' if scan else 'off', frame_id=photo['frame_id'],
+                                target_uv=center(target), destination_uv=center(floor))
         with ThreadPoolExecutor(max_workers=len(CAMERAS)) as pool:
-            feeds = {cam: pool.submit(observe, client.base_url.port, cam, barrier, clock) for cam in CAMERAS}
+            # A wrist survey and camera return can extend past the standard 10 s.
+            # Cover the entire HTTP transaction, not just the initial scan.
+            windows = 12 if scan else WINDOWS
+            feeds = {cam: pool.submit(observe, client.base_url.port, cam, barrier, clock, windows)
+                     for cam in CAMERAS}
             try:
                 barrier.wait(timeout=30)
             except Exception:
@@ -135,6 +141,10 @@ def measure(backend, continuous=False, large=False, scene='single_pick_place', r
             if tidy:
                 result = client.post('/api/tidy_item', json=tidy_request, timeout=35).raise_for_status().json()
                 assert result['ok'] and result['verification']['confirmed'], result
+                if scan:
+                    print('active inspection:', result['inspection'])
+                    assert result['inspection']['baseline_mm'] >= 30
+                    assert perf_counter()-clock[0] <= windows*WINDOW, 'scan outlasted stream measurement'
                 print('tidy ms:', result['step_ms'], 'planning:', result['planning_ms'], result['selected_arm'])
                 assert client.get('/api/state').json()['task_success']
             elif skill:
@@ -193,10 +203,11 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--skill', action='store_true')
     mode.add_argument('--tidy', action='store_true')
+    mode.add_argument('--scan', action='store_true', help='Two wrist viewpoints during a tidy skill')
     mode.add_argument('--program', action='store_true')
     args = parser.parse_args()
     if args.program and (args.mock or args.rua):
         parser.error('--program requires MuJoCo without --rua')
-    if (args.skill or args.tidy) and (args.scene not in ('single_pick_place', 'gso_semantic_sorting') or args.mock or args.rua):
+    if (args.skill or args.tidy or args.scan) and (args.scene not in ('single_pick_place', 'gso_semantic_sorting') or args.mock or args.rua):
         parser.error('--skill/--tidy requires MuJoCo single_pick_place or gso_semantic_sorting without --rua')
-    measure('mock' if args.mock else None, args.continuous, args.large, args.scene, args.rua, args.skill, args.tidy, args.program)
+    measure('mock' if args.mock else None, args.continuous, args.large, args.scene, args.rua, args.skill, args.tidy, args.program, args.scan)
