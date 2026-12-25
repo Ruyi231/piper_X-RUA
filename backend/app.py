@@ -19,7 +19,7 @@ from shared.schemas import (
     EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
     RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
     GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
-    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
+    CompareProgramsRequest, ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
     PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
 )
 from .episode_logger import EpisodeLogger
@@ -27,7 +27,7 @@ from .streams import Streams
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
+PROGRAMS = {"compare_programs", "preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
 SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
 
@@ -216,6 +216,8 @@ class Controller:
             if cancel.is_set() and result.code != "ESTOP_ACTIVE":
                 # Preserve actual steps, including an already completed wrist inspection.
                 if isinstance(result, SkillResult):
+                    if action == 'compare_programs':
+                        result.evaluations = None
                     result.ok, result.code, result.message = False, 'ESTOP_ACTIVE', 'Interrupted by E-stop'
                 else:
                     result = ActionResult(ok=False, code="ESTOP_ACTIVE", message="Interrupted by E-stop")
@@ -245,10 +247,11 @@ class Controller:
             exposure = capture
             if isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)):
                 exposure = partial(capture, moving_arm=req.arm)
-            elif isinstance(req, ProgramRequest):
-                pickup = next((a for a in req.actions if getattr(a, 'action', None) == 'close'), None)
-                if pickup:
-                    exposure = partial(capture, moving_arm=pickup.arm or req.arm)
+            elif isinstance(req, CompareProgramsRequest):
+                arms = {p.pickup_arm for p in req.programs if p.pickup_arm}
+                exposure = partial(capture, moving_arms=tuple(sorted(arms)))
+            elif isinstance(req, ProgramRequest) and req.pickup_arm:
+                exposure = partial(capture, moving_arm=req.pickup_arm)
             views = await loop.run_in_executor(self.streams.worker, exposure)
             # The skill worker must never use the render context directly.
             def refresh():
@@ -383,6 +386,10 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @api.post('/api/evaluate_grasp')
     async def evaluate_grasp(req: EvaluateGraspRequest) -> ProgramResponse:
         return await api.state.control.command('evaluate_grasp', req)
+
+    @api.post('/api/compare_programs')
+    async def compare_programs(req: CompareProgramsRequest) -> ProgramResponse:
+        return await api.state.control.command('compare_programs', req)
 
     @api.post('/api/preview_trajectory')
     async def preview_trajectory(req: ProgramRequest) -> ProgramResponse:

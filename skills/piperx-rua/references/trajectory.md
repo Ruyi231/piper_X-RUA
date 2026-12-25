@@ -1,6 +1,6 @@
 # 指定路径与嵌套取物
 
-先按 grasp.md 同帧批量评估多个抓姿。仅用户允许时才用 `inspect-grasps` 主动近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。预览拒绝时按 recovery.md 改案。
+先按 grasp.md 同帧批量评估多个抓姿。仅用户允许时才用 `inspect-grasps` 主动近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。用 [完整方案对比](compare.md) 做独立离线 PD 预演。拒绝时按 recovery.md 改案。
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
@@ -15,7 +15,7 @@
 & $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下是模板，不是固定轨迹。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
 
 ```powershell
 # 数值来自当前帧的测量和规划；含算术的单个分量加括号。
@@ -32,17 +32,8 @@ $actions = @(
   @{type='gripper'; action='open'},
   @{type='move_linear'; target_xyz_mm=$above}
 )
-$json = ConvertTo-Json -InputObject $actions -Compress -Depth 8
-# 只预览，不移动。逐项都指定了 arm 时，两次调用均可省略 --arm。
-$preview = $json | & $py $cli preview --arm $arm --frame-id $id --actions - | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $preview.ok -ne $true) { $preview; return }
-$preview.preview
 ```
 
-将数值 JSON 通过标准输入传递，避免 PowerShell 5.1 丢掉引号。预览失败时按 recovery.md 判断能否纠错。仅获授权且预览通过、核对路径后，复用同一 `$json`、`$id` 和手臂设置，**只发一次**：
-
-```powershell
-$json | & $py $cli execute-program --brief --arm $arm --frame-id $id --actions -
-```
+将每套动作独立装入 `@{arm=$arm; actions=$actions}`。按 [完整方案对比](compare.md) 用 `compare-programs` 逐组检查；`preview` 可另看单条轨迹，不替代整组比较。保留同帧原方案，仅获实动授权后选择通过组原样 `execute-program` 一次。
 
 默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。

@@ -7,7 +7,8 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
+from shared.schemas import (ActionResult, Arc, CompareProgramsRequest, Grip, GripperRequest, Linear,
+                            EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
@@ -233,12 +234,63 @@ def _preview(initial, prepared, cancel):
     return segments
 
 
+def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
+    """Use the same contact-aware compiler for comparison, preview and dispatch."""
+    arms = [a.arm or plan.arm for a in plan.actions]
+    result.selected_arm = arms[0] if len(set(arms)) == 1 else None
+    if evidence is not None or result.selected_arm is None or plan.pickup_arm:
+        from .serial_program import prepare_serial
+        prepared, index, error = prepare_serial(robot, initial, arms, plan.actions, cancel, result, views,
+                                                evidence=evidence)
+    else:
+        prepared, index, error = _prepare(robot, initial, arms[0], plan.actions, cancel, program=result, views=views)
+    if error:
+        action = plan.actions[index]
+        _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])
+    return prepared
+
+
+def _compare(robot, req, cancel, views, refresh, result):
+    from .serial_program import RolloutEvidence
+    initial = robot.data
+    rows = []
+    for index, plan in enumerate(req.programs):
+        if cancel.is_set():
+            raise InterruptedError
+        robot.skill_progress = SkillProgress(arm=plan.actions[0].arm or plan.arm, stage='planning',
+                                             index=index, count=len(req.programs))
+        # Never share the previous proposal's arm mask or predicted contacts.
+        local = list(views)
+        if arm := plan.pickup_arm:
+            for i, (depth, params) in enumerate(views[:2]):
+                attributes = params.copy()
+                attributes.pop('arm_depth_m', None)
+                masks = attributes.pop('arm_depth_by_side', {})
+                if arm in masks:
+                    attributes['arm_depth_m'] = masks[arm]
+                local[i] = depth, attributes
+        verdict, evidence = ProgramResult(), RolloutEvidence()
+        _compile(robot, initial, plan, cancel, local, verdict, evidence=evidence)
+        row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
+        rows.append(dict(row, index=index, duration_s=evidence.duration_s, contacts=evidence.contacts))
+    if cancel.is_set():
+        raise InterruptedError
+    # No successful rows escape if the frame changed during the comparison.
+    frame_guard.validate_program(refresh())
+    if cancel.is_set():
+        raise InterruptedError
+    result.evaluations = rows
+    return result
+
+
 def run(robot, req, cancel, views, *, preview, refresh, scan=None):
     """No semantic policy, target search, automatic arm choice or retries."""
     start = perf_counter()
     result = ProgramResult(selected_arm=getattr(req, 'arm', None))
     try:
         frame_guard.validate_program(views)
+        if isinstance(req, CompareProgramsRequest):
+            return _compare(robot, req, cancel, views, refresh, result)
         if isinstance(req, EvaluateGraspsRequest):
             if isinstance(req, InspectGraspsRequest):
                 from .active_perception import inspect_candidates
@@ -268,21 +320,14 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
             rot = Rotation.from_euler('xyz', req.rpy_deg, degrees=True)
             result.grasp = perception.evaluate_grasp(views, req.xyz_mm, rot, req.opening_mm, req.expected_width_mm)
             return result
-        arms = [a.arm or req.arm for a in req.actions]
-        result.selected_arm = arms[0] if len(set(arms)) == 1 else None
-        robot.skill_progress = SkillProgress(arm=arms[0], stage='planning', index=0, count=len(req.actions))
+        robot.skill_progress = SkillProgress(arm=req.actions[0].arm or req.arm, stage='planning',
+                                             index=0, count=len(req.actions))
         with robot._lock:
             live = robot._live
         initial = robot.data
-        if result.selected_arm is None:
-            from .serial_program import prepare_serial
-            prepared, index, error = prepare_serial(robot, initial, arms, req.actions, cancel, result, views)
-        else:
-            prepared, index, error = _prepare(robot, initial, arms[0], req.actions, cancel,
-                                              program=result, views=views)
-        if error:
-            action = req.actions[index]
-            return _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])
+        prepared = _compile(robot, initial, req, cancel, views, result)
+        if not result.ok:
+            return result
         if preview:
             result.preview = _preview(initial, prepared, cancel)
             return result

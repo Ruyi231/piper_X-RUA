@@ -10,6 +10,7 @@ from shared import schemas
 
 
 REQUESTS = {
+    'compare-programs': schemas.CompareProgramsRequest,
     'preview': schemas.ProgramRequest, 'execute-program': schemas.ProgramRequest,
     'sequence': schemas.SequenceRequest, 'check': schemas.CheckRequest,
     'move-traj': schemas.TrajectoryRequest, 'evaluate-grasp': schemas.EvaluateGraspRequest,
@@ -45,13 +46,17 @@ def _object(pairs):
 def _issue(error):
     loc = error['loc']
     # The discriminated union tag is not a JSON key.
-    if len(loc) >= 3 and loc[0] == 'actions' and isinstance(loc[1], int):
-        loc = loc[:2] + loc[3:]
+    if 'actions' in loc:
+        tag = loc.index('actions') + 2
+        if tag < len(loc) and isinstance(loc[tag-1], int):
+            loc = loc[:tag] + loc[tag+1:]
     path = ''.join(f'[{key}]' if isinstance(key, int) else '.' + key for key in loc).lstrip('.')
     issue = dict(path=path or 'request', type=error['type'], message=error['msg'],
                  received_type='missing' if error['type'] == 'missing' else type(error['input']).__name__)
     if len(loc) >= 2 and loc[-2] in AXES and isinstance(loc[-1], int) and loc[-1] in range(3):
         issue['axis'] = AXES[loc[-2]][loc[-1]]
+    if len(loc) > 1 and loc[0] == 'programs' and isinstance(loc[1], int):
+        issue['program_index'] = loc[1]
     for key in ('actions', 'candidates', 'waypoints'):
         if key in loc:
             index = loc.index(key) + 1
@@ -62,7 +67,7 @@ def _issue(error):
 
 def prepare(command, args):
     """Normalize the wire body in place and validate it as a whole before dispatch."""
-    field = next((k for k in ('actions', 'candidates', 'waypoints') if k in args), None)
+    field = next((k for k in ('programs', 'actions', 'candidates', 'waypoints') if k in args), None)
     try:
         if field:
             raw = args[field]

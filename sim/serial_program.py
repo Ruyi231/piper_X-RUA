@@ -1,5 +1,6 @@
 """Serial, agent-authored arm changes. Predict contacts with private PD rollouts."""
 from copy import copy
+from dataclasses import dataclass, field
 from threading import Lock
 
 from shared.schemas import ProgramResult
@@ -27,7 +28,24 @@ class _Rollout(MuJoCoBimanualBackend):
         return reject('离线伺服预演超时', 'TRACKING_ERROR')
 
 
-def prepare_serial(robot, initial, arms, actions, cancel, result, views):
+@dataclass
+class RolloutEvidence:
+    """Only public servo feedback; never leak simulated poses or body IDs."""
+    duration_s: float = 0.
+    contacts: list[dict] = field(default_factory=list)
+
+    def record(self, elapsed, predicted):
+        self.duration_s = round(elapsed, 3)
+        for step in predicted.steps:
+            if step['stage'] == 'close':
+                contact = dict(step.get('contact', {}), arm=step['arm'], jaw_mm=step['jaw_mm'],
+                               stable=predicted.ok)
+                if 'same_load' in step:
+                    contact['same_load'] = step['same_load']
+                self.contacts.append(contact)
+
+
+def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evidence=None):
     sim = _Rollout(robot, initial)
     prepared = []
     holds = {a: body for a in ('left', 'right') if (body := sim._contact_body(initial, a)) is not None}
@@ -52,6 +70,8 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views):
         other = 'right' if arm == 'left' else 'left'
         step.allowed = step.allowed & sim.program_contacts(other, other in holds)
         predicted = _execute(sim, sim._live, steps, cancel, ProgramResult(selected_arm=arm))
+        if evidence is not None:
+            evidence.record(sim._live.time-initial.time, predicted)
         if not predicted.ok:
             return None, index, predicted
         if name == 'close':

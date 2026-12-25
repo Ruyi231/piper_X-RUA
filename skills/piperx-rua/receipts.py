@@ -27,7 +27,7 @@ def receipt(command, result):
     # No recorded steps after a disconnect, driver fault or interruption is
     # not proof of no motion. Never suggest resubmitting such a command.
     executed = None
-    offline = command in ('preview', 'evaluate-grasp', 'evaluate-grasps')
+    offline = command in ('preview', 'compare-programs', 'evaluate-grasp', 'evaluate-grasps')
     if last:
         executed = True
     elif offline:
@@ -49,8 +49,14 @@ def receipt(command, result):
     verification = result.get('verification') or {}
     if verification:
         brief.update(confirmed=verification.get('confirmed') is True, image=verification.get('head_path'))
-    if result.get('evaluations') is not None:
-        brief['passed_indices'] = [row['index'] for row in result['evaluations'] if row['ok']]
+    evaluations = result.get('evaluations')
+    if evaluations is not None:
+        brief['passed_indices'] = [row['index'] for row in evaluations if row['ok'] is True]
+        if command == 'compare-programs':
+            fields = ('index', 'ok', 'code', 'message', 'duration_s', 'contacts', 'failed_index',
+                      'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase')
+            brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}
+                                    for row in evaluations]
     if (result.get('inspection') or {}).get('frame_id'):
         brief['frame_id'] = result['inspection']['frame_id']
     if not ok:

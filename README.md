@@ -61,15 +61,15 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 指定路径：Agent 自选抓取姿态和路径
 
-`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原方案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
-- **离线改案**：CLI 对轨迹和抓姿的 JSON 数值字段兼容 PowerShell 5.1 产生的数字字符串，复用严格 API 模型整组预检。仅只读评估或预览的本地参数错误（`failure_phase=local_validation` 且 `sent=false`）和几何拒绝可按[诊断规则](skills/piperx-rua/references/recovery.md)修正，合计最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
+- **离线改案**：CLI 对轨迹和抓姿的 JSON 数值字段兼容 PowerShell 5.1 产生的数字字符串，复用严格 API 模型整组预检。仅只读评估或预览的本地参数错误（`failure_phase=local_validation` 且 `sent=false`）、几何拒绝和离线夹持失败可按[诊断规则](skills/piperx-rua/references/recovery.md)修正，合计最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
 - **关节路径**：`sim/trajectory_planner.py` 用 Mink 解算离散点，对 SciPy 三次样条检查各轴导数根与端点。只有过冲的轴换用保形 PCHIP；不裁剪关节或放宽限位。中点末端误差超限时，沿原始笛卡尔曲线插入 IK 点并重新检查（每段最多三次）。真实越界、IK 无解或碰撞仍拒绝。`failed_waypoint_idx` 从 0 起算，弧线包含自动生成的过渡点。
 - **运动时长**：`sim/path_timing.py` 借鉴 TOPP-RA 的前后向可达性思路，按局部曲率及速度、加速度分配时间，不是完整的 TOPP-RA 优化器。`duration_s` 是最短时长，不保证准时到达。Ruckig 社区版的中间航点模式依赖云端，项目未启用它；用 SciPy 在本地平滑统一时间进度，不改原关节路径。必要时延长时间并复核，不满足则返回 `TRAJECTORY_LIMIT`。
 - **约束范围**：每段从静止到静止，按 2 ms 对六轴位置指令做差分（速度 ≤3 rad/s、加速度 ≤24 rad/s²、Jerk ≤1200 rad/s³）；同步预张开每指 ≤0.53 m/s。TCP 速度及旋转按参考路径采样估算。它们是仿真规划参数，不是厂商额定值、连续时间 Jerk 保证或实际负载下的测量值。点动、独立夹爪和急停不走这套时钟。
 - **左右臂交替**：每个动作可独立指定 `arm`，混合程序会在隔离的物理副本中逐步预演。Agent 明确规划避让、交接点、接手与释放，不能同时移动两臂。见[双臂规则](skills/piperx-rua/references/bimanual.md)。
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
-- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，单臂快速预检不模拟自由物体随动或掉落。用新图核对容器与物品。
+- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，含闭爪的单臂程序也做独立 PD 预演；通过不保证抓对物体或最终落入容器。用新图核对容器与物品。
 - `tests/test_program.py` 在隔离的真实接触仿真中覆盖上述取出、主动绕障、失败不动、CLI、帧失效和急停；`python -m tests.benchmark --program --scene gso_semantic_sorting` 测并发四路视频与程序调度。
 
 ### 单件抓放：一次请求，按需腕部近拍
@@ -85,7 +85,7 @@ if ($result.ok -and $result.confirmed) { $result.image }  # 仍须打开图片�
 ```
 
 - 接口不需要物体名称。自动选臂按接近和返回距离排序，碰撞预检发现冲突时可先让空闲臂避让，默认结束后复位到任务前的空闲臂姿态。`--arm left` 或 `--arm right` 只授权移动指定臂；`--part handle` 只抓杯把。
-- `--scan auto` 明确允许额外观察运动。简单目标直接规划；远、小、盒内遮挡、指定把手、指垫处宽度与轮廓不符或上沿可能碰到指杆时，先预检并执行一次空臂双视点近拍和回位，再融合头、侧、腕部深度。`--scan always` 强制走近拍流程。省略或 `off` 不移动相机补拍，可从固定视角改选更靠上的夹持位置。`look`/`observe` 及 `preview` 不会触发观察运动。
+- `--scan auto` 明确允许额外观察运动。简单目标直接规划；远、小、盒内遮挡、指定把手、指垫处宽度与轮廓不符或上沿可能碰到指杆时，先预检并执行一次空臂双视点近拍和回位，再融合头、侧、腕部深度。`--scan always` 强制走近拍流程。省略或 `off` 不移动相机补拍，可从固定视角改选更靠上的夹持位置。`look`/`observe`、`preview` 及 `compare-programs` 不会触发观察运动。
 - 完整诊断中的 `inspection.views` 记录每视角距选点的距离、有效点与目标点数；`baseline_mm` 为两个腕部机位的间距，`target_voxels` 为融合后的目标体素数，`candidates` 为通过几何和落点筛选的候选数，不是保证成功的抓法数。点数增加不等于完整重建。不可见面、紧密嵌套和移动目标仍可能无法分离。
 - 授权近拍时分两次预检：先验证整个观察往返，再用新几何验证整组抓放。若失败须看 `executed`、`last_stage` 和必要的 `steps` 诊断，不能把“没有闭爪”理解为“机械臂没动”。观测位与抓取位可使用不同手臂，`--arm left|right` 同时约束二者。用 `python -m tests.benchmark --scan --scene gso_semantic_sorting` 验证并发四路流。
 - 抓放预检通过后同步调爪和接近，预抓点不停顿。闭爪按预检行程减速，两指接触同一物体后逐渐加力，稳定 20 ms 且开度匹配才搬运。指杆碰撞仍会停止；`diagnostics <ID> --section steps` 的 `close.contact` 可查指垫力和预检开度下限。搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。

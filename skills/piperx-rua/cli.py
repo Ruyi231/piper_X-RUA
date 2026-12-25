@@ -71,6 +71,10 @@ def request():
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
+    compare = commands.add_parser('compare-programs', help='independent offline PD rehearsals; check each evaluation')
+    compare.add_argument('--frame-id', required=True)
+    compare.add_argument('--programs', required=True,
+                         help='1-4 programs (optional arm, required actions) as JSON array or - for stdin')
     sequence = commands.add_parser('sequence')
     sequence.add_argument('--arm', choices=['left', 'right'], required=True)
     sequence.add_argument('--actions', required=True, help='JSON array or - for stdin')
@@ -95,7 +99,8 @@ def request():
             skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
             skill.add_argument('--no-home', dest='return_home', action='store_false')
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
-    for name in ('tidy-item', 'execute-program', 'preview', 'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
+    for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs',
+                 'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
     cmd = args.pop('command')
@@ -107,7 +112,7 @@ def request():
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
-    if cmd in ('preview', 'execute-program', 'sequence', 'check', 'move-traj',
+    if cmd in ('preview', 'compare-programs', 'execute-program', 'sequence', 'check', 'move-traj',
                'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         # Keep schema imports off the emergency stop and observation paths.
         from pathlib import Path
@@ -132,8 +137,8 @@ def request():
         args['active'] = True
     route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
              'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
-             'preview': 'preview_trajectory', 'execute-program': 'execute_program', 'evaluate-grasp': 'evaluate_grasp',
-             'evaluate-grasps': 'evaluate_grasps', 'inspect-grasps': 'inspect_grasps',
+             'preview': 'preview_trajectory', 'compare-programs': 'compare_programs', 'execute-program': 'execute_program',
+             'evaluate-grasp': 'evaluate_grasp', 'evaluate-grasps': 'evaluate_grasps', 'inspect-grasps': 'inspect_grasps',
              'move-arc': 'move_arc', 'move-traj': 'move_trajectory', 'check': 'check_reachability',
              'pixel2world': 'pixel_to_3d'}.get(cmd, cmd)
     if cmd == 'observe':
@@ -148,7 +153,7 @@ def request():
         result = dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
     if brief:
         return receipts.receipt(cmd, result)
-    if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'inspect-grasps'):
+    if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'compare-programs', 'inspect-grasps'):
         import receipts
         if cmd != 'inspect-grasps' and result.get('steps') == []:
             result.setdefault('executed', False)

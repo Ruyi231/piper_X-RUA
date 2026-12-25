@@ -534,7 +534,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         params['arm_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
         return depth, params
 
-    def skill_views(self, frame_id, *, program=False, moving_arm=None):
+    def skill_views(self, frame_id, *, program=False, moving_arm=None, moving_arms=()):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
         frame = self._frame
@@ -555,11 +555,18 @@ class MuJoCoBimanualBackend(RobotBackend):
                 views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
                 if len(frame) == 4:
                     views[0][1]['wrist_points_mm'] = frame[3]
-                opt = self._arm_options.get(moving_arm)
-                if opt is not None:
+                # All proposals use the same RGB-D exposure. Keep masks separate:
+                # the stationary arm must remain an obstacle in each proposal.
+                for arm in ((moving_arm,) if moving_arm else moving_arms):
+                    opt = self._arm_options.get(arm)
+                    if opt is None:
+                        continue  # Keep the full depth image when a mask is unavailable.
                     for (_, params), camera in zip(views[:2], ('head_overview', 'table_side')):
                         predicted, _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
-                        params['arm_depth_m'] = predicted
+                        if moving_arm:
+                            params['arm_depth_m'] = predicted
+                        else:
+                            params.setdefault('arm_depth_by_side', {})[arm] = predicted
         return views
 
     def bind_inspection(self, frame_id, points):

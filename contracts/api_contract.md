@@ -63,12 +63,13 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 |---|---|
 | `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。在冻结帧内按请求步长 1–64 采样（范围含端点），支持 640×480 全图。过滤无效深度和 Z 范围后，全部有效点计入 `valid_count,min_mm,max_mm,span_mm,median_mm`。`measure_geometry` 的 `count=valid_count`。`get_pointcloud` 的 `count` 是实际返回的 `uv,xyz_mm` 对数，最多 4096；超出时 `downsampled=true`，保留各轴极值并分层抽样。数组不写入 Episode。无有效点为 `SENSOR_ERROR`；参数非法返回 HTTP 422 `INVALID_REQUEST`、`detail`、`failed_index:null`、`steps:[]`，不消耗帧也不执行运动。 |
 | `/api/evaluate_grasp` | `{frame_id,arm?,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。建议明确指定 `arm`，省略时保留两臂作为障碍。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
+| `/api/compare_programs` | POST `{frame_id,programs:[{arm?,actions}]}`，1–4 组，复用下方逐组校验。单一快照、逐组独立 PD 预演，不实动、不选案、不消耗帧。顶层 `ok` 仅表示比较完成；`evaluations[]` 按输入顺序返回 `index,ok,code,message,duration_s,contacts`，拒绝时可附 `failed_index,failed_stage,failed_arm,failed_waypoint_idx,collision,obstruction,grasp`。`duration_s` 为已预演模拟时长（失败为部分）；闭爪反馈含 `arm,jaw_mm,expected_mm,bilateral,stable,pad_normal_n`，接手另核对 `same_load`。帧复核失效或急停时整批作废。只有 Agent 可在授权后用相同帧和原方案单次提交 `execute_program`，重新预检，不免检。 |
 | `/api/preview_trajectory` | 与执行程序相同的请求和整组离线检查，不下发、不消耗帧。`preview[]` 按动作列出 `stage`；运动段另含 `duration_s,max_pos_err_mm,max_rot_err_deg,path`，路径由实际关节控制序列前向运动学采样，每段至多 33 个 `{t_s,xyz_mm,rpy_deg}`。 |
 | `/api/execute_program` | `{frame_id,arm?:"left"或"right",actions:[...]}`。一次独占准入，自动重做预检，无需先调用预览。不会自动选臂、改道、回位或重发。 |
 
-指定手臂后，抓取净空与目标证据检查仅排除与该臂当前 FK 投影同像素且光轴深度相差 ≤0.5 mm 的观测点。`grasp.excluded_arm_samples` 为两幅图合计排除的样本数，不是目标附近碰撞点数量。保留前景、另一臂及未知遮挡，未填补不可见表面。`preview_trajectory` 和 `execute_program` 自动使用首次抓取动作的有效 `arm`；原始 RGB-D 配准、IK 和物理碰撞检查不做此过滤。
+指定手臂后，抓取净空与目标证据检查仅排除与该臂当前 FK 投影同像素且光轴深度相差 ≤0.5 mm 的观测点。`grasp.excluded_arm_samples` 为两幅图合计排除的样本数，不是目标附近碰撞点数量。保留前景、另一臂及未知遮挡，未填补不可见表面。`preview_trajectory`、`execute_program` 和 `compare_programs` 每组独立使用首次抓取动作的有效 `arm`；原始 RGB-D 配准、IK 和物理碰撞检查不做此过滤。
 
-程序 1–24 项，运动时间总计 ≤110 s。每项可传 `arm` 覆盖顶层默认臂；无默认时每项必填。只串行，`preview[].arm`、`steps[].arm` 为实际手臂，混合程序 `selected_arm=null`。混合程序在独立 `MjData` 依次用相同的 PD、重力和接触求解器预演各动作，失败不启动实动。持物段静态 FK 不拿段初冻结的负载位置判断该臂与同一负载的接触；这对接触由强制物理预演和实动逐 tick 检查，指杆仍不允许接触。其他几何仍参与静态检查。单臂沿用 FK 快速预检。
+程序 1–24 项，运动时间总计 ≤110 s。每项可传 `arm` 覆盖顶层默认臂；无默认时每项必填。只串行，`preview[].arm`、`steps[].arm` 为实际手臂，混合程序 `selected_arm=null`。混合程序、含闭爪的单臂程序和所有批量比较候选在独立 `MjData` 依次用相同的 PD、重力和接触求解器预演各动作，失败不启动实动。持物段静态 FK 不拿段初冻结的负载位置判断该臂与同一负载的接触；这对接触由强制物理预演和实动逐 tick 检查，指杆仍不允许接触。其他几何仍参与静态检查。不含闭爪的单臂程序单独预览和执行时沿用 FK 快速预检。
 
 - 交接是调用方的计划，不自动插入动作。第二次 `close` 必须由另一臂显式传 `receive_from:"left"` 或 `"right"` 指定尚在夹持的第一臂。接手位置不用移动前照片判断；预演与实动均检查接触、夹宽和同物夹持，成功步带 `same_load:true`。共同夹持期间只能确认或显式松开一臂，执行中持续保护持物臂。禁止把第二次独立拾取伪装成接手。
 

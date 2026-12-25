@@ -240,9 +240,8 @@ class ProgramGuard(Guard):
     arm: Arm | None = None
 
 
-class ProgramRequest(Model):
+class ProgramPlan(Model):
     arm: Arm | None = None
-    frame_id: FrameId
     actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
@@ -260,6 +259,22 @@ class ProgramRequest(Model):
             if len(closes) > 2 or closes[1].receive_from != donor or (closes[1].arm or self.arm) == donor:
                 raise ValueError('Only one pickup and one explicit same-load receive are allowed')
         return self
+
+    @property
+    def pickup_arm(self) -> Arm | None:
+        for a in self.actions:
+            if isinstance(a, ProgramGrip) and a.action == 'close':
+                return a.arm or self.arm
+        return None
+
+
+class ProgramRequest(ProgramPlan):
+    frame_id: FrameId
+
+
+class CompareProgramsRequest(Model):
+    frame_id: FrameId
+    programs: list[ProgramPlan] = Field(min_length=1, max_length=4)
 
 
 class SkillProgress(Model):

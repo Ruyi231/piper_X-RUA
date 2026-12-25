@@ -2,17 +2,19 @@
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
-按需阅读：[测量](references/perception.md) · [特殊夹姿](references/grasp.md) · [PowerShell 程序模板与嵌套取物](references/trajectory.md) · [双臂中转](references/bimanual.md) · [停止与诊断](references/recovery.md)。普通任务仅用 [基础技能](SKILL.md)。
+按需阅读：[测量](references/perception.md) · [特殊夹姿](references/grasp.md) · [PowerShell 程序模板与嵌套取物](references/trajectory.md) · [完整方案对比](references/compare.md) · [双臂交接](references/bimanual.md) · [停止与诊断](references/recovery.md)。普通任务仅用 [基础技能](SKILL.md)。
+
+专项规划由 Agent 按当前帧设计不同夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；按 `evaluations` 和 `passed_indices` 选通过组，获准后原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
 
 ## 兼容命令（仅在明确指定或排障时使用）
 
 `pick-place` 保留像素和命名两种模式，须指定左臂或右臂。以下为互斥示例，不得作为 `tidy-item` 失败后的自动替代。`plan-grasp` 仅预检到夹持，不代表能到落点。
 
 ```powershell
-& $py $cli pick-place --arm right --frame-id $id --target $u $v --destination $du $dv --part handle
-& $py $cli pick-place --arm right --object blue_mug --part handle
+& $py $cli pick-place --arm right --frame-id $id --target $u $v --destination $du $dv
+& $py $cli pick-place --arm right --object blue_mug
 & $py $cli pick-place --arm left --object orange_cube
-& $py $cli plan-grasp --arm right --frame-id $id --target $u $v --part handle
+& $py $cli plan-grasp --arm right --frame-id $id --target $u $v
 ```
 
 ### 旧版 sequence（无程序帧保护）
@@ -61,4 +63,4 @@ $points = @(@{xyz_mm=@($x,$y,($z+60))},@{xyz_mm=@($x,$y,$z)}) | ConvertTo-Json -
 & $py $cli observe --grid
 ```
 
-6. **验收**：待物体落稳，必要时先垂直退开，再检查头部与侧面图，确认正确物品已脱爪、在容器内部，其他物品未误移。双臂交接优先采用中央桌面中转：左臂放下、退开，右臂重新观察并接手。报告照片路径与结果；证据不足时说明未确认。
+6. **验收**：待物体落稳，必要时先垂直退开，再检查头部与侧面图，确认正确物品已脱爪、在容器内部，其他物品未误移。双臂交接按授权方式执行，不擅自改为桌面中转。报告照片路径与结果；证据不足时说明未确认。

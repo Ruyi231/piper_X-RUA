@@ -8,7 +8,7 @@
 & $py $cli tidy-item --brief --scan auto --frame-id $id --target $u $v --destination $du $dv
 ```
 
-- `--scan auto` 仅用于授权的抓放；不用于只看图。目标较远、可见像素少、盒沿遮挡、指定 `--part handle` 或初始分割/夹姿证据不足时，SDK 会在同一请求内先移动一只空臂，从两个近距离视点测深并回位，再规划抓取。`--arm` 同时限制观察和执行；`--scan off`（省略参数的默认值）禁止额外观察，`always` 强制近拍。`look`、`observe`、`measure`、`cloud`、`preview` 均不扫描或移动。
+- `--scan auto` 仅用于授权的抓放；不用于只看图。目标较远、可见像素少、盒沿遮挡、指定 `--part handle` 或初始分割/夹姿证据不足时，SDK 会在同一请求内先移动一只空臂，从两个近距离视点测深并回位，再规划抓取。`--arm` 同时限制观察和执行；`--scan off`（省略参数的默认值）禁止额外观察，`always` 强制近拍。`look`、`observe`、`measure`、`cloud`、`preview`、`compare-programs` 均不扫描或移动。
 - 仅提交一次，不重复发 `look` 干扰旧帧。`inspection.reason=sufficient` 表示未补拍；`inspection.views` 列出视角和目标点贡献。若 `steps` 含 `inspect`/`scan_return`，即使后续规划失败，手臂也已执行过观察动作。场景变化、无有效腕部证据、碰撞或急停即停止，禁止自动重试。成功查看摘要 `image` 并核对 `confirmed`，不要仅凭抓取状态判断。
 - 从低盒取物时，点物体可见表面中央，不要点盒底。图中应能看到物体周围的底面及留给两指的间隙；以同帧空桌面为落点。服务按测得的支撑面和盒沿自动调整高度，无需另发抬升命令。
 - `SEGMENTATION_FAILED` 表示无法分离目标或支撑面，`GRIPPER_CLEARANCE` 表示缺少可对夹的空间或支撑，`INVALID_DESTINATION` 表示落点不合适。报告具体原因，不绕过预检。
@@ -16,5 +16,5 @@
 - `--strategy auto|top|tilted|side` 默认自动。`--clearance` 默认 80 mm，携带时保持抓取姿态，松爪后回当前场景初始 TCP；`--no-home` 仅垂直退出。仅在允许改变负载方向时用 `--allow-reorient`。
 
 详细字段见本次回执对应的 [诊断](recovery.md)。指定角度、轨迹或只取紧密嵌套的内容物时，按 [程序](trajectory.md) 处理，不能改抓容器。
-- Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。随后用 `preview` 检查所选完整路径。
+- Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。这只筛选夹姿；随后按 [完整方案对比](compare.md) 用 `compare-programs` 比较包含后续路径与接手的完整程序。
 - 固定视角不足且用户允许空臂近拍时，Agent 可明确选择 `inspect-grasps --arm left --frame-id $id --target $u $v --candidates -`，输入同上。这会移动！只发一次，成功后用 `inspection.frame_id` 继续评估和预览，勿再拍照覆盖证据。失败、取消或未知立即停，不自动重发。
