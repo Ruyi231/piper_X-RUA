@@ -10,10 +10,10 @@
 & $py $cli measure --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 2
 & $py $cli cloud --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 1 --z-range $low $high
 & $py $cli pixel2world --frame-id $id --cam head_overview --u $du --v $dv
-& $py $cli evaluate-grasp --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
+& $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下是模板，不是固定轨迹：
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下是模板，不是固定轨迹：
 
 ```powershell
 $actions = @(

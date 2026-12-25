@@ -176,3 +176,68 @@ def test_program_no_contact_stops_before_transfer():
         assert status.code == 'GRASP_FAILED'
     finally:
         robot.close()
+
+
+def test_visible_foreground_not_erased_by_robot_projection():
+    from scipy.spatial.transform import Rotation
+    # 16 surface rays, one looking towards the palm. Depth is in metres.
+    depth = np.full((4, 4), .51)
+    depth[0, 0] = .58
+    transform = np.eye(4)
+    transform[2, 3] = -.5
+    arm = np.full_like(depth, np.nan)
+    arm[0, 0] = .58
+    camera = dict(K=[[1000, 0, 2], [0, 1000, 2], [0, 0, 1]], T_world_cam=transform, arm_depth_m=arm)
+    def check():
+        return perception.evaluate_grasp([(depth, camera)], [0, 0, 0], Rotation.identity(), 74, 40)
+    assert check()['excluded_arm_samples'] == 1
+    arm[0, 0] += .002  # a foreground obstacle on the same ray, 2 mm in front
+    with pytest.raises(perception.VisionError, match='掌部') as error:
+        check()
+    assert error.value.code == 'GRIPPER_CLEARANCE'
+    arm[:] = depth
+    with pytest.raises(perception.VisionError) as error:
+        check()
+    assert error.value.code == 'NO_GRASP'  # robot points are not target evidence
+
+
+def test_program_grasp_below_own_hand(tmp_path):
+    # Real HTTP and camera data. Only the image ROI is specified, never a task pose.
+    with service(tmp_path/'episodes') as (http, _):
+        cli(http, 'reset', '--scene', 'gso_semantic_sorting')
+        sleep(.5)
+        frame = cli(http, 'look')['frame_id']
+        xyz = []
+        for camera, roi in [('head_overview', [320, 240, 370, 300]), ('table_side', [288, 280, 350, 341])]:
+            cloud = cli(http, 'cloud', '--frame-id', frame, '--cam', camera, '--roi', *roi,
+                        '--stride', 1, '--z-range', 40, 95)
+            if not xyz:
+                center = np.median(cloud['xyz_mm'], axis=0)
+            xyz.extend(cloud['xyz_mm'])
+        # The side ROI also sees the distant rim. Keep only the neighbourhood of the head click.
+        xyz = np.asarray(xyz)
+        nearby = xyz[np.linalg.norm(xyz[:, :2]-center[:2], axis=1) < 44]
+        lo, hi = np.percentile(nearby, [1, 99], axis=0)
+        pick = np.r_[(lo+hi)[:2]/2, hi[2]-16]
+        width = hi[1]-lo[1]
+        args = dict(frame_id=frame, xyz_mm=pick.tolist(), rpy_deg=[0, 0, 0], opening_mm=74,
+                    expected_width_mm=width)
+        for extra in ({}, {'arm': 'left'}):
+            rejected = http.post('/api/evaluate_grasp', json={**args, **extra}).json()
+            assert rejected['code'] == 'GRIPPER_CLEARANCE' and '掌部' in rejected['message']
+            assert rejected['failed_index'] is None and not rejected['steps']
+        evaluated = cli(http, 'evaluate-grasp', '--frame-id', frame, '--arm', 'right', '--xyz', *pick,
+                        '--rpy', 0, 0, 0, '--opening', 74, '--width', width)
+        assert evaluated['grasp']['excluded_arm_samples'] > 0 and evaluated['selected_arm'] == 'right'
+        actions = [line((pick+[0, 0, 72]).tolist()), dict(type='gripper', action='set', opening_mm=74),
+                   line(pick.tolist()), close(width), line((pick+[0, 0, 95]).tolist())]
+        result = cli(http, 'execute-program', '--arm', 'right', '--frame-id', frame,
+                     '--actions', json.dumps(actions))
+        assert result['ok'] and result['steps'][3]['jaw_mm'] == pytest.approx(width, abs=6)
+        assert result['grasp']['excluded_arm_samples'] > 0
+    # Independent post-run oracle, never used for targeting.
+    record = json.loads(next((tmp_path/'episodes').glob('*.json')).read_text(encoding='utf8'))
+    last = record['steps'][-1]
+    def height(state):
+        return next(o['xyz_mm'][2] for o in state['objects'] if o['id'] == 'orange_figure')
+    assert height(last['after'])-height(last['before']) > 85

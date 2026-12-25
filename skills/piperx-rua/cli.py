@@ -50,6 +50,7 @@ def request():
         region.add_argument('--z-range', dest='z_range_mm', nargs=2, type=float)
         region.add_argument('--stride', type=int, default=4)
     evaluate = commands.add_parser('evaluate-grasp')
+    evaluate.add_argument('--arm', choices=['left', 'right'], help='exclude only the moving arm from depth checks')
     evaluate.add_argument('--frame-id', required=True)
     evaluate.add_argument('--xyz', dest='xyz_mm', type=float, nargs=3, required=True)
     evaluate.add_argument('--rpy', dest='rpy_deg', type=float, nargs=3, required=True)

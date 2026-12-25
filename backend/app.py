@@ -231,7 +231,13 @@ class Controller:
             capture = partial(self.driver.skill_views, frame_id)
             if action in PROGRAMS:
                 capture = partial(capture, program=True)
-            views = await loop.run_in_executor(self.streams.worker, capture)
+            # Arm depth is needed only for the grasp test, not for the second
+            # frame check. Never hide either arm from registration or IK.
+            exposure = capture
+            if isinstance(req, EvaluateGraspRequest) or (isinstance(req, ProgramRequest) and any(
+                    getattr(a, 'action', None) == 'close' for a in req.actions)):
+                exposure = partial(capture, moving_arm=req.arm)
+            views = await loop.run_in_executor(self.streams.worker, exposure)
             # The skill worker must never use the render context directly.
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)

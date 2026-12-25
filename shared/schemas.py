@@ -179,6 +179,7 @@ class RegionRequest(Model):
 
 
 class EvaluateGraspRequest(Model):
+    arm: Arm | None = None
     frame_id: FrameId
     xyz_mm: Coordinates
     rpy_deg: Coordinates

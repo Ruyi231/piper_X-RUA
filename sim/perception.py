@@ -27,8 +27,8 @@ def calibration(gl, cam_id):
     return dict(K=K, T_world_cam=T.tolist(), mirrored=mirrored, width=640, height=480)
 
 
-def capture(gl, snapshot, cam_id, *, depth=False):
-    gl.update_scene(snapshot, camera=cam_id)
+def capture(gl, snapshot, cam_id, *, depth=False, scene_option=None):
+    gl.update_scene(snapshot, camera=cam_id, scene_option=scene_option)
     params = calibration(gl, cam_id)
     if depth:
         gl.enable_depth_rendering()
@@ -232,7 +232,15 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm):
     if opening_mm < expected_width_mm+2:
         raise VisionError('预张开度不足，至少保留 2 mm 余量', 'GRIPPER_CLEARANCE')
     local = []
+    excluded = 0
     for depth, camera in views[:2]:
+        # Compare optical depths along the SAME calibrated ray. A closer
+        # obstacle in front of the arm survives; hidden pixels stay unknown.
+        arm_depth = camera.get('arm_depth_m')
+        if arm_depth is not None:
+            own = np.isfinite(arm_depth) & (np.abs(depth-arm_depth) <= .0005)
+            excluded += int(own.sum())
+            depth = np.where(own, np.nan, depth)
         points = point_cloud(depth, camera).reshape(-1, 3) - xyz_mm
         nearby = points[(np.abs(points) < 160).all(axis=1)]
         local.append(nearby @ rotation.as_matrix())
@@ -244,11 +252,13 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm):
     palm = (a < 30) & (b < 45) & (z > 58) & (z < 125)
     for name, mask in [('指垫', pad), ('指杆', shank), ('掌部', palm)]:
         if mask.any():
-            raise VisionError(name+'与可见表面净空不足', 'GRIPPER_CLEARANCE')
+            hint = '' if 'arm_depth_m' in views[0][1] else '；请用 --arm left/right 指定待评估手臂'
+            raise VisionError(f'{name}与可见表面净空不足（{mask.sum()} 个采样点）'+hint, 'GRIPPER_CLEARANCE')
     # A top surface just above the pads is useful evidence when one side is occluded.
     inside = (a <= 12) & (b <= inner+3) & (z >= -10) & (z <= 55)
     if inside.sum() < 6:
         raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
     return dict(xyz_mm=list(xyz_mm), rpy_deg=rotation.as_euler('xyz', degrees=True).tolist(),
                 width_mm=expected_width_mm, opening_mm=opening_mm, visible_samples=int(inside.sum()),
+                excluded_arm_samples=excluded,
                 visible_y_span_mm=float(np.ptp(y[inside])))

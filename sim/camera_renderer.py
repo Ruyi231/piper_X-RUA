@@ -10,6 +10,36 @@ from shared.schemas import CameraView
 MIRRORED = {'head_overview'}
 
 
+def arm_depth_options(model):
+    """Reserve two normally visible render groups before publishing the new model.
+
+    Only the selected kinematic subtree is projected; no task object poses,
+    segmentation labels or hidden surfaces behind an occluder are queried.
+    """
+    normal = mj.MjvOption()
+    groups = np.flatnonzero(normal.geomgroup)
+    if len(groups) < 3:
+        return {}  # Unfamiliar render layout: keep all measured points.
+    # GSO visuals use group 2. Consolidate only default-visible geoms;
+    # never enable the invisible collision layers or modify MJCF assets.
+    visible = normal.geomgroup[model.geom_group].astype(bool)
+    model.geom_group[visible] = groups[0]
+    options = {}
+    for arm, group in zip(('left', 'right'), groups[1:]):
+        root = model.body(arm+'_base_link').id
+        descendants = {root}
+        for i in range(root+1, model.nbody):
+            if model.body_parentid[i] in descendants:
+                descendants.add(i)
+        model.geom_group[visible & np.isin(model.geom_bodyid, list(descendants))] = group
+        opt = mj.MjvOption()
+        opt.geomgroup[:] = 0
+        opt.geomgroup[group] = 1
+        opt.sitegroup[:] = 0
+        options[arm] = opt
+    return options
+
+
 def camera_views(data):
     """MuJoCo camera local +X/+Y/-Z -> displayed right/down/forward."""
     views = {}

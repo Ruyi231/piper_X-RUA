@@ -14,7 +14,7 @@ from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
                             StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
 from . import perception, trajectory_planner
-from .camera_renderer import CameraRenderer, camera_views
+from .camera_renderer import CameraRenderer, arm_depth_options, camera_views
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
 from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
                      reject, separation_error, unsafe, workspace)
@@ -56,6 +56,7 @@ class MuJoCoBimanualBackend(RobotBackend):
     def __init__(self):
         self.model = None
         self._models = {}
+        self._arm_views = {}
         self._renderer = None
         self._lock = Lock()
         self._stop = Event()
@@ -84,7 +85,9 @@ class MuJoCoBimanualBackend(RobotBackend):
         # model, controller and contact map can be swapped in together.
         variant = scene if scene in GSO_LAYOUTS else 'classic'
         if variant not in self._models:
-            self._models[variant] = load_scene(scene)
+            new_model = load_scene(scene)
+            self._arm_views[variant] = arm_depth_options(new_model)
+            self._models[variant] = new_model
         m = self._models[variant]
         d = mj.MjData(m)
         mj.mj_resetDataKeyframe(m, d, m.key(scene).id)
@@ -103,6 +106,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 self.model, self._ik, self._allowed = m, solvers, allowed
                 self._pads, self._targets = pads, targets
             self._live, self.scene = d, scene
+            self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
             for solver in self._ik.values():
                 solver.posture.set_target(d.qpos)
@@ -477,7 +481,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         cameras = perception.save_images(save_dir, images, overlay_grid, grid_camera=grid_camera)
         return dict(**metadata, cameras=cameras)
 
-    def skill_views(self, frame_id, *, program=False):
+    def skill_views(self, frame_id, *, program=False, moving_arm=None):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
         frame = self._frame
@@ -496,6 +500,11 @@ class MuJoCoBimanualBackend(RobotBackend):
             views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
             if program:
                 views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
+                opt = self._arm_options.get(moving_arm)
+                if opt is not None:
+                    for (_, params), camera in zip(views[:2], ('head_overview', 'table_side')):
+                        predicted, _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+                        params['arm_depth_m'] = predicted
         return views
 
     def consume_frame(self, frame_id):

@@ -62,9 +62,11 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 | 路由 | 输入与行为 |
 |---|---|
 | `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。含端点，步长 1–64，最多 4096 个采样像素。只反投影冻结帧，返回有效 `count,min_mm,max_mm,span_mm,median_mm`；后者额外返回等长的 `uv,xyz_mm` 数组，不将大数组写入 Episode。无有效点为 `SENSOR_ERROR`。 |
-| `/api/evaluate_grasp` | `{frame_id,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
+| `/api/evaluate_grasp` | `{frame_id,arm?,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。建议明确指定 `arm`，省略时保留两臂作为障碍。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
 | `/api/preview_trajectory` | 与执行程序相同的请求和整组离线检查，不下发、不消耗帧。`preview[]` 按动作列出 `stage`；运动段另含 `duration_s,max_pos_err_mm,max_rot_err_deg,path`，路径由实际关节控制序列前向运动学采样，每段至多 33 个 `{t_s,xyz_mm,rpy_deg}`。 |
 | `/api/execute_program` | `{frame_id,arm:"left"或"right",actions:[...]}`。一次独占准入，自动重做预检，无需先调用预览。不会自动选臂、改道、回位或重发。 |
+
+指定手臂后，抓取净空与目标证据检查仅排除与该臂当前 FK 投影同像素且光轴深度相差 ≤0.5 mm 的观测点。`grasp.excluded_arm_samples` 为两幅图合计排除的样本数，不是目标附近碰撞点数量。保留前景、另一臂及未知遮挡，未填补不可见表面。`preview_trajectory` 和 `execute_program` 自动使用程序的 `arm`；原始 RGB-D 配准、IK 和物理碰撞检查不做此过滤。
 
 程序 1–24 项，运动时间总计 ≤110 s。允许：
 
