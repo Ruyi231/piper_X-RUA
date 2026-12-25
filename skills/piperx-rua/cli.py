@@ -121,7 +121,12 @@ def send(method, route, body=None, *, timeout):
         response = conn.getresponse()
         result = json.loads(response.read())
         if response.status != 200:
-            return dict(ok=False, status=response.status, error=result)
+            failure = dict(ok=False, status=response.status, error=result)
+            if isinstance(result, dict):
+                for key in ('code', 'message', 'failed_index', 'steps'):
+                    if key in result:
+                        failure[key] = result[key]
+            return failure
         # Legacy Web clients receive task metadata. Never give a vision agent
         # simulator-only object poses, completion flags or collision contacts.
         for payload in (result, result.get('state')):

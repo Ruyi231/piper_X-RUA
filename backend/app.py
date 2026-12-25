@@ -139,8 +139,13 @@ class Controller:
                                    grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
                                    jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
             elif isinstance(req, RegionRequest):
-                capture = partial(self.driver.region, req, include_points=action == 'get_pointcloud')
-                payload = await loop.run_in_executor(self.streams.worker, capture)
+                from sim.perception import region
+                # Release the single GL worker before computing full-ROI statistics.
+                image = await loop.run_in_executor(self.streams.worker, self.driver.capture_region_depth, req)
+                if image is None:
+                    payload = dict(code='STALE_FRAME')
+                else:
+                    payload = await asyncio.to_thread(region, *image, req, include_points=action == 'get_pointcloud')
             else:
                 capture = partial(self.driver.pixel_to_3d, **req.model_dump())
                 payload = await loop.run_in_executor(self.streams.worker, capture)
@@ -300,6 +305,10 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     async def invalid_request(request, exc):
         # Do not echo invalid input: NaN/Infinity cannot be serialized in JSON.
         detail = [{key: error[key] for key in ("loc", "type", "msg")} for error in exc.errors()]
+        if request.url.path in ('/api/measure_geometry', '/api/get_pointcloud'):
+            return JSONResponse(status_code=422, content=dict(
+                ok=False, code='INVALID_REQUEST', message='测量参数无效：'+detail[0]['msg'],
+                failed_index=None, steps=[], detail=detail))
         return JSONResponse(status_code=422, content={"detail": detail})
 
     @api.get("/api/state")

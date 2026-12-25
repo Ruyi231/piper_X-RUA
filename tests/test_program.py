@@ -1,6 +1,9 @@
 """Agent-supplied programs: no semantic fallback or access to body poses for aiming."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+import subprocess
+import sys
 from threading import Event
 from time import perf_counter, sleep
 
@@ -39,12 +42,69 @@ def test_program_validation(actions):
 
 
 def test_point_budget_and_invalid_depth():
-    with pytest.raises(ValidationError):
-        RegionRequest(frame_id='test', cam_id='head_overview', roi=[[0, 0], [639, 479]], stride=1)
+    for invalid in (dict(roi=[[5, 4], [4, 6]]), dict(roi=[[0, 0], [640, 480]]),
+                    dict(stride=0), dict(z_range_mm=[42, 38])):
+        args = dict(roi=[[0, 0], [639, 479]], stride=1)
+        with pytest.raises(ValidationError):
+            RegionRequest(frame_id='test', cam_id='head_overview', **{**args, **invalid})
     req = RegionRequest(frame_id='test', cam_id='head_overview', roi=[[0, 0], [4, 4]])
     result = perception.region(np.full((5, 5), np.nan), dict(K=np.eye(3), T_world_cam=np.eye(4)),
                                req, include_points=True)
     assert result['code'] == 'SENSOR_ERROR' and result['count'] == 0
+
+
+@pytest.mark.parametrize('end,stride', [((63, 63), 1), ((64, 63), 1), ((639, 479), 1), ((639, 479), 4)])
+def test_region_budget_preserves_rim_and_calibration(end, stride):
+    req = RegionRequest(frame_id='test', cam_id='head_overview', roi=((0, 0), end), stride=stride)
+    camera = dict(K=[[-380., 0, 319.5], [0, 380., 144.5], [0, 0, 1]], T_world_cam=np.eye(4))
+    depth = np.full((480, 640), .50)
+    depth[12, 52] = .57  # a single high return, not on a coarser grid
+    width, height = (n//stride+1 for n in end)
+    measured = perception.region(depth, camera, req, include_points=False)
+    cloud = perception.region(depth, camera, req, include_points=True)
+    assert 'uv' not in measured and measured['count'] == cloud['valid_count'] == width*height
+    assert cloud['count'] == len(cloud['uv']) == len(cloud['xyz_mm']) == min(width*height, 4096)
+    assert cloud['downsampled'] == (width*height > 4096)
+    assert len(set(map(tuple, cloud['uv']))) == cloud['count'] and [52, 12] in cloud['uv']
+    for key in ['min_mm', 'max_mm', 'span_mm', 'median_mm']:
+        assert cloud[key] == measured[key]
+    assert measured['span_mm'][2] == pytest.approx(70.)
+    u, v = np.array(cloud['uv']).T
+    np.testing.assert_allclose(cloud['xyz_mm'], perception.point_cloud(depth, camera)[v, u], atol=.00051)
+    thin = perception.region(depth, camera, req.model_copy(update=dict(z_range_mm=(560, 580))), include_points=True)
+    assert thin['uv'] == [[52, 12]] and thin['count'] == 1 and not thin['downsampled']
+
+
+def test_large_roi_cli_and_invalid_request(tmp_path):
+    with service(tmp_path/'episodes') as (http, _):
+        # The other arm already yielded. Measure on the new frame without replaying it.
+        before = cli(http, 'state')
+        x, y, z = before['right']['xyz_mm']
+        cli(http, 'move-arc', '--arm', 'right', '--x', x+20, '--y', y, '--z', z+30, '--clearance', 20)
+        frame = cli(http, 'look')['frame_id']
+        args = ['--frame-id', frame, '--roi', '0', '0', '639', '479', '--stride', '1']
+        measured = cli(http, 'measure', *args)
+        cloud = cli(http, 'cloud', *args)
+        assert measured['count'] == cloud['valid_count'] > 4096
+        assert cloud['downsampled'] and len(cloud['uv']) == cloud['count'] == 4096
+        assert measured['max_mm'] == cloud['max_mm']
+        rim = cli(http, 'measure', '--frame-id', frame, '--roi', 300, 155, 512, 325,
+                  '--stride', 1, '--z-range', 50, 55)
+        assert rim['max_mm'][2] == pytest.approx(52, abs=1)
+        np.testing.assert_allclose(cli(http, 'state')['left']['xyz_mm'], before['left']['xyz_mm'], atol=.1)
+        # A malformed request must still be rejected with a CLI-readable reason.
+        failure = subprocess.run([sys.executable, '-X', 'utf8', 'skills/piperx-rua/cli.py', 'measure',
+                                  *args[:-1], '0'], env=dict(os.environ, PIPERX_PORT=str(http.base_url.port)),
+                                 capture_output=True, encoding='utf8', timeout=10)
+        error = json.loads(failure.stdout)
+        assert failure.returncode == 1 and error['status'] == 422 and error['code'] == 'INVALID_REQUEST'
+        assert error['failed_index'] is None and not error['steps'] and error['error']['detail']
+        # Read-only success and errors do not consume the frame.
+        assert cli(http, 'measure', *args[:-1], '4')['ok']
+        cli(http, 'look')
+        stale = http.post('/api/measure_geometry', json=dict(frame_id=frame, cam_id='head_overview',
+                                                           roi=[[0, 0], [639, 479]], stride=1)).json()
+        assert stale['code'] == 'STALE_FRAME'
 
 
 def test_extract_without_container_policy(monkeypatch):

@@ -10,7 +10,7 @@ Scene = Literal["single_pick_place", "bimanual_handover", "gso_semantic_sorting"
 Camera = Literal["head_overview", "table_side", "left_wrist", "right_wrist"]
 CAMERAS = get_args(Camera)
 Mode = Literal["manual", "skydive"]
-Code = Literal["OK", "LIMIT_CLAMPED", "STEP_LIMIT", "WORKSPACE_LIMIT", "SELF_COLLISION",
+Code = Literal["OK", "INVALID_REQUEST", "LIMIT_CLAMPED", "STEP_LIMIT", "WORKSPACE_LIMIT", "SELF_COLLISION",
                "TABLE_COLLISION", "OBSTACLE_COLLISION", "JOINT_LIMIT", "IK_UNREACHABLE",
                "TRACKING_ERROR", "BUSY", "ESTOP_ACTIVE", "TRAJECTORY_LIMIT", "UNSUPPORTED", "STALE_FRAME",
                "SEGMENTATION_FAILED", "GRIPPER_CLEARANCE", "INVALID_DESTINATION",
@@ -173,8 +173,6 @@ class RegionRequest(Model):
         (x, y), (u, v) = self.roi
         if x > u or y > v or (self.z_range_mm and self.z_range_mm[0] > self.z_range_mm[1]):
             raise ValueError('ROI and height range must be ordered')
-        if ((u-x)//self.stride+1)*((v-y)//self.stride+1) > 4096:
-            raise ValueError('At most 4096 samples; increase stride or narrow ROI')
         return self
 
 

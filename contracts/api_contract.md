@@ -61,7 +61,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 | 路由 | 输入与行为 |
 |---|---|
-| `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。含端点，步长 1–64，最多 4096 个采样像素。只反投影冻结帧，返回有效 `count,min_mm,max_mm,span_mm,median_mm`；后者额外返回等长的 `uv,xyz_mm` 数组，不将大数组写入 Episode。无有效点为 `SENSOR_ERROR`。 |
+| `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。在冻结帧内按请求步长 1–64 采样（范围含端点），支持 640×480 全图。过滤无效深度和 Z 范围后，全部有效点计入 `valid_count,min_mm,max_mm,span_mm,median_mm`。`measure_geometry` 的 `count=valid_count`。`get_pointcloud` 的 `count` 是实际返回的 `uv,xyz_mm` 对数，最多 4096；超出时 `downsampled=true`，保留各轴极值并分层抽样。数组不写入 Episode。无有效点为 `SENSOR_ERROR`；参数非法返回 HTTP 422 `INVALID_REQUEST`、`detail`、`failed_index:null`、`steps:[]`，不消耗帧也不执行运动。 |
 | `/api/evaluate_grasp` | `{frame_id,arm?,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。建议明确指定 `arm`，省略时保留两臂作为障碍。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
 | `/api/preview_trajectory` | 与执行程序相同的请求和整组离线检查，不下发、不消耗帧。`preview[]` 按动作列出 `stage`；运动段另含 `duration_s,max_pos_err_mm,max_rot_err_deg,path`，路径由实际关节控制序列前向运动学采样，每段至多 33 个 `{t_s,xyz_mm,rpy_deg}`。 |
 | `/api/execute_program` | `{frame_id,arm:"left"或"right",actions:[...]}`。一次独占准入，自动重做预检，无需先调用预览。不会自动选臂、改道、回位或重发。 |

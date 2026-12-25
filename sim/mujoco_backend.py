@@ -514,12 +514,17 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._frame = None
             return True
 
-    def region(self, req, *, include_points):
+    def capture_region_depth(self, req):
         frame = self._frame
         if not frame or frame[0] != req.frame_id:
-            return dict(code='STALE_FRAME')
+            return None
         frozen = frame[1]
-        image = perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
+        return perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
+
+    def region(self, req, *, include_points):
+        image = self.capture_region_depth(req)
+        if image is None:
+            return dict(code='STALE_FRAME')
         return perception.region(*image, req, include_points=include_points)
 
     def pixel_to_3d(self, cam_id, u, v, patch_radius=2, frame_id=None):

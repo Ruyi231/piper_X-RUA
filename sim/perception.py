@@ -198,28 +198,52 @@ def segment(head, uv, *, side=None, table=0.):
     return Segment(obj, image_mask, support, rim, obstacles)
 
 
+MAX_CLOUD_POINTS = 4096
+
+
+def _cloud_indices(points):
+    """Bound only the wire payload. Retain extrema, even on a one-pixel rim."""
+    if len(points) <= MAX_CLOUD_POINTS:
+        return slice(None)
+    extrema = np.unique(np.r_[points.argmin(axis=0), points.argmax(axis=0)])
+    remaining = np.ones(len(points), dtype=bool)
+    remaining[extrema] = False
+    other = np.flatnonzero(remaining)
+    # Deterministic strata over valid pixels, not a crop of the top-left corner.
+    count = MAX_CLOUD_POINTS-len(extrema)
+    picks = ((np.arange(count)+.5)*len(other)/count).astype(int)
+    return np.sort(np.r_[extrema, other[picks]])
+
+
 def region(depth, camera, req, *, include_points):
-    """Calibrated ROI samples only. Bounds describe visible surfaces, not an instance."""
+    """Measure the requested grid before limiting returned points (at most 640×480)."""
     (x, y), (u, v) = req.roi
-    rows, cols = np.mgrid[y:v+1:req.stride, x:u+1:req.stride]
-    z = depth[rows, cols].ravel()
-    pixels = np.column_stack((cols.ravel(), rows.ravel()))
-    rays = np.column_stack((pixels, np.ones(len(z)))) @ np.linalg.inv(camera['K']).T
-    t = np.asarray(camera['T_world_cam'])
-    xyz = ((rays*z[:, None]) @ t[:3, :3].T + t[:3, 3])*1000
-    valid = np.isfinite(xyz).all(axis=1) & (z > 0)
+    patch = depth[y:v+1:req.stride, x:u+1:req.stride]
+    # Shift and scale the intrinsics for this exact sampling lattice, including
+    # the negative head-camera focal length. Avoid full-image ray/UV matrices.
+    k = np.array(camera['K'], dtype=float)
+    k[:2, 2] -= [x, y]
+    k[:2] /= req.stride
+    xyz = point_cloud(patch, dict(camera, K=k))
+    valid = np.isfinite(xyz).all(axis=2) & (patch > 0)
     if req.z_range_mm:
         lo, hi = req.z_range_mm
-        valid &= (xyz[:, 2] >= lo) & (xyz[:, 2] <= hi)
+        valid &= (xyz[..., 2] >= lo) & (xyz[..., 2] <= hi)
     points = xyz[valid]
+    out = dict(frame_id=req.frame_id, cam_id=req.cam_id, stride=req.stride,
+               count=len(points), valid_count=len(points), downsampled=False)
     if not len(points):
-        return dict(code='SENSOR_ERROR', message='选区内没有符合条件的有效深度', count=0)
+        return dict(out, code='SENSOR_ERROR', message='选区内没有符合条件的有效深度')
     low, high = points.min(axis=0), points.max(axis=0)
-    out = dict(frame_id=req.frame_id, cam_id=req.cam_id, count=len(points),
-               min_mm=low.tolist(), max_mm=high.tolist(), span_mm=(high-low).tolist(),
+    out.update(min_mm=low.tolist(), max_mm=high.tolist(), span_mm=(high-low).tolist(),
                median_mm=np.median(points, axis=0).tolist())
     if include_points:
-        out.update(uv=pixels[valid].tolist(), xyz_mm=points.round(3).tolist())
+        keep = _cloud_indices(points)
+        samples = points[keep]
+        rows, cols = np.divmod(np.flatnonzero(valid)[keep], patch.shape[1])
+        uv = np.column_stack((x+cols*req.stride, y+rows*req.stride))
+        out.update(count=len(samples), downsampled=len(samples) < len(points),
+                   uv=uv.tolist(), xyz_mm=samples.round(3).tolist())
     return out
 
 
