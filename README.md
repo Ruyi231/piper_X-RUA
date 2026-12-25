@@ -63,8 +63,9 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 `look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 可选 `evaluate-grasp` 和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
+- **左右臂交替**：每个动作可独立指定 `arm`，混合程序会在隔离的物理副本中逐步预演。Agent 明确规划避让、交接点、接手与释放，不能同时移动两臂。见[双臂规则](skills/piperx-rua/references/bimanual.md)。
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
-- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，预检不模拟自由物体随动或掉落。用新图核对容器与物品。
+- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，单臂快速预检不模拟自由物体随动或掉落。用新图核对容器与物品。
 - `tests/test_program.py` 在隔离的真实接触仿真中覆盖上述取出、主动绕障、失败不动、CLI、帧失效和急停；`python -m tests.benchmark --program --scene gso_semantic_sorting` 测并发四路视频与程序调度。
 
 ### 单件抓放：一次请求，按需腕部近拍

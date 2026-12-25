@@ -30,6 +30,8 @@ class Stage:
     command: trajectory_planner.Plan | GripperRequest | None
     allowed: np.ndarray | None = None
     expected_width: float | None = None
+    holds: tuple = ()
+    receive_from: str | None = None
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False):
@@ -125,7 +127,9 @@ def _holding(robot, arm):
 
 
 def _execute(robot, live, prepared, cancel, result, *, on_step=None):
-    guarded = isinstance(result, ProgramResult) and _holding(robot, result.selected_arm)
+    guarded = set()
+    if isinstance(result, ProgramResult):
+        guarded = {arm for arm in ('left', 'right') if _holding(robot, arm)}
     previous = None
     offset = len(result.steps)
     for i, item in enumerate(prepared):
@@ -135,34 +139,45 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         robot.skill_progress = SkillProgress(arm=arm, stage=stage, index=i, count=len(prepared))
         t = perf_counter()
         timing = dict(arm=arm, stage=stage, gap_ms=round((t-previous)*1000, 3) if previous else 0.)
+        if any(robot._contact_body(robot.data, side) != body for side, body in item.holds):
+            return _failure(result, reject('协作夹持状态已变化', 'GRASP_LOST'), offset+i)
         if command is None:
-            guarded = _holding(robot, arm)
-            status = ActionResult() if guarded else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
+            status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
             feedback = {} if item.expected_width is not None else None
             status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=item.expected_width,
-                                   feedback=feedback)
+                                   feedback=feedback, required_holds=item.holds)
             if feedback:
                 timing['contact'] = feedback
-            guarded = status.ok and command.action == 'close' and _holding(robot, arm)
+            if status.ok and command.action == 'close' and _holding(robot, arm):
+                guarded.add(arm)
+            elif status.ok:
+                guarded.discard(arm)
             with robot._lock:
                 d = robot._live
                 gap = d.joint(arm+'_gripper_joint1').qpos[0] - d.joint(arm+'_gripper_joint2').qpos[0]
             timing['jaw_mm'] = round(float(gap)*1000, 2)
             if status.ok and item.expected_width is not None:
                 width = item.expected_width
-                if not guarded or timing['jaw_mm'] < 1.2:
+                if arm not in guarded or timing['jaw_mm'] < 1.2:
                     status = reject('未检测到可靠双指夹持，停止搬运', 'GRASP_FAILED')
                 elif abs(timing['jaw_mm']-width) > min(12., width*.45):
                     status = reject('夹持宽度与视觉候选不符，停止搬运', 'GRASP_FAILED')
+            if status.ok and item.receive_from:
+                data = robot.data
+                body = robot._contact_body(data, item.receive_from)
+                timing['same_load'] = bool(body is not None and body == robot._contact_body(data, arm))
+                if not timing['same_load']:
+                    status = reject('未确认两臂夹住同一物体，禁止释放', 'GRASP_FAILED')
             if status.ok and command.action == 'open' and _holding(robot, arm):
                 status = reject('张爪后仍有夹持接触', 'RELEASE_FAILED')
-        elif guarded and not _holding(robot, arm):
+        elif arm in guarded and not _holding(robot, arm):
             status = reject('搬运前失去夹持', 'GRASP_LOST')
         elif np.max(abs(robot.data.qpos[arm_slice(robot.model, arm)]-start)) > .01:
             status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
         else:
-            status = robot.submit_plan(command, arm, cancel, live, require_grasp=guarded, allowed=item.allowed)
+            status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=item.allowed,
+                                       required_holds=item.holds)
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
@@ -187,7 +202,7 @@ def _preview(initial, prepared, cancel):
     segments = []
     for item in prepared:
         plan = item.command
-        row = dict(stage=item.name)
+        row = dict(stage=item.name, arm=item.arm)
         if isinstance(plan, trajectory_planner.Plan):
             joints = arm_slice(d.model, item.arm)
             path = []
@@ -240,12 +255,18 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
             rot = Rotation.from_euler('xyz', req.rpy_deg, degrees=True)
             result.grasp = perception.evaluate_grasp(views, req.xyz_mm, rot, req.opening_mm, req.expected_width_mm)
             return result
-        robot.skill_progress = SkillProgress(arm=req.arm, stage='planning', index=0, count=len(req.actions))
+        arms = [a.arm or req.arm for a in req.actions]
+        result.selected_arm = arms[0] if len(set(arms)) == 1 else None
+        robot.skill_progress = SkillProgress(arm=arms[0], stage='planning', index=0, count=len(req.actions))
         with robot._lock:
             live = robot._live
         initial = robot.data
-        prepared, index, error = _prepare(robot, initial, req.arm, req.actions, cancel,
-                                          program=result, views=views)
+        if result.selected_arm is None:
+            from .serial_program import prepare_serial
+            prepared, index, error = prepare_serial(robot, initial, arms, req.actions, cancel, result, views)
+        else:
+            prepared, index, error = _prepare(robot, initial, arms[0], req.actions, cancel,
+                                              program=result, views=views)
         if error:
             return _failure(result, error, index)
         if preview:

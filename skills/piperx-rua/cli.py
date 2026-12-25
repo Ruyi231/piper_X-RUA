@@ -68,7 +68,7 @@ def request():
     evaluate.add_argument('--width', dest='expected_width_mm', type=float, required=True)
     for name in ('preview', 'execute-program'):
         program = commands.add_parser(name)
-        program.add_argument('--arm', choices=['left', 'right'], required=True)
+        program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     sequence = commands.add_parser('sequence')

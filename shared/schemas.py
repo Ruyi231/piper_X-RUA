@@ -201,16 +201,19 @@ class InspectGraspsRequest(EvaluateGraspsRequest):
 
 
 class ProgramLine(Linear):
+    arm: Arm | None = None
     max_speed_mps: Speed = .25
     duration_s: Duration | None = None
 
 
 class ProgramArc(Arc):
+    arm: Arm | None = None
     max_speed_mps: Speed = .25
     duration_s: Duration | None = None
 
 
 class Spline(Model):
+    arm: Arm | None = None
     type: Literal['move_spline']
     waypoints: list[Waypoint] = Field(min_length=1, max_length=64)
     max_speed_mps: Speed = .25
@@ -218,7 +221,9 @@ class Spline(Model):
 
 
 class ProgramGrip(Grip):
+    arm: Arm | None = None
     expected_width_mm: Width | None = None
+    receive_from: Arm | None = None
     until: Literal['stable_contact'] | None = None
 
     @model_validator(mode='after')
@@ -226,23 +231,34 @@ class ProgramGrip(Grip):
         if self.action == 'close':
             if self.expected_width_mm is None:
                 raise ValueError('close requires measured expected_width_mm')
-        elif self.expected_width_mm is not None or self.until is not None:
+        elif self.expected_width_mm is not None or self.until is not None or self.receive_from is not None:
             raise ValueError('Only close accepts contact parameters')
         return self
 
 
+class ProgramGuard(Guard):
+    arm: Arm | None = None
+
+
 class ProgramRequest(Model):
-    arm: Arm
+    arm: Arm | None = None
     frame_id: FrameId
-    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | Guard,
+    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
     @model_validator(mode='after')
     def budget(self):
         if sum(len(a.waypoints) for a in self.actions if isinstance(a, Spline)) > 128:
             raise ValueError('Program exceeds 128 spline waypoints')
-        if sum(isinstance(a, ProgramGrip) and a.action == 'close' for a in self.actions) > 1:
-            raise ValueError('Observe again before another pickup')
+        if any(not (a.arm or self.arm) for a in self.actions):
+            raise ValueError('Specify an arm per action or a default arm')
+        closes = [a for a in self.actions if isinstance(a, ProgramGrip) and a.action == 'close']
+        if closes and closes[0].receive_from:
+            raise ValueError('A receive requires a donor close in this program')
+        if len(closes) > 1:
+            donor = closes[0].arm or self.arm
+            if len(closes) > 2 or closes[1].receive_from != donor or (closes[1].arm or self.arm) == donor:
+                raise ValueError('Only one pickup and one explicit same-load receive are allowed')
         return self
 
 

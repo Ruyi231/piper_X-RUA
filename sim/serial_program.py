@@ -1,0 +1,64 @@
+"""Serial, agent-authored arm changes. Predict contacts with private PD rollouts."""
+from copy import copy
+from threading import Lock
+
+from shared.schemas import ProgramResult
+from .motion_program import _execute, _prepare
+from .mujoco_backend import MuJoCoBimanualBackend
+from .safety import reject
+
+
+class _Rollout(MuJoCoBimanualBackend):
+    """Share immutable model/filters only. No live thread, sensors or state writes."""
+
+    def __init__(self, source, initial):
+        self.model, self.scene = initial.model, source.scene
+        self._allowed, self._targets, self._pads = source._allowed, source._targets, source._pads
+        self._live, self._lock, self._motion = copy(initial), Lock(), None
+
+    def _submit(self, motion, duration, expected=None):
+        self._motion = motion
+        for _ in range(len(motion.controls)+501):
+            if motion.cancel.is_set():
+                raise InterruptedError
+            self._tick()
+            if motion.done.is_set():
+                return motion.result
+        return reject('离线伺服预演超时', 'TRACKING_ERROR')
+
+
+def prepare_serial(robot, initial, arms, actions, cancel, result, views):
+    sim = _Rollout(robot, initial)
+    prepared = []
+    holds = {a: body for a in ('left', 'right') if (body := sim._contact_body(initial, a)) is not None}
+    for index, (arm, action) in enumerate(zip(arms, actions)):
+        name = getattr(action, 'action', action.type)
+        donor = getattr(action, 'receive_from', None)
+        if donor and (donor not in holds or arm in holds):
+            return None, index, reject('接手前必须有稳定的交出臂夹持和空接收臂', 'GRASP_FAILED')
+        if len(holds) == 2 and len(set(holds.values())) == 1 and name not in ('open', 'assert_grasp'):
+            return None, index, reject('共同夹持时先明确释放一臂，不可拖动另一臂', 'BUSY')
+        # A payload in flight no longer occupies the photographed pixels. Only
+        # an explicit receive can use the donor's physical contact as evidence.
+        steps, _, error = _prepare(sim, sim.data, arm, [action], cancel, protect=True, views=views,
+                                   width=action.expected_width_mm if donor else None,
+                                   program=None if donor else result)
+        if error:
+            return None, index, error
+        step = steps[0]
+        step.receive_from = donor
+        step.holds = tuple((a, body) for a, body in holds.items() if a != arm or name != 'open')
+        # Keep the stationary arm's fingers and shanks protected as well.
+        other = 'right' if arm == 'left' else 'left'
+        step.allowed = step.allowed & sim.program_contacts(other, other in holds)
+        predicted = _execute(sim, sim._live, steps, cancel, ProgramResult(selected_arm=arm))
+        if not predicted.ok:
+            return None, index, predicted
+        if name == 'close':
+            holds[arm] = sim._contact_body(sim._live, arm)
+        elif name == 'open':
+            holds.pop(arm, None)
+        if sim._live.time-initial.time > 110:
+            return None, index, reject('整组串行动作超过 110 s', 'TRAJECTORY_LIMIT')
+        prepared.append(step)
+    return prepared, None, None

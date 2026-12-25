@@ -38,4 +38,4 @@ $json | & $py $cli preview --arm $arm --frame-id $id --actions -
 $json | & $py $cli execute-program --brief --arm $arm --frame-id $id --actions -
 ```
 
-程序只控制一臂，不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。失败即停，报告 executed、last_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。
+默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。失败即停，报告 executed、last_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。

@@ -47,6 +47,7 @@ class _Motion:
     closure: JawFeedback | None = None
     stable_ticks: int = 0
     contact_body: int | None = None
+    required_holds: tuple = ()
     missed_contacts: int = 0
     index: int = 0
     done: Event = field(default_factory=Event)
@@ -177,12 +178,12 @@ class MuJoCoBimanualBackend(RobotBackend):
             return plan.report
         return self.submit_plan(plan, req.arm, cancel, live)
 
-    def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None):
+    def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None, required_holds=()):
         joints = arm_slice(self.model, arm)
         if plan.controls.shape[1] == 8:  # synchronized arm + both fingers
             joints = slice(joints.start, joints.stop+2)
         motion = _Motion(joints, plan.controls, cancel, arm, plan.goal,
-                         clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed)
+                         clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed, required_holds=required_holds)
         result = self._submit(motion, plan.report.duration_s, expected=live)
         return plan.report if result.ok else result
 
@@ -241,7 +242,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         return warning if outcome.ok and warning else outcome
 
     def gripper(self, req: GripperRequest, cancel: Event, *, allowed=None, expected_width=None,
-                feedback=None) -> ActionResult:
+                feedback=None, required_holds=()) -> ActionResult:
         actuator = self.model.actuator(req.arm+'_gripper_joint1').id
         fingers = slice(actuator, actuator+2)
         target = np.array([1., -1.]) * (req.target_mm / 2000)
@@ -260,7 +261,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             target = d.qpos[fingers].copy()
             closure = JawFeedback(self.model, req.arm, target, expected_width, feedback)
         return self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
-                             closure=closure)
+                             closure=closure, required_holds=required_holds)
 
     def sweep_jaws(self, d, req, start, target, fingers, other, allowed=None, *, expected_width=None):
         # Private FK only. A measured close searches past the optical estimate
@@ -291,7 +292,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             return reject('预检行程内没有同物双指接触', 'GRASP_FAILED')
         return None
 
-    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False, allowed=None, closure=None):
+    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False, allowed=None, closure=None, required_holds=()):
         # The service serializes commands. This worker plans controls and sleeps;
         # the physics thread owns time and applies one setpoint per tick.
         speed = 5.8 if goal else (.16 if closure else .53)
@@ -309,7 +310,8 @@ class MuJoCoBimanualBackend(RobotBackend):
         phase = u**3 * (10 - 15*u + 6*u*u) * (len(path)-1)
         knots = np.arange(len(path))
         controls = np.stack([np.interp(phase, knots, col) for col in path.T], axis=1)
-        motion = _Motion(joints, controls, cancel, arm, goal, clamped, allowed=allowed, closure=closure)
+        motion = _Motion(joints, controls, cancel, arm, goal, clamped, allowed=allowed, closure=closure,
+                         required_holds=required_holds)
         return self._submit(motion, duration)
 
     def _submit(self, motion, duration, expected=None):
@@ -396,7 +398,12 @@ class MuJoCoBimanualBackend(RobotBackend):
             motion.closure.sample(d, body)
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
-        if motion.require_grasp:
+        if motion.required_holds:
+            lost = any(self._contact_body(d, side) != body for side, body in motion.required_holds)
+            motion.missed_contacts = motion.missed_contacts+1 if lost else 0
+            if motion.missed_contacts >= 10:
+                return self._finish(reject('协作期间失去原物双指接触', 'GRASP_LOST'))
+        elif motion.require_grasp:
             # Allow isolated contact solver flicker; brake after 20 ms without a bilateral grasp.
             motion.missed_contacts = 0 if self._grasp_contact(d, motion.arm) else motion.missed_contacts+1
             if motion.missed_contacts >= 10:

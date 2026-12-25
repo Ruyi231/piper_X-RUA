@@ -243,9 +243,12 @@ class Controller:
             # Arm depth is needed only for the grasp test, not for the second
             # frame check. Never hide either arm from registration or IK.
             exposure = capture
-            if isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)) or (isinstance(req, ProgramRequest) and any(
-                    getattr(a, 'action', None) == 'close' for a in req.actions)):
+            if isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)):
                 exposure = partial(capture, moving_arm=req.arm)
+            elif isinstance(req, ProgramRequest):
+                pickup = next((a for a in req.actions if getattr(a, 'action', None) == 'close'), None)
+                if pickup:
+                    exposure = partial(capture, moving_arm=pickup.arm or req.arm)
             views = await loop.run_in_executor(self.streams.worker, exposure)
             # The skill worker must never use the render context directly.
             def refresh():
