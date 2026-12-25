@@ -61,8 +61,9 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 指定路径：Agent 自选抓取姿态和路径
 
-`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 可选 `evaluate-grasp` 和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
+- **离线改案**：只读评估或预览的几何拒绝可根据干涉部位、失败动作和航点由 Agent 调整，最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
 - **左右臂交替**：每个动作可独立指定 `arm`，混合程序会在隔离的物理副本中逐步预演。Agent 明确规划避让、交接点、接手与释放，不能同时移动两臂。见[双臂规则](skills/piperx-rua/references/bimanual.md)。
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
 - 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，单臂快速预检不模拟自由物体随动或掉落。用新图核对容器与物品。

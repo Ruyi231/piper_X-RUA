@@ -7,5 +7,6 @@
 排障时 `diagnostics <diagnostics_id> --section steps` 只读本地回执。按需将 `steps` 替换为 `inspection`、`grasp`、`verification`；省略 section 返回完整响应。外层 ok 只说明读取成功。`diagnostics_unavailable` 表示未能存档。无记录不代表没动。
 
 - 运动异常、碰撞风险或人要求停止：立即 `& $py $cli estop`。超时或断线不能假设已停，禁止重发动作；检查监控页和 `state`。人工确认前保持锁存。
-- 预检失败时报告 `failed_waypoint_idx` 和 `reason`，等待人工确认。禁止读场景源码、日志、`object_mm`、`objects`、`qpos` 或真值标签来定位、判断成功或绕过碰撞检查。
+- 区分 `failure_phase/failed_stage/failed_arm` 与 `last_stage`：后者可能仅是成功的近拍回位。CLI 评估或预览的失败可读 `diagnostics <ID> --section obstruction`（批量用 `evaluations`）或 `collision`，查看干涉部件、夹爪坐标范围或涉事 TCP。
+- 仅 `evaluate-grasp(s)`、`preview` 明确没有执行运动、画面有效且控制权明确时允许自主重规划。净空不足改抓高、角度或开度；IK/限位改姿态或航点；路径碰撞按 `failed_index` 和 `failed_waypoint_idx` 增加绕行点或获准的另一臂避让。每轮必须改变方案，同一目标最多三轮，不放宽保护、不改指定部位。全部失败则报告阻塞。`inspect-grasps`、`tidy-item`、`execute-program` 属实动请求，失败或不确定立即停，即使回执为空也不重发。禁止读场景源码、日志、`object_mm`、`objects`、`qpos` 或真值标签来定位、判断成功或绕过碰撞检查。
 - 可用 `gripper --arm right --action set --opening <mm>` 指定 0–100 mm 开度。`reset [--scene <name>]` 会清空现场并解除锁存，只在明确获准时使用。场景名：`single_pick_place`、`bimanual_handover`、`gso_semantic_sorting`、`gso_bimanual_handover`。

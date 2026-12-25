@@ -1,5 +1,7 @@
 # 指定路径与嵌套取物
 
+先按 grasp.md 同帧批量评估多个抓姿。仅用户允许时才用 `inspect-grasps` 主动近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。预览拒绝时按 recovery.md 改案。
+
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
 仅按明确授权编排整组动作。TCP 局部 ±Y 对夹、−Z 接近。只取内容物时量露出部分与口沿，核对指垫、指杆、掌部和负载净空，先直线提离再横移。证据不足即停，不换部位。不要把自然语言或名称当动作，不做逐步试探。
@@ -38,4 +40,4 @@ $json | & $py $cli preview --arm $arm --frame-id $id --actions -
 $json | & $py $cli execute-program --brief --arm $arm --frame-id $id --actions -
 ```
 
-默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。失败即停，报告 executed、last_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。
+默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。
