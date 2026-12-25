@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from shared.schemas import Reachability, Waypoint
 from .ik_solver import ArmIK, pose, within_tolerance
-from .path_timing import retime
+from .path_timing import retime, smooth_clock
 from .safety import HIGH, LOW, contact_error, reject, unsafe
 
 
@@ -253,14 +253,8 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
     try:
         u = retime(samples, reference, orientation, spline, max_speed_mps=max_speed_mps,
                    duration_s=duration_s, dt=dt, cruise=cruise)
-        if approach:
-            # The shared clock must also respect the finger speed (m/s per jaw).
-            max_rate = np.max(abs(np.diff(jaws(np.r_[0., u]), axis=0)))/dt
-            if max_rate > .53:
-                u = retime(samples, reference, orientation, spline, max_speed_mps=max_speed_mps,
-                           duration_s=len(u)*dt*max_rate/.53*1.01, dt=dt, cruise=cruise)
-                if np.max(abs(np.diff(jaws(np.r_[0., u]), axis=0))) > .53*dt:
-                    raise ValueError('预张开速度超限')
+        u = smooth_clock(u, dt, spline, samples, reference, orientation, max_speed_mps,
+                         jaws if approach else None, cancel)
     except ValueError as exc:
         return fail(owners[-1], reject(f'轨迹时间规划失败: {exc}', 'TRAJECTORY_LIMIT'))
     if cancel.is_set():

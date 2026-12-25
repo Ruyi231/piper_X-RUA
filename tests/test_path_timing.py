@@ -136,3 +136,40 @@ def test_piecewise_cubic_with_discontinuous_second_derivative():
 def test_reject_duplicate_samples():
     with pytest.raises(ValueError, match='increasing'):
         _time(np.array([0., .5, .5, 1.]), spline=CubicSpline([0., 1.], [[0.], [1.]]))
+
+
+@pytest.mark.parametrize('shape', ['cubic', 'pchip'])
+def test_control_jerk_at_rest_and_inside_path(shape):
+    from sim.path_timing import smooth_clock
+    s = np.linspace(0, 1, 201)
+    ref = np.column_stack([.09*s, s*0, s*0])
+    r = Rotation.from_euler('z', s[:, None]*.3)
+    x = np.linspace(0, 1, 6)
+    joint = np.array([0., .25, .255, .19, .35, .4])
+    cls = PchipInterpolator if shape == 'pchip' else CubicSpline
+    spline = cls(x, np.column_stack([joint, -.5*joint]))
+    u = retime(s, ref, r, spline, max_speed_mps=.25, duration_s=None, dt=DT, cruise=True)
+    def jaws(u):
+        return np.minimum(u[:, None]*.45, .04)
+    ticks = np.r_[0., smooth_clock(u, DT, spline, s, ref, r, .25, jaws)]
+    assert len(ticks) >= len(u) and ticks[-1] == 1 and np.all(np.diff(ticks) >= 0)
+    assert np.max(abs(np.diff(jaws(ticks), axis=0)))/DT <= .53
+    assert np.max(np.diff(ticks))*.09/DT <= .25
+    q = np.pad(spline(ticks), ((2, 2), (0, 0)), mode='edge')
+    for limit in (3., 24., 1200.):
+        q = np.diff(q, axis=0)/DT
+        assert abs(q).max() <= limit+1e-7
+
+
+def test_clock_stops_on_cancel_or_excessive_stretch():
+    from threading import Event
+    from sim.path_timing import smooth_clock
+    s = np.linspace(0, 1, 51)
+    args = (s[1:], DT, CubicSpline(s, (500*s)[:, None]), s, np.zeros((len(s), 3)),
+            Rotation.identity(len(s)), .25)
+    stop = Event()
+    stop.set()
+    with pytest.raises(InterruptedError):
+        smooth_clock(*args, cancel=stop)
+    with pytest.raises(ValueError, match='120'):
+        smooth_clock(*args)

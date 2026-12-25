@@ -1,5 +1,14 @@
 """Offline, sampled path timing. No simulator, optimizer or planner dependency."""
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
+from scipy.interpolate import PchipInterpolator
+
+
+# Simulation command budgets, not manufacturer ratings. Ruckig Community's
+# intermediate-waypoint API is remote; this local clock never changes the path.
+JOINT_SPEED = 3.       # rad/s
+JOINT_ACCEL = 24.      # rad/s^2
+JOINT_JERK = 1200.     # rad/s^3, discrete 500 Hz setpoints including rest
 
 
 def _rotation_steps(rotations):
@@ -46,7 +55,8 @@ def _envelope(ds, rate2, accel):
     cap = np.r_[0., np.minimum(rate2[:-1], rate2[1:]), 0.]
     # Give the physical PD loop time to settle into and out of a stop,
     # even when the first/last geometric interval is very short.
-    cap[[1, -2]] = np.minimum(cap[[1, -2]], (2*ds[[0, -1]]/.14)**2)
+    cap[1] = min(cap[1], (2*ds[0]/.14)**2)
+    cap[-2] = min(cap[-2], (2*ds[-1]/.14)**2)
     budget = 2*ds*accel
     budget[[0, -1]] *= 2/3  # endpoint ramps peak at 1.5x constant acceleration
     reach = np.r_[0., np.cumsum(budget)]
@@ -106,9 +116,9 @@ def retime(samples, reference, rotations, spline, *, max_speed_mps, duration_s, 
 
     # Split the acceleration budget between p' * s_ddot and p'' * s_dot^2.
     # Combined ceilings: 3 m/s^2 TCP, 12 rad/s^2 rotation, 24 rad/s^2 per joint.
-    cost = np.maximum.reduce([tcp/max_speed_mps, angular/1.5, joint/3.])
-    tangent = np.maximum.reduce([tcp/1.5, angular/6., joint/12.])
-    bend = np.maximum.reduce([tcp_bend/1.5, angular_bend/6., joint_bend/12.])
+    cost = np.maximum.reduce([tcp/max_speed_mps, angular/1.5, joint/JOINT_SPEED])
+    tangent = np.maximum.reduce([tcp/1.5, angular/6., joint/(JOINT_ACCEL/2)])
+    bend = np.maximum.reduce([tcp_bend/1.5, angular_bend/6., joint_bend/(JOINT_ACCEL/2)])
     if not (np.isfinite(cost).all() and np.isfinite(bend).all()):
         raise ValueError('non-finite path derivatives')
 
@@ -142,3 +152,44 @@ def retime(samples, reference, rotations, spline, *, max_speed_mps, duration_s, 
     if u[0] <= 0 or not np.all(np.diff(u) > 0):
         raise ValueError('insufficient phase resolution')
     return u
+
+
+def smooth_clock(u, dt, spline, samples, reference, rotations, tcp_speed, jaws=None, cancel=None):
+    """Filter only the common time law. Check the final sampled commands at both ends."""
+    arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(reference, axis=0), axis=1))]
+    turn = np.r_[0., np.cumsum(np.linalg.norm(_rotation_steps(rotations), axis=1))]
+    ticks = np.r_[0., u]
+    sigma = .012/dt
+    radius = min(round(3*sigma), max(0, (int(120/dt)-len(u))//2))
+    if radius:
+        ticks = gaussian_filter1d(np.pad(ticks, radius, mode='edge'), sigma,
+                                  mode='nearest', radius=radius)
+        ticks[0], ticks[-1] = 0., 1.
+    base = ticks
+    stretch = None
+    for _ in range(6):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError
+        if not np.all(np.diff(ticks) >= 0) or ticks[-1] != 1. or ticks[0] != 0.:
+            raise ValueError('non-monotone path clock')
+        v = np.diff(np.pad(spline(ticks), ((2, 2), (0, 0)), mode='edge'), axis=0)/dt
+        a = np.diff(v, axis=0)/dt
+        j = np.diff(a, axis=0)/dt
+        ratio = max(np.max(abs(v))/JOINT_SPEED, np.sqrt(np.max(abs(a))/JOINT_ACCEL),
+                    np.cbrt(np.max(abs(j))/JOINT_JERK),
+                    np.max(np.diff(np.interp(ticks, samples, arc)))/(dt*tcp_speed),
+                    np.max(np.diff(np.interp(ticks, samples, turn)))/(dt*1.5))
+        if jaws is not None:
+            ratio = max(ratio, np.max(abs(np.diff(jaws(ticks), axis=0)))/(dt*.53))
+        if not np.isfinite(ratio):
+            raise ValueError('non-finite control derivatives')
+        if ratio <= 1+1e-9:
+            return ticks[1:]
+        count = int(np.ceil((len(ticks)-1)*ratio*1.01))
+        if count*dt > 120:
+            break
+        if stretch is None:
+            stretch = PchipInterpolator(np.linspace(0, 1, len(base)), base)
+        ticks = stretch(np.linspace(0, 1, count+1))
+        ticks[0], ticks[-1] = 0., 1.
+    raise ValueError('cannot satisfy sampled speed, acceleration and jerk limits within 120 s')
