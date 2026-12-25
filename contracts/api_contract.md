@@ -100,3 +100,4 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 ### Agent 批量抓姿评估
 - `POST /api/evaluate_grasps`：`{arm,frame_id,candidates:[{xyz_mm,rpy_deg,opening_mm,expected_width_mm}]}`，1–32 个同臂候选，同帧只反投影一次，不运动、不消费帧。顶层 `ok` 仅表示完成评估；看 `evaluations[].index/ok/code`，成功有 `grasp`，失败可带 `obstruction`（部件、样本数、世界中心、TCP 坐标包围范围或最小预开度）。单姿评估和程序预检也提供干涉详情。本检查不代替 IK 或全路径预检。
 - `POST /api/inspect_grasps`：参数同批量评估，另加 `target_uv`。这是运动指令，明确授权指定空臂双视点近拍后回位，无夹取。检查前后场景，返回 `inspection.frame_id` 作为原注册照片的新令牌；旧 ID 失效。仅新 ID 的评估及程序预检叠加腕部证据，换图/复位/提交执行即丢弃。该帧不可再次近拍。
+- 失败时 `failure_phase` 区分 `preflight`、`execution`、`inspection`、`verification`。已知时提供 `failed_stage,failed_arm,failed_index,failed_waypoint_idx`（从 0 起），几何接触附 `collision.parts,tcp_mm`（涉事机器人 TCP，非物体真值）。`steps` 只含已进入实动的阶段；`last_stage` 不能代替 `failed_stage`。CLI 评估、预览及显式近拍默认存档，`--brief` 可返回精简摘要；批量结果需看 `passed_indices`。

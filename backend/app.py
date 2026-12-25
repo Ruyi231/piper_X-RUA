@@ -278,9 +278,11 @@ class Controller:
                                                   loaded=result.grasp['protruding_load'])
                 result.verification.update(verdict)
                 if not verdict['confirmed']:
+                    result.failure_phase, result.failed_stage = 'verification', 'verify'
                     result.ok, result.code, result.message = False, 'PLACEMENT_UNCONFIRMED', verdict['reason']
             except Exception:
                 logger.exception('Final RGB-D check failed after release')
+                result.failure_phase, result.failed_stage = 'verification', 'verify'
                 result.ok, result.code, result.message = False, 'SENSOR_ERROR', '动作已完成，验收采集失败，请勿重发'
             finally:
                 self.driver.skill_progress = None

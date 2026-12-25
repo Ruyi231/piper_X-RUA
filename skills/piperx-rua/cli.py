@@ -16,7 +16,7 @@ def request():
     commands = parser.add_subparsers(dest='command', required=True)
     diagnostics = commands.add_parser('diagnostics', help='read a saved --brief result locally; no HTTP')
     diagnostics.add_argument('uid')
-    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'all'), default='all')
+    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'evaluations', 'obstruction', 'collision', 'preview', 'all'), default='all')
     commands.add_parser('state')
     commands.add_parser('look', help='idle check + head grid and side image, one request')
     commands.add_parser('estop')
@@ -95,7 +95,7 @@ def request():
             skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
             skill.add_argument('--no-home', dest='return_home', action='store_false')
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
-    for name in ('tidy-item', 'execute-program'):
+    for name in ('tidy-item', 'execute-program', 'preview', 'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
     cmd = args.pop('command')
@@ -140,7 +140,12 @@ def request():
         if not brief:
             raise
         result = dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
-    return receipts.receipt(cmd, result) if brief else result
+    if brief:
+        return receipts.receipt(cmd, result)
+    if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'inspect-grasps'):
+        import receipts
+        return receipts.archive(result)
+    return result
 
 
 def send(method, route, body=None, *, timeout):

@@ -140,7 +140,8 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         t = perf_counter()
         timing = dict(arm=arm, stage=stage, gap_ms=round((t-previous)*1000, 3) if previous else 0.)
         if any(robot._contact_body(robot.data, side) != body for side, body in item.holds):
-            return _failure(result, reject('协作夹持状态已变化', 'GRASP_LOST'), offset+i)
+            return _failure(result, reject('协作夹持状态已变化', 'GRASP_LOST'), offset+i,
+                            phase='execution', stage=stage, arm=arm)
         if command is None:
             status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
@@ -181,16 +182,18 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
-            return _failure(result, status, offset+i)
+            return _failure(result, status, offset+i, phase='execution', stage=stage, arm=arm)
         if on_step:
             on_step(item)
     return result
 
 
-def _failure(result, error, index=None):
+def _failure(result, error, index=None, *, phase='preflight', stage=None, arm=None):
     result.failed_index = index
-    if isinstance(result, ProgramResult):
-        result.failed_waypoint_idx = getattr(error, 'failed_waypoint_idx', None)
+    result.failure_phase = phase
+    result.failed_stage = stage
+    result.failed_arm = arm
+    result.failed_waypoint_idx = getattr(error, 'failed_waypoint_idx', None)
     for key in ActionResult.model_fields:
         setattr(result, key, getattr(error, key))
     return result
@@ -268,7 +271,8 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
             prepared, index, error = _prepare(robot, initial, arms[0], req.actions, cancel,
                                               program=result, views=views)
         if error:
-            return _failure(result, error, index)
+            action = req.actions[index]
+            return _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])
         if preview:
             result.preview = _preview(initial, prepared, cancel)
             return result
@@ -281,7 +285,9 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
         return _execute(robot, live, prepared, cancel, result)
     except perception.VisionError as exc:
         result.obstruction = getattr(exc, 'detail', None)
-        return _failure(result, reject(str(exc), exc.code))
+        stage = 'evaluate_grasp' if isinstance(req, EvaluateGraspRequest) else None
+        return _failure(result, reject(str(exc), exc.code), stage=stage, arm=result.selected_arm,
+                        phase='inspection' if result.steps else 'preflight')
     except TimeoutError:
         return _failure(result, reject('预检复拍超时', 'SENSOR_ERROR'))
     except InterruptedError:

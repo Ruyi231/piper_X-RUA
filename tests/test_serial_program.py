@@ -42,6 +42,7 @@ def test_rejected_later_step_and_preview_do_not_move():
             result = motion_program.run(robot, req, Event(), views, preview=not bad, refresh=lambda: views)
             if bad:
                 assert result.code == 'WORKSPACE_LIMIT' and result.failed_index == 1
+                assert (result.failure_phase, result.failed_arm, result.failed_stage) == ('preflight', 'left', 'move_linear')
             else:
                 assert result.ok and [row['arm'] for row in result.preview] == ['right', 'left']
             assert not result.steps and initial.time == robot.data.time

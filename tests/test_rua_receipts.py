@@ -96,3 +96,22 @@ def test_missing_evidence_and_disk_error(client):
     result['verification'] = dict(confirmed=True, head_path='frame.png')
     brief = receipts.receipt('tidy-item', result)
     assert brief['ok'] and brief['image'] == 'frame.png' and brief['diagnostics_unavailable']
+
+
+def test_preflight_is_not_the_last_successful_scan(client):
+    _, receipts = client
+    failed = dict(ok=False, code='SELF_COLLISION', failed_arm='left', failed_stage='approach',
+                  failure_phase='preflight', failed_index=3, failed_waypoint_idx=4,
+                  collision=dict(parts=['right_shank1', 'left_gripper_base']),
+                  steps=[dict(arm='left', stage=s, code='OK') for s in ('inspect', 'inspect', 'scan_return')])
+    report = receipts.receipt('tidy-item', failed)
+    assert report['last_stage'] == 'scan_return' and report['executed']
+    assert report['failure_phase'] == 'preflight' and report['failed_stage'] == 'approach'
+    assert report['failed_arm'] == 'left' and report['failed_waypoint_idx'] == 4
+    assert report['collision'] == failed['collision']
+    ok = receipts.receipt('preview', dict(ok=True, code='OK', steps=[]))
+    assert ok['ok'] and ok['executed'] is False
+    row = dict(ok=False, code='GRIPPER_CLEARANCE', obstruction=dict(part='pad'), steps=[])
+    reject = receipts.receipt('evaluate-grasp', row)
+    assert reject['executed'] is False and reject['obstruction']['part'] == 'pad'
+    assert receipts.read(reject['diagnostics_id'], 'all')['result'] == row

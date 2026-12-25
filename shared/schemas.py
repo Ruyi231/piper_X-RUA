@@ -345,6 +345,7 @@ class ActionResult(Model):
     pos_err_mm: float | None = None
     rot_err_deg: float | None = None
     limit_joints: tuple[str, ...] = ()
+    collision: dict | None = None
 
 
 class SkillResult(ActionResult):
@@ -354,6 +355,10 @@ class SkillResult(ActionResult):
     grasp: dict | None = None
     steps: list[dict] = Field(default_factory=list)
     failed_index: int | None = None
+    failed_waypoint_idx: int | None = None
+    failed_arm: Arm | None = None
+    failed_stage: str | None = None
+    failure_phase: str | None = None
     planning_ms: float = 0
 
 
@@ -365,7 +370,6 @@ class ProgramResult(SkillResult):
     evaluations: list[dict] | None = None
     obstruction: dict | None = None
     preview: list[dict] | None = None
-    failed_waypoint_idx: int | None = None
 
 
 class ProgramResponse(ProgramResult):

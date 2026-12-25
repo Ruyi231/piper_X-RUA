@@ -28,6 +28,7 @@ def test_batch_feedback_and_reusable_frame(tmp_path):
         candidates = [dict(pose, opening_mm=40), dict(pose, xyz_mm=[0,118,20]), pose]
         args = ['--arm', 'left', '--frame-id', frame]
         result = cli(http, 'evaluate-grasps', *args, '--candidates', json.dumps(candidates))
+        assert cli(http, 'diagnostics', result['diagnostics_id'], '--section', 'evaluations')['result'] == result['evaluations']
         first, second, third = result['evaluations']
         assert not result['steps'] and first['obstruction']['minimum_opening_mm'] == 42
         assert second['obstruction']['part'] == 'pad' and second['obstruction']['samples'] > 1

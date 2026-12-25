@@ -27,8 +27,11 @@ def receipt(command, result):
     # No recorded steps after a disconnect, driver fault or interruption is
     # not proof of no motion. Never suggest resubmitting such a command.
     executed = None
+    offline = command in ('preview', 'evaluate-grasp', 'evaluate-grasps')
     if last:
         executed = True
+    elif offline:
+        executed = False
     elif result.get('status') == 422 or (steps == [] and not ok and code not in ('ESTOP_ACTIVE', 'UNKNOWN')
                                         and not result.get('verification')):
         executed = False
@@ -46,13 +49,24 @@ def receipt(command, result):
     verification = result.get('verification') or {}
     if verification:
         brief.update(confirmed=verification.get('confirmed') is True, image=verification.get('head_path'))
+    if result.get('evaluations') is not None:
+        brief['passed_indices'] = [row['index'] for row in result['evaluations'] if row['ok']]
+    if (result.get('inspection') or {}).get('frame_id'):
+        brief['frame_id'] = result['inspection']['frame_id']
     if not ok:
         brief['message'] = result.get('message', code)
-        for key in ('failed_index', 'failed_waypoint_idx'):
+        for key in ('failed_index', 'failed_waypoint_idx', 'failed_arm', 'failed_stage', 'failure_phase',
+                    'obstruction', 'collision'):
             if result.get(key) is not None:
                 brief[key] = result[key]
-    elif not last or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
+    elif (not last and not offline) or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
         brief.update(ok=False, code='UNCONFIRMED', message='Incomplete action evidence; do not retry')
+    return archive(result, brief)
+
+
+def archive(result, brief=None):
+    if brief is None:
+        brief = dict(result)
     try:
         if DIRECTORY.resolve() != DIRECTORY:
             raise OSError('redirected diagnostics directory')

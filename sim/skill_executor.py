@@ -103,7 +103,7 @@ def _reposition(robot, d, arm, xyz, angles, name, cancel, protect):
     return step, None
 
 
-def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
+def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect=False):
     """Search only offline. A live failure must never start another attempt."""
     arms = ['left', 'right'] if req.arm == 'auto' else [req.arm]
     # Bias towards a short approach; use the return distance to break close calls.
@@ -114,7 +114,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
     if any(robot._grasp_contact(initial, arm) for arm in ('left', 'right')):
         return None, None, None, None, reject('夹爪已有负载，禁止整理', 'BUSY')
     failure = reject('没有可达的候选夹持姿态', 'IK_UNREACHABLE')
-    failed = None
+    failed = failed_arm = failed_stage = None
     for arm in arms:
         robot.skill_progress = SkillProgress(arm=arm, stage='planning', index=0, count=0)
         other = 'right' if arm == 'left' else 'left'
@@ -130,6 +130,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
             if stages:
                 return arm, g, stages, None, None
             failure, failed = error, idx
+            failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
             if req.arm != 'auto' or error.code != 'SELF_COLLISION' or partner[2] < .14:
                 continue
             if parked is None:
@@ -140,10 +141,12 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
                                                 rot.as_euler('xyz', degrees=True), 'park', cancel, protect)
                 if obstacle:
                     failure, failed = obstacle, 0
+                    failed_arm, failed_stage = other, 'park'
                     continue
             stages, idx, error = _prepare(robot, d, arm, actions, cancel, g.width, tidy=True, protect=protect)
             if error:
                 failure, failed = error, idx+1
+                failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
                 continue
             stages.insert(0, parked)
             if req.return_home:
@@ -156,9 +159,11 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, protect=False):
                                                rot.as_euler('xyz', degrees=True), 'restore', cancel, protect)
                 if error:
                     failure, failed = error, len(stages)
+                    failed_arm, failed_stage = other, 'restore'
                     continue
                 stages.append(restore)
             return arm, g, stages, None, None
+    result.failed_arm, result.failed_stage = failed_arm, failed_stage
     return None, None, None, failed, failure
 
 
@@ -240,9 +245,10 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
         drop = placement.xyz if placement else None
         if isinstance(req, TidyRequest):
             arm, grasp, prepared, index, error = _tidy_plan(
-                robot, initial, req, options, drop, cancel, protect=req.scan != 'off')
+                robot, initial, req, options, drop, cancel, result=result, protect=req.scan != 'off')
             if error:
-                return None, _failure(result, error, len(result.steps)+index if index is not None else None)
+                return None, _failure(result, error, len(result.steps)+index if index is not None else None,
+                                      arm=result.failed_arm, stage=result.failed_stage)
             duration = sum(s.command.report.duration_s for s in prepared
                            if isinstance(s.command, trajectory_planner.Plan))
             if duration + (result.inspection or {}).get('motion_s', 0) > 110:
@@ -259,7 +265,8 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
             if prepared:
                 break
         else:
-            return None, _failure(result, error, index)
+            return None, _failure(result, error, index, arm=arm,
+                                  stage=getattr(actions[index], 'action', actions[index].type))
     if grasp:
         result.grasp = grasp.describe()
         result.grasp['target_uv'] = target
