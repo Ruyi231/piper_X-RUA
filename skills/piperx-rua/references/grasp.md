@@ -16,3 +16,4 @@
 - `--strategy auto|top|tilted|side` 默认自动。`--clearance` 默认 80 mm，携带时保持抓取姿态，松爪后回当前场景初始 TCP；`--no-home` 仅垂直退出。仅在允许改变负载方向时用 `--allow-reorient`。
 
 详细字段见本次回执对应的 [诊断](recovery.md)。指定角度、轨迹或只取紧密嵌套的内容物时，按 [程序](trajectory.md) 处理，不能改抓容器。
+- Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。随后用 `preview` 检查所选完整路径。

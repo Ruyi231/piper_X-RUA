@@ -19,7 +19,7 @@ from shared.schemas import (
     EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
     RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
     GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
-    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest,
+    ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest,
     PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
 )
 from .episode_logger import EpisodeLogger
@@ -27,7 +27,7 @@ from .streams import Streams
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp"}
+PROGRAMS = {"preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps"}
 SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
 
@@ -243,7 +243,7 @@ class Controller:
             # Arm depth is needed only for the grasp test, not for the second
             # frame check. Never hide either arm from registration or IK.
             exposure = capture
-            if isinstance(req, EvaluateGraspRequest) or (isinstance(req, ProgramRequest) and any(
+            if isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)) or (isinstance(req, ProgramRequest) and any(
                     getattr(a, 'action', None) == 'close' for a in req.actions)):
                 exposure = partial(capture, moving_arm=req.arm)
             views = await loop.run_in_executor(self.streams.worker, exposure)
@@ -366,6 +366,10 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @api.post('/api/measure_geometry')
     async def measure_geometry(req: RegionRequest):
         return await api.state.control.sensor('measure_geometry', req)
+
+    @api.post('/api/evaluate_grasps')
+    async def evaluate_grasps(req: EvaluateGraspsRequest) -> ProgramResponse:
+        return await api.state.control.command('evaluate_grasps', req)
 
     @api.post('/api/evaluate_grasp')
     async def evaluate_grasp(req: EvaluateGraspRequest) -> ProgramResponse:

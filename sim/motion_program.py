@@ -7,7 +7,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest,
+from shared.schemas import (ActionResult, Arc, Grip, GripperRequest, Linear, EvaluateGraspRequest, EvaluateGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
@@ -66,6 +66,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                     try:
                         program.grasp = perception.evaluate_grasp(views, xyz*1000, rot, gap, width)
                     except perception.VisionError as exc:
+                        program.obstruction = getattr(exc, 'detail', None)
                         return None, i, reject(str(exc), exc.code)
                 carrying = name == 'close'
             expected = width if name == 'close' else None
@@ -210,6 +211,21 @@ def run(robot, req, cancel, views, *, preview, refresh):
     result = ProgramResult(selected_arm=getattr(req, 'arm', None))
     try:
         frame_guard.validate_program(views)
+        if isinstance(req, EvaluateGraspsRequest):
+            cloud = perception.grasp_cloud(views)
+            result.evaluations = []
+            for index, candidate in enumerate(req.candidates):
+                if cancel.is_set():
+                    raise InterruptedError
+                rot = Rotation.from_euler('xyz', candidate.rpy_deg, degrees=True)
+                try:
+                    grasp = perception.evaluate_grasp(views, candidate.xyz_mm, rot, candidate.opening_mm,
+                                                      candidate.expected_width_mm, cloud=cloud)
+                    row = dict(ok=True, code='OK', grasp=grasp)
+                except perception.VisionError as exc:
+                    row = dict(ok=False, code=exc.code, message=str(exc), obstruction=getattr(exc, 'detail', None))
+                result.evaluations.append(dict(index=index, **row))
+            return result
         if isinstance(req, EvaluateGraspRequest):
             rot = Rotation.from_euler('xyz', req.rpy_deg, degrees=True)
             result.grasp = perception.evaluate_grasp(views, req.xyz_mm, rot, req.opening_mm, req.expected_width_mm)
@@ -233,6 +249,7 @@ def run(robot, req, cancel, views, *, preview, refresh):
         result.planning_ms = round((perf_counter()-start)*1000, 2)
         return _execute(robot, live, prepared, cancel, result)
     except perception.VisionError as exc:
+        result.obstruction = getattr(exc, 'detail', None)
         return _failure(result, reject(str(exc), exc.code))
     except TimeoutError:
         return _failure(result, reject('预检复拍超时', 'SENSOR_ERROR'))

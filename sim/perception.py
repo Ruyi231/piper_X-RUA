@@ -247,37 +247,75 @@ def region(depth, camera, req, *, include_points):
     return out
 
 
-def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm):
-    """Piper X TCP frame: close on ±Y, pads 24×8×20 mm; no object categories.
+class ClearanceError(VisionError):
+    def __init__(self, message, **detail):
+        super().__init__(message, 'GRIPPER_CLEARANCE')
+        self.detail = detail
 
-    Check the visible closing corridor, not an inferred connected component.
-    Actual bilateral contact is still required by the controller.
-    """
-    if opening_mm < expected_width_mm+2:
-        raise VisionError('预张开度不足，至少保留 2 mm 余量', 'GRIPPER_CLEARANCE')
-    local = []
+
+def grasp_cloud(views):
+    """Unproject once per batch. Keep origin view and pixel for diagnostics."""
+    clouds = []
     excluded = 0
     for depth, camera in views[:2]:
-        # Compare optical depths along the SAME calibrated ray. A closer
-        # obstacle in front of the arm survives; hidden pixels stay unknown.
         arm_depth = camera.get('arm_depth_m')
         if arm_depth is not None:
             own = np.isfinite(arm_depth) & (np.abs(depth-arm_depth) <= .0005)
             excluded += int(own.sum())
             depth = np.where(own, np.nan, depth)
-        points = point_cloud(depth, camera).reshape(-1, 3) - xyz_mm
-        nearby = points[(np.abs(points) < 160).all(axis=1)]
-        local.append(nearby @ rotation.as_matrix())
-    x, y, z = np.vstack(local).T
+        clouds.append(point_cloud(depth, camera).reshape(-1, 3))
+    return np.vstack(clouds), excluded
+
+
+def _depth_speck(views, index, point):
+    # Only discard a single isolated depth glitch contradicted by a second
+    # camera looking through the same location. Silhouettes stay obstacles.
+    if len(views) < 2:
+        return False
+    first = views[0][0].size
+    source = int(index >= first)
+    image = views[source][0]
+    y, x = divmod(index-source*first, image.shape[1])
+    block = image[y-1:y+2, x-1:x+2]
+    if block.size != 9:
+        return False
+    ring = np.delete(block.ravel(), 4)
+    if not (np.isfinite(ring).all() and np.ptp(ring) < .003 and np.min(abs(ring-image[y,x])) > .008):
+        return False
+    depth, camera = views[1-source]
+    t = np.asarray(camera['T_world_cam'])
+    xyz = (point/1000 - t[:3,3]) @ t[:3,:3]
+    if xyz[2] <= 0:
+        return False
+    u, v = np.rint((np.asarray(camera['K']) @ xyz)[:2]/xyz[2]).astype(int)
+    patch = depth[v-1:v+2, u-1:u+2]
+    return (1 <= u < depth.shape[1]-1 and 1 <= v < depth.shape[0]-1 and
+            np.isfinite(patch).all() and np.all(patch > xyz[2]+.01))
+
+
+def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm, *, cloud=None):
+    """Check the visible closing corridor, not an inferred connected component."""
+    if opening_mm < expected_width_mm+2:
+        raise ClearanceError('预张开度不足，至少保留 2 mm 余量', part='opening',
+                             minimum_opening_mm=expected_width_mm+2)
+    points, excluded = grasp_cloud(views) if cloud is None else cloud
+    nearby = np.flatnonzero((np.abs(points-xyz_mm) < 160).all(axis=1))
+    x, y, z = ((points[nearby]-xyz_mm) @ rotation.as_matrix()).T
     a, b = np.abs(x), np.abs(y)
     outer, inner = opening_mm/2, expected_width_mm/2
     pad = (a < 13) & (abs(z) < 11) & (b > outer-1) & (b < outer+9)
     shank = (a < 20) & (z > 10) & (z < 67) & (b > inner+1) & (b < outer+23)
     palm = (a < 30) & (b < 45) & (z > 58) & (z < 125)
-    for name, mask in [('指垫', pad), ('指杆', shank), ('掌部', palm)]:
+    for part, name, mask in [('pad', '指垫', pad), ('shank', '指杆', shank), ('palm', '掌部', palm)]:
         if mask.any():
+            ids = nearby[mask]
+            if len(ids) == 1 and _depth_speck(views, ids[0], points[ids[0]]):
+                continue
+            hits = np.column_stack((x[mask], y[mask], z[mask]))
             hint = '' if 'arm_depth_m' in views[0][1] else '；请用 --arm left/right 指定待评估手臂'
-            raise VisionError(f'{name}与可见表面净空不足（{mask.sum()} 个采样点）'+hint, 'GRIPPER_CLEARANCE')
+            raise ClearanceError(f'{name}与可见表面净空不足（{len(ids)} 个采样点）'+hint,
+                                 part=part, samples=len(ids), xyz_mm=points[ids].mean(0).round(2).tolist(),
+                                 tcp_bounds_mm=np.array([hits.min(0), hits.max(0)]).round(2).tolist())
     # A top surface just above the pads is useful evidence when one side is occluded.
     inside = (a <= 12) & (b <= inner+3) & (z >= -10) & (z <= 55)
     if inside.sum() < 6:

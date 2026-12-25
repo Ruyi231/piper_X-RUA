@@ -178,13 +178,22 @@ class RegionRequest(Model):
         return self
 
 
-class EvaluateGraspRequest(Model):
-    arm: Arm | None = None
-    frame_id: FrameId
+class GraspPose(Model):
     xyz_mm: Coordinates
     rpy_deg: Coordinates
     opening_mm: float = Field(strict=True, gt=2, le=100)
     expected_width_mm: Width
+
+
+class EvaluateGraspRequest(GraspPose):
+    arm: Arm | None = None
+    frame_id: FrameId
+
+
+class EvaluateGraspsRequest(Model):
+    arm: Arm
+    frame_id: FrameId
+    candidates: list[GraspPose] = Field(min_length=1, max_length=32)
 
 
 class ProgramLine(Linear):
@@ -333,6 +342,8 @@ class SkillResponse(SkillResult):
 
 
 class ProgramResult(SkillResult):
+    evaluations: list[dict] | None = None
+    obstruction: dict | None = None
     preview: list[dict] | None = None
     failed_waypoint_idx: int | None = None
 
