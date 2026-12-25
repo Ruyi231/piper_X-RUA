@@ -17,6 +17,7 @@ def test_progressive_entry_budget():
     for topic in ('grasp', 'trajectory', 'perception', 'bimanual', 'recovery'):
         assert topic+'.md' in skill and (SKILL/'references'/(topic+'.md')).is_file()
     assert 'execute-program' not in skill and 'PROGRESS.md' not in skill
+    assert skill == (ROOT/'.agents'/'skills'/SKILL.name/'SKILL.md').read_text(encoding='utf8')
 
 
 @pytest.fixture
@@ -145,7 +146,12 @@ def test_program_numeric_compatibility_and_identical_dispatch(client, monkeypatc
         monkeypatch.setattr(sys, 'stdin', StringIO(raw))
         monkeypatch.setattr(sys, 'argv', ['cli', command, '--arm', 'left', '--frame-id', '001',
                                           '--actions', '-' if source == 'stdin' else raw])
-        assert cli.request()['ok']
+        result = cli.request()
+        assert result['ok']
+        if command == 'preview':
+            assert result['executed'] is False
+        else:
+            assert 'executed' not in result
     assert [s[0] for s in sent] == ['preview_trajectory', 'execute_program']
     assert sent[0][1] == sent[1][1] and sent[0][1]['frame_id'] == '001'
     program = ProgramRequest.model_validate(sent[0][1])

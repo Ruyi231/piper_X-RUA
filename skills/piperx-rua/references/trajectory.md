@@ -15,9 +15,12 @@
 & $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。令 `$rpy = @($roll,$pitch,$yaw)`。以下是模板，不是固定轨迹：
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下是模板，不是固定轨迹。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
 
 ```powershell
+# 数值来自当前帧的测量和规划；含算术的单个分量加括号。
+$pick = @($x, $y, $z)
+$rpy = @($roll, $pitch, $yaw)
 $actions = @(
   @{type='gripper'; action='set'; opening_mm=$opening},
   @{type='move_arc'; target_xyz_mm=$pre; target_rpy_deg=$rpy; clearance_mm=25},
@@ -30,11 +33,13 @@ $actions = @(
   @{type='move_linear'; target_xyz_mm=$above}
 )
 $json = ConvertTo-Json -InputObject $actions -Compress -Depth 8
-# 可选：只预览，检查实际采样路径。失败时停止，不继续执行。
-$json | & $py $cli preview --arm $arm --frame-id $id --actions -
+# 只预览，不移动。逐项都指定了 arm 时，两次调用均可省略 --arm。
+$preview = $json | & $py $cli preview --arm $arm --frame-id $id --actions - | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $preview.ok -ne $true) { $preview; return }
+$preview.preview
 ```
 
-将数值 JSON 通过标准输入传递，避免 PowerShell 5.1 丢掉引号。已获授权、已核对预览或选择内置预检后，**只发一次**：
+将数值 JSON 通过标准输入传递，避免 PowerShell 5.1 丢掉引号。预览失败时按 recovery.md 判断能否纠错。仅获授权且预览通过、核对路径后，复用同一 `$json`、`$id` 和手臂设置，**只发一次**：
 
 ```powershell
 $json | & $py $cli execute-program --brief --arm $arm --frame-id $id --actions -

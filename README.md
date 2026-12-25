@@ -56,14 +56,14 @@ $cli = '.\skills\piperx-rua\cli.py'
 ### 按需加载与本地回执
 
 - [项目入口](AGENTS.md) 只负责分流和安全。开发再读 [开发约定](docs/development.md) 与进度；日常操作只读 [基础技能](skills/piperx-rua/SKILL.md)。同名 `.agents` 文件是技能发现副本，不重复读。仅专项任务进入 `skills/piperx-rua/references/`。桌面端需在新会话使用精简入口，旧对话历史不会被清除。
-- `tidy-item`、`execute-program` 的 `--brief` 只改变 CLI 回执，不改变底层请求、运动权限或 HTTP 契约；不加仍返回完整字段。`executed=true` 表示进入执行，可能只是观察、避让或失败的尝试；`false` 表示未执行；`null` 或缺失表示不确定。任何失败都停止，禁止为获取详情重发动作。`duration_s` 为服务端总耗时，不含模型读图、思考和工具启动。
-- 仅 `--brief` 会将本次完整 CLI 响应保存在项目 `logs/rua/<diagnostics_id>.json`，不保存用户提示或复制图片。需要排障时 `& $py $cli diagnostics $result.diagnostics_id --section steps`，按需选 `inspection`、`grasp`、`verification` 或 `all`。查询只读文件，不连接服务，不触发拍照或运动。见[诊断说明](skills/piperx-rua/references/recovery.md)。
+- `tidy-item`、`execute-program` 的 `--brief` 只改变 CLI 回执，不改变底层请求、运动权限或 HTTP 契约；不加仍返回完整字段。`executed=true` 表示进入执行，可能只是观察、避让或失败的尝试；`false` 表示未执行；`null` 或缺失表示不确定。实动请求失败即停，禁止为获取详情重发动作。`duration_s` 为服务端总耗时，不含模型读图、思考和工具启动。
+- `--brief`、评估、预览、近拍及本地预检错误将完整回执保存在项目 `logs/rua/<diagnostics_id>.json`，不保存用户提示或复制图片。需要排障时 `& $py $cli diagnostics $result.diagnostics_id --section steps`，按需选 `inspection`、`grasp`、`verification`、`issues` 或 `all`。查询只读文件，不连接服务，不触发拍照或运动。见[诊断说明](skills/piperx-rua/references/recovery.md)。
 
 ### 指定路径：Agent 自选抓取姿态和路径
 
 `look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
-- **离线改案**：只读评估或预览的几何拒绝可根据干涉部位、失败动作和航点由 Agent 调整，最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
+- **离线改案**：CLI 对轨迹和抓姿的 JSON 数值字段兼容 PowerShell 5.1 产生的数字字符串，复用严格 API 模型整组预检。仅只读评估或预览的本地参数错误（`failure_phase=local_validation` 且 `sent=false`）和几何拒绝可按[诊断规则](skills/piperx-rua/references/recovery.md)修正，合计最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
 - **左右臂交替**：每个动作可独立指定 `arm`，混合程序会在隔离的物理副本中逐步预演。Agent 明确规划避让、交接点、接手与释放，不能同时移动两臂。见[双臂规则](skills/piperx-rua/references/bimanual.md)。
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
 - 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，单臂快速预检不模拟自由物体随动或掉落。用新图核对容器与物品。

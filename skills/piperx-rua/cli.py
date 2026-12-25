@@ -150,6 +150,8 @@ def request():
         return receipts.receipt(cmd, result)
     if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'inspect-grasps'):
         import receipts
+        if cmd != 'inspect-grasps' and result.get('steps') == []:
+            result.setdefault('executed', False)
         return receipts.archive(result)
     return result
 
