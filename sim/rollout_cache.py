@@ -9,12 +9,15 @@ from scipy.spatial.transform import Rotation
 
 
 _STATE = mj.mjtState.mjSTATE_INTEGRATION
+# Time advances and the solver's acceleration guess jitters even at rest.
+# Save both for replay, but compare actual physical state and all inputs.
+_IDENTITY = int(_STATE) & ~int(mj.mjtState.mjSTATE_TIME) & ~int(mj.mjtState.mjSTATE_WARMSTART)
 
 
-def _state(data):
+def _state(data, spec=_STATE):
     # A full MjData also reserves the contact arena (~15 MB on GSO).
-    values = np.empty(mj.mj_stateSize(data.model, _STATE))
-    mj.mj_getState(data.model, data, values, _STATE)
+    values = np.empty(mj.mj_stateSize(data.model, spec))
+    mj.mj_getState(data.model, data, values, spec)
     return values
 
 
@@ -35,17 +38,17 @@ class Checkpoint:
 class PrefixCache:
     def __init__(self, frame_id, initial):
         self.frame_id = frame_id
-        self.initial = _state(initial)
+        self.initial = _state(initial, _IDENTITY)
+        self.pairs = initial.contact.geom.copy()
         self.entries = OrderedDict()
 
     def matches(self, frame_id, initial):
         if frame_id != self.frame_id:
             return False
-        # Time alone advances continuously at rest. Reject changes in controls,
-        # positions, velocities, warm starts, external forces or other inputs.
-        current = _state(initial)
+        current = _state(initial, _IDENTITY)
         return (current.shape == self.initial.shape and
-                np.allclose(current[1:], self.initial[1:], rtol=0, atol=1e-8))
+                np.array_equal(initial.contact.geom, self.pairs) and
+                np.allclose(current, self.initial, rtol=0, atol=1e-7))
 
     def restore(self, key, data, result, evidence):
         for size in range(len(key), 0, -1):

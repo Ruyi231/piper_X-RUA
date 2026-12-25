@@ -76,6 +76,9 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         assert a['contacts'] == passed['contacts'] and b['duplicate_of'] == 0
         assert robot._comparison_cache.matches(fid, robot.data)
         modified = robot.data
+        modified.time += 10
+        modified.qacc_warmstart[0] += 1e-5
+        assert robot._comparison_cache.matches(fid, modified)
         modified.ctrl[0] += .0001
         assert not robot._comparison_cache.matches(fid, modified)
         assert [c['arm'] for c in passed['contacts']] == ['left', 'right']
