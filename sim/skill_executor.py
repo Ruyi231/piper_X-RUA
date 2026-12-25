@@ -185,6 +185,18 @@ def _visual_plan(req, views, fused=None):
         options = propose(obj, fused.points, req.grasp_part, req.strategy, keep_upright=req.keep_upright)
     else:
         options = grasp_planner.candidates(obj.points, req.grasp_part, req.strategy, segment=obj, ring=ring)
+        if (options[0].part == 'body' and not (ring and ring.loaded) and
+                grasp_planner.closing_risk(obj.points, options[0])):
+            # Preserve the requested part and strategy, and check the whole
+            # silhouette and neighbouring obstacles at the new height too.
+            try:
+                upper = grasp_planner.candidates(obj.points, 'body', req.strategy, segment=obj,
+                                                 ring=ring, upper_band=True)
+            except perception.VisionError as exc:
+                if exc.code != 'GRIPPER_CLEARANCE':
+                    raise
+            else:
+                options = [g for g in upper if not grasp_planner.closing_risk(obj.points, g)] + options
     placement = None
     if destination is not None:
         # Check the full silhouette, not the narrow strip between the pads.

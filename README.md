@@ -32,7 +32,7 @@ cd D:\agent_space\skydive-piperx-sim
 
 - **Codex 桌面聊天**：在本项目打开新会话。项目技能在 `.agents/skills/piperx-rua/SKILL.md`。可直接要求「把黄色罐头放进木盒」；也可以显式指定 `$piperx-rua`。未启用预拍时，按技能先执行 `look`，不先读项目进度或单独请求 `state`。
 - **在模型推理前拍照**：在本地受信项目中审阅 `.codex/hooks.json` 和 `skills/piperx-rua/prefetch.py`，在桌面端的 Settings → Hooks（或 Codex CLI `/hooks`）中信任本项目 `UserPromptSubmit` 后生效。未信任不会自动运行。钩子只在本地匹配简短直接的仿真指令，向回环地址发一次 `GET /api/look`，不转发或记录提示文本，不发运动、解锁或复位命令。返回本轮 `RUA_FRAME` 和图片路径；模型仍须打开图片判断。匹配是启发式的，不涵盖所有自然语言。每次成功拍照会使旧 ID 失效，请勿让多个会话同时操作。项目换位置需同步调整钩子的绝对路径并重新审阅。可在 Hooks 设置中禁用。
-- **独立 CLI 会话**：如果希望直接附图且指定推理强度，使用下方 `run_rua.ps1`（需 PATH 中的 `codex.exe`）。机器人模式在启动 Codex 前先拍照，附上头部网格、原图和侧图，使用 `low`；开发模式用 `high`，不预拍。仅覆盖该次启动，取决于模型支持，不修改桌面会话或全局设置。图片将作为该次 Codex 输入，启动器不会代你授权运动。启动前确认当前场景、任务与控制权，停止操作用面板 ESC，不通过启动器。
+- **独立 CLI 会话**：如果希望直接附图且指定推理强度，使用下方 `run_rua.ps1`（需 PATH 中的 `codex.exe`）。机器人模式在启动 Codex 前先拍照，只附一张头部网格图，原图与侧图保留同帧路径供按需查看，使用 `low`；开发模式用 `high`，设置 `PIPERX_SESSION=dev` 跳过项目预拍。每次独立启动，不续接开发历史。仅覆盖该次启动，取决于模型支持，不修改桌面会话或全局设置。图片将作为该次 Codex 输入，启动器不会代你授权运动。启动前确认当前场景、任务与控制权，停止操作用面板 ESC，不通过启动器。
 
 ```powershell
 cd D:\agent_space\skydive-piperx-sim
@@ -53,9 +53,15 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 四路照片默认存入 `logs/observations/<frame_id>/`。Agent 自选轨迹使用 `execute-program`，不要反复调用 `pixel2world`、`check`、`move-arc` 和 `gripper`。CLI 过滤旧接口中的仿真物体标签和坐标。动作等待执行完毕才返回；Web 红色按钮、ESC 或独立终端的 `estop` 可抢占，断开客户端**不会**自动刹车。`reset` 会解除锁存并重置场景，不得用作急停。仅供本地仿真，未接真机。
 
+### 按需加载与本地回执
+
+- [项目入口](AGENTS.md) 只负责分流和安全。开发再读 [开发约定](docs/development.md) 与进度；日常操作只读 [基础技能](skills/piperx-rua/SKILL.md)。同名 `.agents` 文件是技能发现副本，不重复读。仅专项任务进入 `skills/piperx-rua/references/`。桌面端需在新会话使用精简入口，旧对话历史不会被清除。
+- `tidy-item`、`execute-program` 的 `--brief` 只改变 CLI 回执，不改变底层请求、运动权限或 HTTP 契约；不加仍返回完整字段。`executed=true` 表示进入执行，可能只是观察、避让或失败的尝试；`false` 表示未执行；`null` 或缺失表示不确定。任何失败都停止，禁止为获取详情重发动作。`duration_s` 为服务端总耗时，不含模型读图、思考和工具启动。
+- 仅 `--brief` 会将本次完整 CLI 响应保存在项目 `logs/rua/<diagnostics_id>.json`，不保存用户提示或复制图片。需要排障时 `& $py $cli diagnostics $result.diagnostics_id --section steps`，按需选 `inspection`、`grasp`、`verification` 或 `all`。查询只读文件，不连接服务，不触发拍照或运动。见[诊断说明](skills/piperx-rua/references/recovery.md)。
+
 ### 指定路径：Agent 自选抓取姿态和路径
 
-`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 可选 `evaluate-grasp` 和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/advanced.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+`look` → `measure`/`cloud`/`pixel2world` → Agent 选择手臂、对夹方向、开度与航点 → 可选 `evaluate-grasp` 和 `preview` → 一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
 - 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型，预检不模拟自由物体随动或掉落。用新图核对容器与物品。
@@ -68,17 +74,17 @@ $cli = '.\skills\piperx-rua\cli.py'
 在同一张 `head_overview` 图上，选目标表面和空旷落点（桌面或容器内底面），不能用盒沿、其他物品或机械臂上的像素。`$id` 为本次预拍、`look` 或 `observe` 的 `frame_id`，以下像素变量须由读图获得。仅执行一次：
 
 ```powershell
-$result = & $py $cli tidy-item --scan auto --frame-id $id --target $u $v --destination $du $dv | ConvertFrom-Json
+$result = & $py $cli tidy-item --brief --scan auto --frame-id $id --target $u $v --destination $du $dv | ConvertFrom-Json
 $result
-$result.verification.head_path
+if ($result.ok -and $result.confirmed) { $result.image }  # 仍须打开图片复核
 ```
 
 - 接口不需要物体名称。自动选臂按接近和返回距离排序，碰撞预检发现冲突时可先让空闲臂避让，默认结束后复位到任务前的空闲臂姿态。`--arm left` 或 `--arm right` 只授权移动指定臂；`--part handle` 只抓杯把。
-- `--scan auto` 明确允许额外观察运动。简单目标直接规划；远、小、盒内遮挡、指定把手或固定视角几何证据不足时，先预检并执行一次空臂双视点近拍和回位，再融合头、侧、腕部深度。`--scan always` 强制走近拍流程。省略或 `off` 保留旧行为，不移动相机补拍。`look`/`observe` 及 `preview` 不会触发观察运动。
-- `inspection.views` 记录每视角距选点的距离、有效点与目标点数；`baseline_mm` 为两个腕部机位的间距，`target_voxels` 为融合后的目标体素数，`candidates` 为通过几何和落点筛选的候选数，不是保证成功的抓法数。点数增加不等于完整重建。不可见面、紧密嵌套和移动目标仍可能无法分离。
-- 授权近拍时分两次预检：先验证整个观察往返，再用新几何验证整组抓放。若失败须看 `steps`，不能把“没有闭爪”理解为“机械臂没动”。观测位与抓取位可使用不同手臂，`--arm left|right` 同时约束二者。用 `python -m tests.benchmark --scan --scene gso_semantic_sorting` 验证并发四路流。
-- 抓放预检通过后同步调爪和接近，预抓点不停顿。闭爪检查双指接触和开度，搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。
-- 服务自动拍摄验收图。`verification.confirmed` 是原处清空、落点新增物体的 RGB-D 证据，不是对物体身份、容器边界或稳定性的保证。请打开 `verification.head_path` 复核。`PLACEMENT_UNCONFIRMED` 表示动作已执行但证据不足，**不得自动重发**。脱离原位后不要复用旧帧。
+- `--scan auto` 明确允许额外观察运动。简单目标直接规划；远、小、盒内遮挡、指定把手、指垫处宽度与轮廓不符或上沿可能碰到指杆时，先预检并执行一次空臂双视点近拍和回位，再融合头、侧、腕部深度。`--scan always` 强制走近拍流程。省略或 `off` 不移动相机补拍，可从固定视角改选更靠上的夹持位置。`look`/`observe` 及 `preview` 不会触发观察运动。
+- 完整诊断中的 `inspection.views` 记录每视角距选点的距离、有效点与目标点数；`baseline_mm` 为两个腕部机位的间距，`target_voxels` 为融合后的目标体素数，`candidates` 为通过几何和落点筛选的候选数，不是保证成功的抓法数。点数增加不等于完整重建。不可见面、紧密嵌套和移动目标仍可能无法分离。
+- 授权近拍时分两次预检：先验证整个观察往返，再用新几何验证整组抓放。若失败须看 `executed`、`last_stage` 和必要的 `steps` 诊断，不能把“没有闭爪”理解为“机械臂没动”。观测位与抓取位可使用不同手臂，`--arm left|right` 同时约束二者。用 `python -m tests.benchmark --scan --scene gso_semantic_sorting` 验证并发四路流。
+- 抓放预检通过后同步调爪和接近，预抓点不停顿。闭爪按预检行程减速，两指接触同一物体后逐渐加力，稳定 20 ms 且开度匹配才搬运。指杆碰撞仍会停止；`diagnostics <ID> --section steps` 的 `close.contact` 可查指垫力和预检开度下限。搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。
+- 服务自动拍摄验收图。`verification.confirmed` 是原处清空、落点新增物体的 RGB-D 证据，不是对物体身份、容器边界或稳定性的保证。简报中对应 `confirmed`；请打开 `image`（完整结果中的 `verification.head_path`）复核。`PLACEMENT_UNCONFIRMED` 表示动作已执行但证据不足，**不得自动重发**。脱离原位后不要复用旧帧。
 
 从宽木盒取出时只用一次 `tidy-item`。点物体表面中央与盒外空桌面。服务按局部深度识别盒底，估计盒沿并自动抬升。物体与盒壁粘连或夹爪净空不足时会拒绝执行，不适用于任意堆叠。
 

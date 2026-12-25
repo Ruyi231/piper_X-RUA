@@ -118,7 +118,25 @@ def _support(xy, normal):
     return hi-lo, min(quality)
 
 
-def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None):
+def closing_risk(points, grasp):
+    """Compare the actual pad band with the silhouette and wider shank sweep."""
+    x, y, z = ((points-grasp.xyz) @ grasp.rotation.as_matrix()).T
+    band = y[(abs(x) <= 12) & (abs(z) <= 10)]
+    if len(band) < 16 or np.count_nonzero(band < -2) < 4 or np.count_nonzero(band > 2) < 4:
+        return 'uncertain_width'
+    low, high = np.percentile(band, [.4, 99.6])
+    width = high-low
+    if abs(width-grasp.width) > 2 or abs(high+low) > 3:
+        return 'uncertain_width'
+    # The shank's inner face is recessed just 2 mm from each pad. Keep
+    # 1 mm for compliance and registration; ignore isolated depth specks.
+    reach = abs(y[(abs(x) < 20) & (z > 9) & (z < 67)])
+    if np.count_nonzero((reach > width/2+1) & (reach < grasp.width/2+34)) >= 3:
+        return 'shank_clearance'
+    return None
+
+
+def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None, upper_band=False):
     support = segment.support_mm if segment else 0.
     rim = segment.rim_mm if segment else 0.
     top = np.percentile(points[:, 2], 99.5)
@@ -137,6 +155,9 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None)
     # Piper X: the palm begins about 62 mm behind the TCP. Leave a
     # clearance reserve while retaining pad overlap on the supporting wall.
     height = max(height, points[:, 2].max()-55)
+    if upper_band:
+        # Put the shoulder inside the pad band, not alongside the finger shank.
+        height = max(height, top-8.)
     angles = _directions(xy)
     if part == 'handle':
         if len(handle) < 25 or np.ptp(handle[:, 2]) < 12:
@@ -197,11 +218,12 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None)
                                             (np.linalg.norm(points[:, :2]-center, axis=1)<radius+1)):
                 continue
             if segment is not None:
-                # Sweep the open fingers down the approach ray. Do not drop
-                # discarded walls and neighbouring objects from this test.
+                # Descend with open fingers, then sweep both jaws inwards.
+                # Unlike the selected surface, obstacles may not touch pads.
                 ox, oy, oz = ((segment.obstacles-origin) @ rot.as_matrix()).T
-                pad = (abs(ox)<13) & (oz>-11) & (abs(abs(oy)-gap-4)<5)
-                shank = (abs(ox)<20) & (oz>9) & (abs(abs(oy)-gap-12)<11)
+                b = abs(oy)
+                pad = (abs(ox)<13) & (oz>-11) & (b<gap+9) & (b > np.where(oz<11, width/2-1, gap-1))
+                shank = (abs(ox)<20) & (oz>9) & (b<gap+23) & (b > np.where(oz<67, width/2+1, gap+1))
                 if np.any((pad | shank) & (oz < max(75., top-height+35.))):
                     continue
             score = 100*opposition - .16*width - .10*abs(yaw) - .22*abs(tilt)
@@ -209,7 +231,7 @@ def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None)
                 score += 12
             proposals.append(Candidate('handle' if part == 'handle' else 'body', center if ring else target,
                                        origin, rot, width, score, top, support, rim, bool(ring and ring.loaded)))
-    if part == 'auto' and ring:
+    if part == 'auto' and ring and not upper_band:
         try:
             proposals.extend(candidates(points, 'handle', strategy, segment=segment, ring=ring))
         except VisionError:

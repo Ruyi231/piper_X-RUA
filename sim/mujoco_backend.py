@@ -15,6 +15,7 @@ from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera,
                             StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
 from . import perception, trajectory_planner
 from .camera_renderer import CameraRenderer, arm_depth_options, camera_views
+from .jaw_feedback import JawFeedback, minimum_gap
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
 from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
                      reject, separation_error, unsafe, workspace)
@@ -43,7 +44,7 @@ class _Motion:
     trajectory: bool = False
     require_grasp: bool = False
     allowed: np.ndarray | None = None
-    stable_close: bool = False
+    closure: JawFeedback | None = None
     stable_ticks: int = 0
     contact_body: int | None = None
     missed_contacts: int = 0
@@ -239,7 +240,8 @@ class MuJoCoBimanualBackend(RobotBackend):
                                 clamped=warning is not None)
         return warning if outcome.ok and warning else outcome
 
-    def gripper(self, req: GripperRequest, cancel: Event, *, allowed=None, expected_width=None) -> ActionResult:
+    def gripper(self, req: GripperRequest, cancel: Event, *, allowed=None, expected_width=None,
+                feedback=None) -> ActionResult:
         actuator = self.model.actuator(req.arm+'_gripper_joint1').id
         fingers = slice(actuator, actuator+2)
         target = np.array([1., -1.]) * (req.target_mm / 2000)
@@ -248,17 +250,31 @@ class MuJoCoBimanualBackend(RobotBackend):
         d = self.data
         start = d.qpos[fingers].copy()
         other = 'right' if req.arm == 'left' else 'left'
-        # Check the predicted stop, not a fictitious sweep through a solid load.
-        # The PD command still closes to contact; the live guard runs every tick.
-        stop = target if expected_width is None else np.array([1., -1.])*(expected_width/2000)
-        if error := self.sweep_jaws(d, req, start, stop, fingers, other, allowed):
+        if expected_width is not None and allowed is None:
+            allowed = self.program_contacts(req.arm, True)
+        if error := self.sweep_jaws(d, req, start, target, fingers, other, allowed,
+                                    expected_width=expected_width):
             return error
+        closure = None
+        if expected_width is not None:
+            target = d.qpos[fingers].copy()
+            closure = JawFeedback(self.model, req.arm, target, expected_width, feedback)
         return self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
-                             stable_close=expected_width is not None)
+                             closure=closure)
 
-    def sweep_jaws(self, d, req, start, target, fingers, other, allowed=None):
-        # Sweep the jaws on the private FK copy; never position the live joints.
-        for q in np.linspace(start, target, 11)[1:]:
+    def sweep_jaws(self, d, req, start, target, fingers, other, allowed=None, *, expected_width=None):
+        # Private FK only. A measured close searches past the optical estimate
+        # until both pads touch, not through the entire solid load. Leave the
+        # copy at the checked stop so the next trajectory uses that envelope.
+        if expected_width is not None:
+            target = np.array([1., -1.]) * (minimum_gap(expected_width)/2000)
+            if start[0]-start[1] <= target[0]-target[1]:
+                return reject('预张开度不足', 'GRIPPER_CLEARANCE')
+        steps = max(10, int(np.ceil(max(abs(target-start))/.00025))) if expected_width is not None else 10
+        # First touch in a static FK copy is not a force-bearing grasp. Check
+        # another 0.75 mm per pad for alignment as the object settles.
+        alignment_stop = None
+        for q in np.linspace(start, target, steps+1)[1:]:
             d.qpos[fingers] = q
             mj.mj_fwdPosition(self.model, d)
             if error := self._contact_error(d, allowed):
@@ -266,12 +282,19 @@ class MuJoCoBimanualBackend(RobotBackend):
             if error := unsafe(self.model, d, req.arm, d.site(req.arm+'_tcp').xpos,
                                None, d.site(other+'_tcp').xpos):
                 return error
+            if alignment_stop is not None:
+                if q[0]-q[1] <= alignment_stop:
+                    break
+            elif expected_width is not None and self._grasp_contact(d, req.arm):
+                alignment_stop = q[0]-q[1]-.0015
+        if expected_width is not None and alignment_stop is None:
+            return reject('预检行程内没有同物双指接触', 'GRASP_FAILED')
         return None
 
-    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False, allowed=None, stable_close=False):
+    def _execute(self, arm, joints, path, cancel, goal=None, clamped=False, allowed=None, closure=None):
         # The service serializes commands. This worker plans controls and sleeps;
         # the physics thread owns time and applies one setpoint per tick.
-        speed = 5.8 if goal else .53
+        speed = 5.8 if goal else (.16 if closure else .53)
         travel = abs(np.diff(path, axis=0)).max() * (len(path)-1)
         duration = max(.11, 1.875*travel/speed)
         if goal and goal[2]:
@@ -286,7 +309,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         phase = u**3 * (10 - 15*u + 6*u*u) * (len(path)-1)
         knots = np.arange(len(path))
         controls = np.stack([np.interp(phase, knots, col) for col in path.T], axis=1)
-        motion = _Motion(joints, controls, cancel, arm, goal, clamped, allowed=allowed, stable_close=stable_close)
+        motion = _Motion(joints, controls, cancel, arm, goal, clamped, allowed=allowed, closure=closure)
         return self._submit(motion, duration)
 
     def _submit(self, motion, duration, expected=None):
@@ -355,7 +378,9 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._finish(_stopped())
             motion = None
         if motion:
-            if motion.index < len(motion.controls):
+            if motion.closure:
+                motion.closure.drive(d, motion)
+            elif motion.index < len(motion.controls):
                 d.ctrl[motion.joints] = motion.controls[motion.index]
             motion.index += 1
         mj.mj_step(self.model, d)
@@ -366,6 +391,9 @@ class MuJoCoBimanualBackend(RobotBackend):
         diff = d.site('left_tcp').xpos - d.site('right_tcp').xpos
         if diff @ diff < MIN_GAP_SQ:
             return self._finish(separation_error(np.linalg.norm(diff)))
+        if motion.closure:
+            body = self._contact_body(d, motion.arm)
+            motion.closure.sample(d, body)
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
         if motion.require_grasp:
@@ -374,12 +402,14 @@ class MuJoCoBimanualBackend(RobotBackend):
             if motion.missed_contacts >= 10:
                 return self._finish(reject('搬运中失去双指接触', 'GRASP_LOST'))
         # Program close is a physical barrier, not an instantaneous contact test.
-        if motion.stable_close:
-            body = self._contact_body(d, motion.arm)
+        if motion.closure:
+            if motion.closure.overtravel(d, motion):
+                return self._finish(reject('实测夹爪开度低于预检范围', 'GRASP_FAILED'))
             if body != motion.contact_body:
                 motion.stable_ticks = 0
                 motion.contact_body = body
-            stable = body is not None and np.max(abs(d.qvel[motion.joints])) < .004
+            stable = (body is not None and motion.closure.loaded and
+                      np.max(abs(d.qvel[motion.joints])) < .004)
             motion.stable_ticks = motion.stable_ticks + 1 if stable else 0
         settled = (motion.index - len(motion.controls)) * self.model.opt.timestep
         # At a workspace stop allow the last microns of servo error to decay.
@@ -398,16 +428,21 @@ class MuJoCoBimanualBackend(RobotBackend):
             closing = motion.controls[-1, 0] < motion.controls[0, 0]
             ready = ((speed < .0005 and delta < .000004) or
                      (closing and speed < .004 and self._grasp_contact(d, motion.arm)))
-        if motion.stable_close:
+        if motion.closure:
             ready = motion.stable_ticks >= 10
-            if not ready and (settled >= .36 or (speed < .0005 and delta < .000004)):
+            if not ready and (settled >= .36 or (body is None and speed < .0005 and delta < .000004)):
                 return self._finish(reject('未形成连续 20 ms 稳定双指接触', 'GRASP_FAILED'))
         if not ready and settled < .36:
             return
         # mj_step reports contacts before integration; sample the final pose too.
         mj.mj_forward(self.model, d)
+        if motion.closure:
+            body = self._contact_body(d, motion.arm)
+            motion.closure.sample(d, body)
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
+        if motion.closure and (body != motion.contact_body or not motion.closure.loaded):
+            return self._finish(reject('闭爪结束时双指接触不稳定', 'GRASP_FAILED'))
         for arm, other in (('left', 'right'), ('right', 'left')):
             if error := unsafe(self.model, d, arm, d.site(arm+'_tcp').xpos, None,
                                d.site(other+'_tcp').xpos):

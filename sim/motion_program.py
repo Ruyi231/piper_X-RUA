@@ -29,6 +29,7 @@ class Stage:
     start: np.ndarray
     command: trajectory_planner.Plan | GripperRequest | None
     allowed: np.ndarray | None = None
+    expected_width: float | None = None
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False):
@@ -50,7 +51,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         if cancel.is_set():
             raise InterruptedError
         name = action.action if isinstance(action, Grip) else action.type
-        opening = None
+        opening = expected = None
         start = d.qpos[joints].copy()
         policy = policies[carrying or name == 'close'] if protect else None
         if isinstance(action, Grip):
@@ -67,9 +68,12 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                     except perception.VisionError as exc:
                         return None, i, reject(str(exc), exc.code)
                 carrying = name == 'close'
-            opening = width if width and action.action == 'close' else command.target_mm
-            target = np.array([opening, -opening])/2000
-            error = robot.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other, policy)
+            expected = width if name == 'close' else None
+            if expected is not None and policy is None:
+                policy = robot.program_contacts(arm, True)
+            target = np.array([command.target_mm, -command.target_mm])/2000
+            error = robot.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other, policy,
+                                     expected_width=expected)
             if error:
                 return None, i, error
         elif action.type == 'assert_grasp':
@@ -110,7 +114,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if opening is not None:
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
-        prepared.append(Stage(arm, name, start, command, policy))
+        prepared.append(Stage(arm, name, start, command, policy, expected))
     return prepared, None, None
 
 
@@ -134,15 +138,18 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
             guarded = _holding(robot, arm)
             status = ActionResult() if guarded else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
-            expected = (result.grasp['width_mm'] if item.allowed is not None and stage == 'close' else None)
-            status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=expected)
+            feedback = {} if item.expected_width is not None else None
+            status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=item.expected_width,
+                                   feedback=feedback)
+            if feedback:
+                timing['contact'] = feedback
             guarded = status.ok and command.action == 'close' and _holding(robot, arm)
             with robot._lock:
                 d = robot._live
                 gap = d.joint(arm+'_gripper_joint1').qpos[0] - d.joint(arm+'_gripper_joint2').qpos[0]
             timing['jaw_mm'] = round(float(gap)*1000, 2)
-            if status.ok and result.grasp and command.action == 'close':
-                width = result.grasp['width_mm']
+            if status.ok and item.expected_width is not None:
+                width = item.expected_width
                 if not guarded or timing['jaw_mm'] < 1.2:
                     status = reject('未检测到可靠双指夹持，停止搬运', 'GRASP_FAILED')
                 elif abs(timing['jaw_mm']-width) > min(12., width*.45):
