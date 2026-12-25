@@ -7,7 +7,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.schemas import (ActionResult, Arc, CompareProgramsRequest, Grip, GripperRequest, Linear,
+from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProgramsRequest, Grip, GripperRequest, Linear,
                             EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
@@ -284,11 +284,17 @@ def _compare(robot, req, cancel, views, refresh, result):
 
 
 def run(robot, req, cancel, views, *, preview, refresh, scan=None):
-    """No semantic policy, target search, automatic arm choice or retries."""
+    """No semantic policy or program selection. Only observation can choose an authorized arm."""
     start = perf_counter()
-    result = ProgramResult(selected_arm=getattr(req, 'arm', None))
+    analysis = isinstance(req, AnalyzeRegionRequest)
+    result = ProgramResult(selected_arm=None if analysis else getattr(req, 'arm', None))
     try:
+        if analysis and views and any(not np.any(np.isfinite(d) & (d > 0)) for d, _ in views[:2]):
+            raise perception.VisionError('固定相机无有效深度', 'SENSOR_ERROR')
         frame_guard.validate_program(views)
+        if analysis:
+            from .active_perception import analyze_region
+            return analyze_region(robot, req, views, refresh, scan, cancel, result)
         if isinstance(req, CompareProgramsRequest):
             return _compare(robot, req, cancel, views, refresh, result)
         if isinstance(req, EvaluateGraspsRequest):
@@ -341,14 +347,18 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
     except perception.VisionError as exc:
         result.obstruction = getattr(exc, 'detail', None)
         stage = 'evaluate_grasp' if isinstance(req, EvaluateGraspRequest) else None
+        if analysis:
+            stage = 'inspection' if result.steps else 'analyze_region'
         return _failure(result, reject(str(exc), exc.code), stage=stage, arm=result.selected_arm,
                         phase='inspection' if result.steps else 'preflight')
     except TimeoutError:
-        return _failure(result, reject('预检复拍超时', 'SENSOR_ERROR'))
+        return _failure(result, reject('观察采集超时', 'SENSOR_ERROR'),
+                        phase='inspection' if result.steps else 'preflight',
+                        stage='inspection' if result.steps else None, arm=(result.inspection or {}).get('arm'))
     except InterruptedError:
         return _failure(result, reject('程序已中断', 'ESTOP_ACTIVE'))
     finally:
-        if isinstance(req, InspectGraspsRequest) and result.steps:
+        if isinstance(req, (AnalyzeRegionRequest, InspectGraspsRequest)) and result.steps:
             robot.consume_frame(req.frame_id)
         if not result.planning_ms:
             result.planning_ms = round((perf_counter()-start)*1000-sum(s['elapsed_ms'] for s in result.steps), 2)

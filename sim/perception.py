@@ -263,17 +263,24 @@ class ClearanceError(VisionError):
         self.detail = detail
 
 
+def masked_cloud(depth, camera):
+    """Exclude only measured arm returns, keeping registration images intact."""
+    arm_depth = camera.get('arm_depth_m')
+    if arm_depth is None:
+        return point_cloud(depth, camera), 0
+    with np.errstate(invalid='ignore'):
+        own = np.isfinite(arm_depth) & (np.abs(depth-arm_depth) <= .0005)
+    return point_cloud(np.where(own, np.nan, depth), camera), int(own.sum())
+
+
 def grasp_cloud(views):
     """Unproject once per batch. Keep origin view and pixel for diagnostics."""
     clouds = []
     excluded = 0
     for depth, camera in views[:2]:
-        arm_depth = camera.get('arm_depth_m')
-        if arm_depth is not None:
-            own = np.isfinite(arm_depth) & (np.abs(depth-arm_depth) <= .0005)
-            excluded += int(own.sum())
-            depth = np.where(own, np.nan, depth)
-        clouds.append(point_cloud(depth, camera).reshape(-1, 3))
+        cloud, count = masked_cloud(depth, camera)
+        excluded += count
+        clouds.append(cloud.reshape(-1, 3))
     wrists = views[0][1].get('wrist_points_mm')
     if wrists is not None:
         clouds.append(wrists)

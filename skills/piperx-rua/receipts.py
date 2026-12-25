@@ -18,6 +18,37 @@ def read(uid, section):
     return dict(ok=True, diagnostics_id=uid, result=report if section == 'all' else report.get(section))
 
 
+def analysis_executed(result):
+    """A scan request may complete from fixed views alone, even in auto mode."""
+    steps = result.get('steps')
+    if steps:
+        return True
+    if result.get('status') == 422:
+        return False
+    # Do not infer no motion from an interruption or unknown error. SENSOR_ERROR
+    # can also mean a camera timeout, so only trust explicit no-motion outcomes.
+    if steps == [] and result.get('code') in (
+        'OK', 'INVALID_REQUEST', 'BUSY', 'UNSUPPORTED', 'STALE_FRAME', 'INSUFFICIENT_POINTS',
+        'SEGMENTATION_FAILED', 'GRIPPER_CLEARANCE', 'IK_UNREACHABLE', 'JOINT_LIMIT',
+        'TRAJECTORY_LIMIT', 'WORKSPACE_LIMIT', 'SELF_COLLISION', 'TABLE_COLLISION', 'OBSTACLE_COLLISION',
+    ):
+        return False
+    return None
+
+
+def _analysis_summary(result, brief):
+    inspection = result.get('inspection') or {}
+    brief['inspection'] = {k: inspection[k] for k in ('mode', 'reason', 'arm', 'frame_id') if k in inspection}
+    geometry = result.get('geometry')
+    if geometry:
+        fields = ('count', 'anchor_mm', 'support_mm', 'rim_mm', 'min_mm', 'max_mm', 'span_mm',
+                  'median_mm', 'height_mm', 'low_evidence')
+        brief['geometry'] = {k: geometry[k] for k in fields if k in geometry}
+        section = ('z_range_mm', 'count', 'span_mm', 'median_mm')
+        brief['geometry']['bands'] = [{k: band[k] for k in section if k in band}
+                                      for band in geometry.get('bands', [])]
+
+
 def receipt(command, result):
     """Distinguish dispatch (including scans) from placement confirmation."""
     steps = result.get('steps')
@@ -28,7 +59,9 @@ def receipt(command, result):
     # not proof of no motion. Never suggest resubmitting such a command.
     executed = None
     offline = command in ('preview', 'compare-programs', 'evaluate-grasp', 'evaluate-grasps')
-    if last:
+    if command == 'analyze-region':
+        executed = analysis_executed(result)
+    elif last:
         executed = True
     elif offline:
         executed = False
@@ -59,12 +92,17 @@ def receipt(command, result):
                                     for row in evaluations]
     if (result.get('inspection') or {}).get('frame_id'):
         brief['frame_id'] = result['inspection']['frame_id']
+    if command == 'analyze-region':
+        _analysis_summary(result, brief)
     if not ok:
         brief['message'] = result.get('message', code)
         for key in ('failed_index', 'failed_waypoint_idx', 'failed_arm', 'failed_stage', 'failure_phase',
                     'obstruction', 'collision', 'sent', 'issue_count'):
             if result.get(key) is not None:
                 brief[key] = result[key]
+    elif command == 'analyze-region':
+        if executed is None or not brief.get('frame_id') or not brief.get('geometry'):
+            brief.update(ok=False, code='UNCONFIRMED', message='Incomplete analysis evidence; do not retry')
     elif (not last and not offline) or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
         brief.update(ok=False, code='UNCONFIRMED', message='Incomplete action evidence; do not retry')
     return archive(result, brief)

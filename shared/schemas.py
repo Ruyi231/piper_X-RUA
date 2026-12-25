@@ -163,6 +163,19 @@ Speed = Annotated[float, Field(strict=True, gt=0, le=.5)]
 Width = Annotated[float, Field(strict=True, ge=2, le=98)]
 
 
+class AnalyzeRegionRequest(Model):
+    frame_id: FrameId
+    target_uv: Pixel
+    scan: Literal['off', 'auto', 'always'] = 'off'
+    arm: Literal['auto', 'left', 'right'] | None = None
+
+    @model_validator(mode='after')
+    def authorized_arm(self):
+        if self.scan != 'off' and self.arm is None:
+            raise ValueError('主动观察必须指定获准的观察臂')
+        return self
+
+
 class RegionRequest(Model):
     frame_id: FrameId
     cam_id: Camera
@@ -382,6 +395,7 @@ class SkillResponse(SkillResult):
 
 
 class ProgramResult(SkillResult):
+    geometry: dict | None = None
     evaluations: list[dict] | None = None
     obstruction: dict | None = None
     preview: list[dict] | None = None

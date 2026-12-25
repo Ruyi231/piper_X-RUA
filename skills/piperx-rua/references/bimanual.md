@@ -1,6 +1,8 @@
 # 双臂交接
 
-仅明确授权双臂协作时使用。`tidy-item` 的自动选臂或另一臂避让并不是交接。先看 trajectory.md。程序 `actions` 逐项写 `arm`，左、右串行，不并行。`execute-program` 的 `--arm` 或 `compare-programs` 每组的 `arm` 仅作组内默认。授权另一臂避让时，把避让和恢复也作为明确动作，未获授权不可移动它。
+仅明确授权双臂协作时使用。`tidy-item` 的自动选臂或另一臂避让并不是交接。先按 [目标分析](perception.md) 在授权范围内做一次 `analyze-region --scan auto --arm $scanArm`；仅两臂均可观察时用 `--arm auto`，只读或禁止近拍时用 `--scan off`。两臂共用返回的 `frame_id` 和 `geometry`，不分臂重复补拍。按图核对身份，不用几何代替辨认。
+
+按 [程序](trajectory.md) 编排，`actions` 逐项写 `arm`，左、右串行，不并行。`execute-program` 的 `--arm` 或 `compare-programs` 每组的 `arm` 仅作组内默认。授权另一臂避让时，把避让和恢复也作为明确动作，未获授权不可移动它。
 
 空中交接：由 Agent 根据当前观测测量交出臂、接收臂各自的可夹部位和宽度，规划接近、提起、交接姿态、接收臂靠近。不可复用示例位置或偷偷改成桌面中转。交出臂保持不动，接收臂用 `{"arm":"right","type":"gripper","action":"close","receive_from":"left","expected_width_mm":实测宽度}`（方向按任务替换）。之后显式写交出臂 `open`、撤离、接收臂搬运及释放。SDK 仅在确认稳定同物夹持后继续；双臂共同夹持时不得移动。按 [完整方案对比](compare.md) 主动比较不同夹持与接手组合，未指定部位时不预设偏好，指定时不得替换。只选通过且接手 `same_load=true` 的完整组，原样 `execute-program` 一次，成功后看新图验收。不可行时说明具体阻塞，不猜测接手点。
 

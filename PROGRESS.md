@@ -1,8 +1,10 @@
 # 项目进度
 
 ## 当前阶段
-- 2026-12-25 · 区域采样拆分 EMPTY_SELECTION（返回过滤前 Z 范围）、INSUFFICIENT_POINTS 和 SENSOR_ERROR；新增仅据可见点计算的分层几何摘要。区域与兼容回归 22 项通过。
-- 2026-12-25 · `compare-programs` / `/api/compare_programs`：Agent 同帧提交 1–4 组计划，逐组独立 PD 预演、按起手臂分离深度掩码，返回稳定性、指力、同物接手和失败位置。比较不选案、不实动、不消费帧；Agent 保持授权约束，选通过组原样执行一次，闭爪程序重新做物理预检。见 `skills/piperx-rua/references/compare.md`。全量 278 通过，600.58 s（`.tmp/rua-cmp-all02.log`）。`tests/test_compare_programs.py` 与隔离实时 CLI 回放（`.tmp/rua-cmp-bench01.log`）：测试夹姿仅用于回归。50° 抓把手左右指力 2.5/0 N 被拒；第二方案接手路径跨臂碰撞；第三方案左夹杯身、右接把手确认同物、17 步释放入盒。比较 9.901 s，执行含复检 22.035 s，非模型决策耗时。46 s 四路 640×480 HTTP 各均值 13.91–13.93 Hz，最慢 2 s 窗口 11 Hz。未实测指定独显、未操作或重启现场服务。
+- 2026-12-25 · `analyze-region` / `/api/analyze_region`：双臂和自定义规划共用头侧分析，默认只读。授权 `--scan auto --arm …` 后证据不足才单次双视点近拍，回位复核并换帧绑定腕部证据。Agent 决定夹姿与计划，普通 `tidy-item` 不叠加扫描。全量 335 通过，628.79 s（`.tmp/rua-survey-all01.log`）。更新需重启，未动现场服务。
+- 隔离 CLI 回放（`.tmp/rua-survey-bench01.log`）：杯子头图 1.746 mm/px，左腕自动近拍往返及融合 5.665 s，实测可见高度 48.0 mm；同帧预演三组测试方案，第三组 17 步同物交接入盒，含计划比较和验收约 39.34 s。48 s 四路 640×480 HTTP 均值各 14.21 Hz，最低 2 s 窗口 11.5 Hz，非指定 MX350 验证。
+- `05eda29` 区域采样拆分 EMPTY_SELECTION（返回过滤前 Z 范围）、INSUFFICIENT_POINTS 和 SENSOR_ERROR；新增仅据可见点计算的分层几何摘要。区域与兼容回归 22 项通过。
+- `896821b` · `compare-programs` / `/api/compare_programs`：Agent 同帧提交 1–4 组计划，逐组独立 PD 预演、按起手臂分离深度掩码，返回稳定性、指力、同物接手和失败位置。比较不选案、不实动、不消费帧；Agent 保持授权约束，选通过组原样执行一次，闭爪程序重新做物理预检。见 `skills/piperx-rua/references/compare.md`。全量 278 通过，600.58 s（`.tmp/rua-cmp-all02.log`）。`tests/test_compare_programs.py` 与隔离实时 CLI 回放（`.tmp/rua-cmp-bench01.log`）：测试夹姿仅用于回归。50° 抓把手左右指力 2.5/0 N 被拒；第二方案接手路径跨臂碰撞；第三方案左夹杯身、右接把手确认同物、17 步释放入盒。比较 9.901 s，执行含复检 22.035 s，非模型决策耗时。46 s 四路 640×480 HTTP 各均值 13.91–13.93 Hz，最慢 2 s 窗口 11 Hz。未实测指定独显、未操作或重启现场服务。
 - `6a73c08` 单件抓取：`sim/grasp_planner.py`、`sim/local_grasps.py` 取消把手倾角加 12 分和窄夹优先，统一按对夹支撑、接触、偏心力臂、姿态、开度余量排序；`sim/skill_executor.py` 按几何选择上部替代点与释放余量。显式部位约束保留。中立排序、净空和闭爪 17 项通过（`.tmp/neutralmain02.log`）。
 - 轨迹 `e97d80a`、`00d318e`、`6972281`：仅过冲轴切换 PCHIP，中点 IK 最多细化 3 次；前后向速度包络和本地共同时间平滑，500 Hz 指令差分复核（3/24/1200 rad/s、rad/s²、rad/s³），不使用云端 Ruckig。合成瓶颈 7.809→3.388 s。全量 256 通过（`.tmp/path-all01.log`），急停 16.05 ms，另测抬高 340 mm 第 4 轴原过冲 0.011503° 现已到位（`.tmp/path-p304.log`）。
 - `.tmp/path-stream01.log`：隔离 GSO 单臂抓杯把入盒 8.55 s，四路 640×480 HTTP 各均值 14.10–14.20 Hz，最低窗口 14 Hz；未单独验证 MX350、未重启现场服务。`6400123` 每功能验证后独立提交；`9e11e45`、`62f8694` 批量评估与授权近拍。
@@ -10,7 +12,6 @@
 - `a282c5b`、`24d81df`、`752ae2b`、`582a195`：区分预检和实动，报告阶段、臂、航点、部件，CLI 兼容 PowerShell 5.1 数字字符串。离线改案合计最多三轮、实动不重发，回执和技能同步等 47 项通过（`.tmp/rua-adapter05.log`）。
 
 ## 2026-12-25 · 抓取高度与反馈闭爪
-
 - `sim/grasp_planner.py`、`sim/active_perception.py`、`sim/skill_executor.py`：原先用整件宽度预检，忽略指垫高度处较窄的罐身和外扩上沿。比较夹爪局部截面，`auto` 证据不足时双视点近拍，`off` 可在固定视图中另选上部夹姿，不按物品名或位置特判。
 - `sim/motion_program.py`、`sim/mujoco_backend.py`、`sim/jaw_feedback.py`：原先预检停在估宽，实际按空爪曲线朝零开度推进，复现 31.46 mm 时左指杆碰撞。带估宽闭爪统一预检与执行行程，检查找正余量、限速、按同物双指反馈预紧，稳定 20 ms 后才搬运；指杆碰撞仍拦截。`steps[].contact` 见 `contracts/api_contract.md`、`README.md`。
 - `tests/test_grasp_feedback.py`：斜姿截面、真实指杆碰撞及空夹拒绝、隔离 HTTP/CLI 原像素复测。自动双视点、一次闭爪，开度 36.02 mm，指垫 9.574/9.415 N，指杆 0 N，目标独立释放入盒；请求 15.346 s（含近拍、不含 Agent 时间）。
@@ -140,7 +141,6 @@
 - 默认双臂脚本仍采用中央桌面放置后接手；空中交接由独立物理回归测试验证。物理循环持续运行，推流按订阅限速并只保留最新 JPEG。`in_box` 只判断质心，`task_success` 要求至少一件物品接触盒底且只接触盒体，供界面和自动日志确认释放。
 
 ## 阻塞与当前状态
-
 - 自动鼠标操作不能替代人工两分钟抓放门禁，Phase 2 尚未最终签收。未实际调用外部 Skydive；本机 OpenGL 使用 Intel UHD，未验证 MX350 路径。
 
 ## 下一步

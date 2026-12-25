@@ -551,10 +551,10 @@ class MuJoCoBimanualBackend(RobotBackend):
             if frame[2] is None:
                 return None
             views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
+            if len(frame) == 4:
+                views[0][1]['wrist_points_mm'] = frame[3]
             if program:
                 views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
-                if len(frame) == 4:
-                    views[0][1]['wrist_points_mm'] = frame[3]
                 # All proposals use the same RGB-D exposure. Keep masks separate:
                 # the stationary arm must remain an obstacle in each proposal.
                 for arm in ((moving_arm,) if moving_arm else moving_arms):

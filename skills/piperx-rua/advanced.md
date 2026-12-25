@@ -4,7 +4,9 @@
 
 按需阅读：[测量](references/perception.md) · [特殊夹姿](references/grasp.md) · [PowerShell 程序模板与嵌套取物](references/trajectory.md) · [完整方案对比](references/compare.md) · [双臂交接](references/bimanual.md) · [停止与诊断](references/recovery.md)。普通任务仅用 [基础技能](SKILL.md)。
 
-专项规划由 Agent 按当前帧设计不同夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；按 `evaluations` 和 `passed_indices` 选通过组，获准后原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
+双臂或自定义规划先按 [目标分析](references/perception.md) 用一次 `analyze-region --scan auto --arm $scanArm --frame-id $id --target $u $v --brief`。操作授权内无需另行提示；仅双臂均获准可选 `--arm auto`。只读或禁止近拍时用 `--scan off`，不得移动。复用返回的 `frame_id` 和 `geometry`，不重复近拍。普通单件抓放不加此前置步骤。
+
+Agent 按当帧图像确认身份、按实测截面设计夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；按 `evaluations` 和 `passed_indices` 选通过组，获准后原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
 
 ## 兼容命令（仅在明确指定或排障时使用）
 
@@ -36,8 +38,8 @@ Windows PowerShell 5.1 将 JSON 传给原生程序可能丢失双引号，可改
 
 ## 低层操作闭环（仅用于特殊任务或排障）
 
-1. **观察**：`observe --grid` 返回 `frame_id`、双臂 TCP/开度、四路 `cameras` 的 `rgb_path`、`grid_path`、`K` 和 `T_world_cam`。实际打开图片，按外观确认目标与容器。先在 `head_overview` 定位，用 `table_side` 辨别高度和遮挡，腕部靠近后复核。网格每 80 px，左上像素为 (0,0)，右下 (639,479)。在原图上复核，避开边缘、夹爪和空洞。
-2. **测量**：按图填入下列变量。对抓取表面和容器内部各取几处相邻点，使用同一个 `--frame-id`。`valid=false`、`STALE_FRAME`、深度不一致、目标被遮挡或缺图时停止，不得盲猜三维坐标。头图已经镜像，不要再翻转。返回的是**表面**，不是质心。运动后重新拍照。
+1. **观察**：优先复用本轮图像；仅在需要完整标定且尚未分析时才用 `observe --grid`，它返回 `frame_id`、双臂 TCP/开度、四路 `cameras` 的 `rgb_path`、`grid_path`、`K` 和 `T_world_cam`。实际打开图片，按外观确认目标与容器。先在 `head_overview` 定位，用 `table_side` 辨别高度和遮挡，腕部靠近后复核。网格每 80 px，左上像素为 (0,0)，右下 (639,479)。在原图上复核，避开边缘、夹爪和空洞。
+2. **测量**：专项规划先用上面的目标分析，`$frameId` 取返回帧。按图填入下列变量。对抓取表面和容器内部各取几处相邻点，使用同一个 `--frame-id`。`valid=false`、`STALE_FRAME`、深度不一致、目标被遮挡或缺图时停止，不得盲猜三维坐标。头图已经镜像，不要再翻转。返回的是**表面**，不是质心。执行方案后重新拍照验收；分析近拍后直接用返回帧。
 
 ```powershell
 & $py $cli pixel2world --cam head_overview --u $u --v $v --frame-id $frameId

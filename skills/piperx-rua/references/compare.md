@@ -1,6 +1,6 @@
 # 完整方案对比（离线）
 
-普通单件抓放仍只用一次 `tidy-item --brief --scan auto`。需要自己规划夹姿、路径或交接时，先按 [测量](perception.md) 和 [程序](trajectory.md) 构造候选。
+普通单件抓放仍只用一次 `tidy-item --brief --scan auto`。需要自己规划夹姿、路径或交接时，先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto`（指定授权臂；只读或禁止近拍用 `--scan off`）。复用返回的 `frame_id` 和 `geometry` 按 [程序](trajectory.md) 构造候选，不为每组或每轮改案重复补拍。
 
 ## 先设计差异，再比较整条路径
 

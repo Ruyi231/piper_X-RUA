@@ -16,5 +16,10 @@
 - `--strategy auto|top|tilted|side` 默认自动。`--clearance` 默认 80 mm，携带时保持抓取姿态，松爪后回当前场景初始 TCP；`--no-home` 仅垂直退出。仅在允许改变负载方向时用 `--allow-reorient`。
 
 详细字段见本次回执对应的 [诊断](recovery.md)。指定角度、轨迹或只取紧密嵌套的内容物时，按 [程序](trajectory.md) 处理，不能改抓容器。
+
+## 自定义夹姿
+
+先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。已有结果直接复用 `frame_id` 和 `geometry.bands`，不逐个高度试拍。
+
 - Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。这只筛选夹姿；随后按 [完整方案对比](compare.md) 用 `compare-programs` 比较包含后续路径与接手的完整程序。
-- 固定视角不足且用户允许空臂近拍时，Agent 可明确选择 `inspect-grasps --arm left --frame-id $id --target $u $v --candidates -`，输入同上。这会移动！只发一次，成功后用 `inspection.frame_id` 继续评估和预览，勿再拍照覆盖证据。失败、取消或未知立即停，不自动重发。
+- `inspect-grasps` 仍是会移动的兼容命令，不作为分析后的补拍或失败回退。已获腕部证据时复用其返回帧，失败、取消或未知立即停，不重发。

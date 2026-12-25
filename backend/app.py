@@ -19,7 +19,8 @@ from shared.schemas import (
     EpisodeSummary, EstopRequest, GripperRequest, ModeRequest, ResetRequest,
     RobotBackend, State, StepRequest, ArcRequest, CheckRequest, ObserveRequest,
     GraspRequest, NamedPickRequest, PickRequest, TidyRequest, SequenceRequest, SkillResponse, SkillResult,
-    CompareProgramsRequest, ProgramRequest, ProgramResponse, RegionRequest, EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
+    AnalyzeRegionRequest, CompareProgramsRequest, ProgramRequest, ProgramResponse, ProgramResult, RegionRequest,
+    EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
     PixelRequest, PlanResponse, Reachability, TrajectoryRequest,
 )
 from .episode_logger import EpisodeLogger
@@ -27,7 +28,7 @@ from .streams import Streams
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
-PROGRAMS = {"compare_programs", "preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
+PROGRAMS = {"analyze_region", "compare_programs", "preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
 SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
 
@@ -80,7 +81,7 @@ class Controller:
         self.last_action = ActionResult(**{k: fields[k] for k in ActionResult.model_fields})
         state = self.state()
         if entry is not None:
-            entry.update(**result.model_dump(), step_ms=self.last_ms, after=state.model_dump())
+            entry.update(**result.model_dump(exclude={'geometry': {'points_mm'}}), step_ms=self.last_ms, after=state.model_dump())
         if entry is not None and entry['action'] in PROGRAMS:
             return ProgramResponse(**fields, step_ms=self.last_ms)
         if entry is not None and entry['action'] in SKILLS:
@@ -218,6 +219,10 @@ class Controller:
                 if isinstance(result, SkillResult):
                     if action == 'compare_programs':
                         result.evaluations = None
+                    if action == 'analyze_region' and isinstance(result, ProgramResult):
+                        result.geometry = None
+                        if result.inspection:
+                            result.inspection.pop('frame_id', None)
                     result.ok, result.code, result.message = False, 'ESTOP_ACTIVE', 'Interrupted by E-stop'
                 else:
                     result = ActionResult(ok=False, code="ESTOP_ACTIVE", message="Interrupted by E-stop")
@@ -242,10 +247,11 @@ class Controller:
             capture = partial(self.driver.skill_views, frame_id)
             if action in PROGRAMS:
                 capture = partial(capture, program=True)
-            # Arm depth is needed only for the grasp test, not for the second
-            # frame check. Never hide either arm from registration or IK.
+            # Arm masks apply only to geometry. Never hide arms from registration or IK.
             exposure = capture
-            if isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)):
+            if isinstance(req, AnalyzeRegionRequest):
+                exposure = partial(capture, moving_arm='both')
+            elif isinstance(req, (EvaluateGraspRequest, EvaluateGraspsRequest)):
                 exposure = partial(capture, moving_arm=req.arm)
             elif isinstance(req, CompareProgramsRequest):
                 arms = {p.pickup_arm for p in req.programs if p.pickup_arm}
@@ -258,7 +264,7 @@ class Controller:
                 return self.streams.worker.submit(capture).result(timeout=2.)
 
         scan = None
-        if isinstance(req, InspectGraspsRequest) or (isinstance(req, TidyRequest) and req.scan != 'off'):
+        if isinstance(req, InspectGraspsRequest) or (isinstance(req, (TidyRequest, AnalyzeRegionRequest)) and req.scan != 'off'):
             def scan(camera):
                 return self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
         if action in PROGRAMS:
@@ -321,7 +327,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     async def invalid_request(request, exc):
         # Do not echo invalid input: NaN/Infinity cannot be serialized in JSON.
         detail = [{key: error[key] for key in ("loc", "type", "msg")} for error in exc.errors()]
-        if request.url.path in ('/api/measure_geometry', '/api/get_pointcloud'):
+        if request.url.path in ('/api/measure_geometry', '/api/get_pointcloud', '/api/analyze_region'):
             return JSONResponse(status_code=422, content=dict(
                 ok=False, code='INVALID_REQUEST', message='测量参数无效：'+detail[0]['msg'],
                 failed_index=None, steps=[], detail=detail))
@@ -374,6 +380,10 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @api.post('/api/measure_geometry')
     async def measure_geometry(req: RegionRequest):
         return await api.state.control.sensor('measure_geometry', req)
+
+    @api.post('/api/analyze_region')
+    async def analyze_region(req: AnalyzeRegionRequest) -> ProgramResponse:
+        return await api.state.control.command('analyze_region', req)
 
     @api.post('/api/inspect_grasps')
     async def inspect_grasps(req: InspectGraspsRequest) -> ProgramResponse:

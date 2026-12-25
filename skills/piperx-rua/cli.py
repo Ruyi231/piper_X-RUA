@@ -16,7 +16,9 @@ def request():
     commands = parser.add_subparsers(dest='command', required=True)
     diagnostics = commands.add_parser('diagnostics', help='read a saved --brief result locally; no HTTP')
     diagnostics.add_argument('uid')
-    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'evaluations', 'obstruction', 'collision', 'preview', 'issues', 'all'), default='all')
+    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'geometry', 'grasp', 'verification',
+                                                 'evaluations', 'obstruction', 'collision', 'preview', 'issues', 'all'),
+                             default='all')
     commands.add_parser('state')
     commands.add_parser('look', help='idle check + head grid and side image, one request')
     commands.add_parser('estop')
@@ -45,6 +47,13 @@ def request():
         if command == 'gripper':
             sub.add_argument('--action', choices=['open', 'close', 'set'], required=True)
             sub.add_argument('--opening', dest='opening_mm', type=float)
+    analyze = commands.add_parser('analyze-region', help='measure local geometry; optional wrist motion')
+    analyze.add_argument('--frame-id', required=True)
+    analyze.add_argument('--target', dest='target_uv', type=int, nargs=2, required=True, metavar=('U', 'V'))
+    analyze.add_argument('--scan', choices=['off', 'auto', 'always'], default='off',
+                         help='off: fixed views only (default); auto/always authorize wrist motion')
+    analyze.add_argument('--arm', choices=['left', 'right', 'auto'],
+                         help='required for scans; auto only when both arms are authorized')
     for name in ('cloud', 'measure'):
         region = commands.add_parser(name)
         region.add_argument('--frame-id', required=True)
@@ -99,16 +108,20 @@ def request():
             skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
             skill.add_argument('--no-home', dest='return_home', action='store_false')
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
-    for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs',
+    for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
     cmd = args.pop('command')
     brief = args.pop('brief', False)
-    if brief or cmd == 'diagnostics':
+    if brief or cmd in ('diagnostics', 'analyze-region'):
         import receipts
     if cmd == 'diagnostics':
         return receipts.read(**args)
+    if cmd == 'analyze-region' and args['scan'] != 'off' and 'arm' not in args:
+        invalid = dict(ok=False, code='INVALID_REQUEST', message='--scan auto/always requires --arm',
+                       failure_phase='local_validation', sent=False, executed=False, steps=[])
+        return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
@@ -136,6 +149,7 @@ def request():
     if cmd == 'estop':
         args['active'] = True
     route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
+             'analyze-region': 'analyze_region',
              'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
              'preview': 'preview_trajectory', 'compare-programs': 'compare_programs', 'execute-program': 'execute_program',
              'evaluate-grasp': 'evaluate_grasp', 'evaluate-grasps': 'evaluate_grasps', 'inspect-grasps': 'inspect_grasps',
@@ -148,11 +162,16 @@ def request():
     try:
         result = send(method, route, body, timeout=4 if cmd == 'look' else 150)
     except (ValueError, OSError, HTTPException) as exc:
-        if not brief:
+        if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
             raise
         result = dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
     if brief:
         return receipts.receipt(cmd, result)
+    if cmd == 'analyze-region':
+        return receipts.archive(result, dict(result, executed=receipts.analysis_executed(result)))
+    if cmd in ('measure', 'cloud') and not result.get('ok'):
+        import receipts
+        return receipts.archive(result)
     if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'compare-programs', 'inspect-grasps'):
         import receipts
         if cmd != 'inspect-grasps' and result.get('steps') == []:
@@ -175,6 +194,8 @@ def send(method, route, body=None, *, timeout):
                 for key in ('code', 'message', 'failed_index', 'steps'):
                     if key in result:
                         failure[key] = result[key]
+                if route in ('measure_geometry', 'get_pointcloud') and 'raw_z_range_mm' in result:
+                    failure['raw_z_range_mm'] = result['raw_z_range_mm']
             return failure
         # Legacy Web clients receive task metadata. Never give a vision agent
         # simulator-only object poses, completion flags or collision contacts.

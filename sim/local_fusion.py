@@ -14,6 +14,7 @@ class Fusion:
     view_counts: list[int]
     target_counts: list[int]
     voxel_mm: float
+    wrist_points: np.ndarray
 
 
 # Leave room to detect an oversized component even for a click at its edge.
@@ -186,4 +187,9 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5) -> Fusion:
     refined = Segment(points[target], mask, support, rim, obstacles)
     view_counts = [len(i)-int(np.count_nonzero(conflicts[i])) for i in by_view]
     target_counts = [int(np.count_nonzero(target[i])) for i in by_view]
-    return Fusion(points[~conflicts], refined, view_counts, target_counts, float(voxel_mm))
+    # Preserve local obstacles, not just target points, for later clearance tests.
+    wrist = np.zeros(len(points), bool)
+    for indices in by_view[2:]:
+        wrist[indices] = True
+    return Fusion(points[~conflicts], refined, view_counts, target_counts, float(voxel_mm),
+                  points[wrist & ~conflicts])

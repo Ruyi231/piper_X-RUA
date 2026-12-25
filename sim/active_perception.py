@@ -22,44 +22,60 @@ class Survey:
     anchor: np.ndarray
     segment: perception.Segment | None
     reason: str | None
+    pitch_mm: float | None = None
 
 
-def assess(req, views):
+def _survey(req, views, *, destination=None):
+    """Register a visible surface; only the convenience skill needs a drop plane."""
     if not views:
         raise VisionError('观察帧已失效', 'STALE_FRAME')
+    if req.scan != 'off' and 'wrist_points_mm' in views[0][1]:
+        raise VisionError('本帧已近拍，不能重复运动', 'STALE_FRAME')
     uv = frame_guard.register(views, req.target_uv)
-    frame_guard.register(views, req.destination_uv, destination=True)
-    head, side = (perception.point_cloud(*view) for view in views[:2])
+    if destination is not None:
+        frame_guard.register(views, destination, destination=True)
+    head, side = (perception.masked_cloud(*view)[0] for view in views[:2])
     u, v = uv
     anchor = head[v, u]
     if not np.isfinite(anchor).all() or not 4 < anchor[2] < perception.MAX_HEIGHT:
         raise VisionError('请选可见目标表面', 'SEGMENTATION_FAILED')
-    x, y = req.destination_uv
-    floor = head[y-2:y+3, x-2:x+3]
-    if (not np.isfinite(floor).all() or np.ptp(floor[..., 2]) > 4 or
-            not -2 <= head[y, x, 2] <= perception.MAX_SUPPORT or
-            np.linalg.norm(head[y, x, :2]-anchor[:2]) < 60):
-        raise VisionError('落点不是独立可见的平面', 'INVALID_DESTINATION')
+    if destination is not None:
+        x, y = destination
+        floor = head[y-2:y+3, x-2:x+3]
+        if (not np.isfinite(floor).all() or np.ptp(floor[..., 2]) > 4 or
+                not -2 <= head[y, x, 2] <= perception.MAX_SUPPORT or
+                np.linalg.norm(head[y, x, :2]-anchor[:2]) < 60):
+            raise VisionError('落点不是独立可见的平面', 'INVALID_DESTINATION')
+    z, params = views[0]
+    pitch = float(z[v, u]*1000/abs(params['K'][0][0]))
     try:
         segment = perception.segment(head, uv, side=side)
     except VisionError as exc:
         if exc.code != 'SEGMENTATION_FAILED':
             raise
-        return Survey(uv, anchor, None, 'uncertain_segment')
-    z, params = views[0]
-    pitch = z[v, u]*1000/abs(params['K'][0][0])
+        return Survey(uv, anchor, None, 'uncertain_segment', pitch)
     span = np.ptp(segment.points[:, :2], axis=0).min()
+    # Agent-selected contact sections require five samples across an 8 mm
+    # feature. Retain the convenience skill's existing coarse-screen threshold.
+    max_pitch = 8/5 if destination is None else 1.77
     reason = None
     if req.scan == 'always':
         reason = 'requested'
-    elif req.grasp_part == 'handle':
-        reason = 'fine_part'
-    # Below ~4.5 samples across an 8 mm feature the head alone is unreliable.
-    elif pitch > 1.77 or span/pitch < 15 or segment.mask.sum() < 150:
+    elif pitch > max_pitch or span/pitch < 15 or segment.mask.sum() < 150:
         reason = 'sparse'
     elif segment.rim_mm > segment.support_mm+5:
         reason = 'occlusion'
-    elif req.scan == 'auto':
+    return Survey(uv, anchor, segment, reason, pitch)
+
+
+def assess(req, views):
+    survey = _survey(req, views, destination=req.destination_uv)
+    segment = survey.segment
+    if segment is None or req.scan == 'always':
+        return survey
+    if req.grasp_part == 'handle':
+        survey.reason = 'fine_part'
+    elif req.scan == 'auto' and not survey.reason:
         # A dense lid can conceal a narrower wall or an overhanging shoulder.
         # Check the preferred pose before spending time on whole-path IK.
         try:
@@ -67,10 +83,45 @@ def assess(req, views):
         except VisionError as exc:
             if exc.code not in ('NO_GRASP', 'GRIPPER_CLEARANCE'):
                 raise
-            reason = exc.code
+            survey.reason = exc.code
         else:
-            reason = grasp_planner.closing_risk(segment.points, preferred)
-    return Survey(uv, anchor, segment, reason)
+            survey.reason = grasp_planner.closing_risk(segment.points, preferred)
+    return survey
+
+
+def analyze_region(robot, req, views, refresh, capture, cancel, result):
+    """Return surface evidence, never choose a grasp, destination or handover."""
+    from .region_profile import summarize
+    if cancel.is_set():
+        raise InterruptedError
+    if any('arm_depth_m' not in params for _, params in views[:2]):
+        raise VisionError('缺少双臂深度掩码', 'SENSOR_ERROR')
+    survey = _survey(req, views)
+    geometry = summarize(survey.segment, survey.anchor) if survey.segment else None
+    if not survey.reason and geometry['low_evidence']:
+        survey.reason = 'low_coverage'
+    report = result.inspection = dict(mode=req.scan, reason=survey.reason or 'sufficient',
+                                      head_mm_per_px=round(survey.pitch_mm, 3), views=[])
+    fused = None
+    if req.scan != 'off' and survey.reason:
+        if not capture or not refresh:
+            raise VisionError('缺少观察回调', 'SENSOR_ERROR')
+        with robot._lock:
+            live = robot._live
+        fused = inspect(robot, live, req, survey, views, refresh, capture, cancel, result)
+        if fused is None:
+            return result
+        if min(fused.target_counts[2:]) < 20:
+            raise VisionError('腕部双视点证据不足', 'INSUFFICIENT_POINTS')
+        geometry = summarize(fused.segment, survey.anchor)
+        frame_guard.validate_program(refresh())
+    elif geometry is None:
+        raise VisionError('固定视角无法分离目标', 'INSUFFICIENT_POINTS')
+    if cancel.is_set():
+        raise InterruptedError
+    report['frame_id'] = robot.bind_inspection(req.frame_id, fused.wrist_points) if fused else req.frame_id
+    result.geometry = geometry
+    return result
 
 
 def _poses(data, arm, survey):
