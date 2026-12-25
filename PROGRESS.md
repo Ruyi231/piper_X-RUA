@@ -1,9 +1,9 @@
 # 项目进度
 
 ## 当前阶段
-2026-12-25 · `shared/rua_input.py`、RUA CLI：复现 PowerShell 5.1 负数变字符串，按字段转换，复用 API 模型整组校验。错误本地拦截，`diagnostics --section issues` 定位到轴。隔离回归 65 通过（含字符串负数的 17 步积木交接预览及实动、急停 13.77 ms）；扩充回执测试后单跑 46 通过（`.tmp/rua-adapter02.log`、`.tmp/rua-adapter03.log`）。未操作用户服务、未复测茶杯交接。
-上轮全量 pytest 201/201（550.42 s，`.tmp/agent-suite02.log`）；GSO 分拣/交接四路 640×480 同步重绘 13.15/16.90 Hz，实时因子 1.002/1.000。未操作或重启用户 8000 服务；安全停机后重启后端加载（会重置场景）。未单独验证 MX350，预拍钩子待审阅信任、人工鼠标门禁未签收。需求见 `spec.md`。
+2026-12-25 · 轨迹 Phase 1：`sim/trajectory_planner.py` 检查导数根，仅过冲轴回退 PCHIP，真实越界报关节/角度/上限或下限/超量；中点残差超限最多细化 3 次，碰撞不绕过。8 项通过（`.tmp/path-p101.log`），含斜夹杯把转水平、曲线速度、四路 GSO 10.54/13.02 Hz。未复现现场原始轨迹或验证茶杯交接。
 
+- 上轮全量 pytest 201/201（`.tmp/agent-suite02.log`）。`752ae2b` 兼容 PowerShell 5.1 负数变字符串，整组本地预检，`diagnostics --section issues` 定位到轴。隔离 65 通过，含 17 步积木交接（`.tmp/rua-adapter02.log`）。未单独验证 MX350，人工门禁未签收。
 - `6400123`：开发前检查工作区，每功能验证后独立本地提交，不擅自推送。`9e11e45`、`62f8694`：`evaluate-grasps` 一帧 ≤32 个候选、干涉区域；`inspect-grasps` 经授权才动，回位复核后换发绑定腕部证据的帧令牌。
 - `7955965`：`execute-program` 支持默认臂及逐动作 `arm` 覆盖，无并行。`sim/serial_program.py` 独立 PD 预演，显式 `receive_from`、持续监测原物接触。隔离 CLI 17 步积木空中交接入盒；不是任意物体成功保证。
 - `a282c5b`、`24d81df`：区分预检失败和最后实动，报告阶段、手臂、航点及涉事部件。`752ae2b` 后两份 Skill 同步：仅允许离线评估/预览修正未发送的本地参数错误或几何拒绝（合计最多三轮），实动失败不重发。PowerShell 5.1 九动作模板离线校验通过；完整离线回执补 `executed=false`，回执、技能同步和隔离交接复测 47 通过（`.tmp/rua-adapter05.log`）。

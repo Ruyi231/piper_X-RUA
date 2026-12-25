@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import mujoco as mj
 import numpy as np
-from scipy.interpolate import CubicHermiteSpline, CubicSpline
+from scipy.interpolate import CubicHermiteSpline, CubicSpline, PchipInterpolator
 from scipy.spatial.transform import Rotation, Slerp
 
 from shared.schemas import Reachability, Waypoint
@@ -83,20 +83,57 @@ def _curve(start, rotation, waypoints, arc, approach=False):
         slerp = Slerp([0., s[-1]], Rotation.concatenate([rotation, rotations[-1]]))
     else:
         slerp = Slerp(s, Rotation.concatenate(rotations))
-    samples, times, owners = [], [], []
+
+    def evaluate(phase):
+        x = np.clip(phase*s[-1], 0., s[-1])
+        times = x
+        if not arc and len(indices) > 1:
+            # Ease across SLERP junctions so angular velocity never jumps.
+            k = np.searchsorted(s[1:-1], x)
+            span = s[k+1]-s[k]
+            times = s[k] + ease((x-s[k])/span)*span
+        if approach:
+            # Reach the final orientation before entering the gripping corridor.
+            times = s[-1]*ease(np.minimum(times/(s[-2] or s[-1]), 1.))
+        return curve(x), slerp(np.clip(times, 0, s[-1]))
+
+    phase, owners = [0.], []
     for j, idx in enumerate(indices):
         count = max(4, int(np.ceil((s[j+1]-s[j])/.004)))
-        t = np.arange(1, 2*count+1)/(2*count)
-        samples.extend(s[j] + t*(s[j+1]-s[j]))
-        # Ease across SLERP junctions so angular velocity never jumps.
-        times.extend(s[j] + (ease(t) if not arc and len(indices)>1 else t)*(s[j+1]-s[j]))
+        phase.extend(np.linspace(s[j], s[j+1], count+1)[1:])
         owners.extend([idx]*count)
-    samples = np.clip(np.r_[0., samples], 0, s[-1])
-    times = np.clip(np.r_[0., times], 0, s[-1])
-    if approach:
-        # Reach the final orientation before entering the gripping corridor.
-        times = s[-1]*ease(np.minimum(times/(s[-2] or s[-1]), 1.))
-    return samples/s[-1], curve(samples), slerp(np.clip(times, 0, s[-1])), owners
+    return np.asarray(phase)/s[-1], evaluate, owners
+
+
+def _extrema(spline):
+    # All interior extrema, including peaks missed by both midpoints and 2 ms ticks.
+    roots = np.concatenate(spline.derivative().roots(extrapolate=False))
+    return np.unique(roots[np.isfinite(roots)])
+
+
+def _limit_error(solver, axis, value, u):
+    name = solver.names[axis]
+    bound = solver.low[axis] if value < solver.low[axis] else solver.high[axis]
+    msg = (f'{name}={np.degrees(value):.6f}°，限位 {np.degrees(bound):.6f}°，'
+           f'超出 {np.degrees(abs(value-bound)):.6f}°，路径相位 {u:.6f}')
+    return reject(msg, 'JOINT_LIMIT', limit_joints=(name,))
+
+
+def _bounded_spline(phase, path, solver):
+    """Preserve C2 on unaffected joints; replace only overshooting coordinates."""
+    q = np.asarray(path)
+    low, high = solver.low, solver.high
+    bad = np.argwhere((q < low-1e-9) | (q > high+1e-9))
+    if len(bad):
+        i, axis = bad[0]
+        return None, (max(0, i-1), _limit_error(solver, axis, q[i, axis], phase[i]))
+    spline = CubicSpline(phase, q)
+    peaks = spline(_extrema(spline))
+    axes = np.any((peaks < low-1e-9) | (peaks > high+1e-9), axis=0)
+    if axes.any():
+        # Same knots and power basis. PCHIP stays between adjacent legal values.
+        spline.c[:, :, axes] = PchipInterpolator(phase, q[:, axes]).c
+    return spline, None
 
 
 def _cruise(t):
@@ -131,8 +168,8 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
             if error:
                 return fail(idx, error)
     approach = opening_mm is not None
-    samples, reference, orientation, owners = _curve(start, rotation, waypoints, arc, approach)
-    phase, positions, rotations = samples[::2], reference[::2], orientation[::2]
+    phase, evaluate, owners = _curve(start, rotation, waypoints, arc, approach)
+    positions, rotations = evaluate(phase)
     solver = ArmIK(model, arm, home)
     joints = solver.joints
     path = [data.qpos[joints].copy()]
@@ -155,47 +192,70 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
 
     if error := collision():
         return fail(0, error)
-    for j, idx in enumerate(owners, 1):
+
+    def solve_knot(u, p, r):
+        nonlocal peak_mm, peak_deg
         if cancel.is_set():
             raise InterruptedError
-        p, r = positions[j], rotations[j]
         if approach:
-            data.qpos[fingers] = jaws(phase[j])
+            data.qpos[fingers] = jaws(u)
             mj.mj_fwdPosition(model, data)
         if error := unsafe(model, data, arm, p, r, other):
-            return fail(idx, error)
+            return error
         result = solver.solve(data, p, r, translate=translate, cancel=cancel, final=True)
         peak_mm, peak_deg = max(peak_mm, result.pos_err_mm), max(peak_deg, result.rot_err_deg)
         if not result.ok:
             code = 'JOINT_LIMIT' if result.limit_joints else 'IK_UNREACHABLE'
             msg = f'IK 残差 {result.pos_err_mm:.2f} mm / {result.rot_err_deg:.2f}°，触限 {", ".join(result.limit_joints) or "无"}'
-            return fail(idx, reject(msg, code, pos_err_mm=result.pos_err_mm,
-                                    rot_err_deg=result.rot_err_deg, limit_joints=result.limit_joints))
-        if error := collision():
-            return fail(idx, error)
-        path.append(result.q)
+            return reject(msg, code, pos_err_mm=result.pos_err_mm,
+                          rot_err_deg=result.rot_err_deg, limit_joints=result.limit_joints)
+        return collision()
 
-    # Joint splines share the Cartesian phase. Check their midpoints too, not
-    # just waypoint IK, before allowing the first live actuator command.
-    spline = CubicSpline(phase, path)
-    middle = spline((phase[:-1]+phase[1:])/2)
-    for j, q in enumerate(middle):
-        if cancel.is_set():
-            raise InterruptedError
-        if np.any(q < solver.low-1e-9) or np.any(q > solver.high+1e-9):
-            return fail(owners[j], reject('关节插值越界', 'JOINT_LIMIT'))
-        data.qpos[joints] = q
-        if approach:
-            data.qpos[fingers] = jaws(samples[2*j+1])
-        mj.mj_fwdPosition(model, data)
-        if error := collision():
+    for j, idx in enumerate(owners, 1):
+        if error := solve_knot(phase[j], positions[j], rotations[j]):
+            return fail(idx, error)
+        path.append(data.qpos[joints].copy())
+
+    # Resolve an inaccurate interval on the original Cartesian curve. Never
+    # retry a collision or loosen tolerances. Recheck every refitted midpoint.
+    for attempt in range(4):
+        spline, problem = _bounded_spline(phase, path, solver)
+        if problem:
+            j, error = problem
             return fail(owners[j], error)
-        actual, rot = pose(data, arm)
-        mm = np.linalg.norm(actual - reference[2*j+1])*1000
-        deg = np.rad2deg((rot*orientation[2*j+1].inv()).magnitude())
-        peak_mm, peak_deg = max(peak_mm, mm), max(peak_deg, deg)
-        if not within_tolerance(mm, deg, translate):
-            return fail(owners[j], reject('关节插值偏离目标曲线', 'IK_UNREACHABLE', pos_err_mm=mm, rot_err_deg=deg))
+        samples = np.empty(2*len(phase)-1)
+        samples[::2], samples[1::2] = phase, (phase[:-1]+phase[1:])/2
+        reference, orientation = evaluate(samples)
+        middle = spline(samples[1::2])
+        mid_mm = mid_deg = 0.
+        for j, q in enumerate(middle):
+            if cancel.is_set():
+                raise InterruptedError
+            k = 2*j+1
+            data.qpos[joints] = q
+            if approach:
+                data.qpos[fingers] = jaws(samples[k])
+            mj.mj_fwdPosition(model, data)
+            if error := collision():
+                return fail(owners[j], error)
+            actual, rot = pose(data, arm)
+            mm = np.linalg.norm(actual - reference[k])*1000
+            deg = np.rad2deg((rot*orientation[k].inv()).magnitude())
+            mid_mm, mid_deg = max(mid_mm, mm), max(mid_deg, deg)
+            if within_tolerance(mm, deg, translate):
+                continue
+            if attempt == 3:
+                peak_mm, peak_deg = max(peak_mm, mid_mm), max(peak_deg, mid_deg)
+                return fail(owners[j], reject('关节插值偏离目标曲线', 'IK_UNREACHABLE', pos_err_mm=mm, rot_err_deg=deg))
+            if error := solve_knot(samples[k], reference[k], orientation[k]):
+                return fail(owners[j], error)
+            phase = np.insert(phase, j+1, samples[k])
+            path.insert(j+1, data.qpos[joints].copy())
+            owners.insert(j+1, owners[j])
+            break
+        else:
+            peak_mm, peak_deg = max(peak_mm, mid_mm), max(peak_deg, mid_deg)
+            break
 
     # Account for the peak derivative of the time law and local stretch of
     # the spline (including turns), joint velocity and pure rotation limits.
@@ -227,7 +287,8 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
     bad = np.flatnonzero(np.any((controls < solver.low-1e-9) | (controls > solver.high+1e-9), axis=1))
     if len(bad):
         idx = np.searchsorted(phase[1:], u[bad[0]])
-        return fail(owners[idx], reject('关节插值越界', 'JOINT_LIMIT'))
+        axis = np.argmax(np.maximum(solver.low-controls[bad[0]], controls[bad[0]]-solver.high))
+        return fail(owners[idx], _limit_error(solver, axis, controls[bad[0], axis], u[bad[0]]))
     if approach:
         controls = np.column_stack((controls, jaws(u)))
     report = Reachability(reachable=True, max_pos_err_mm=peak_mm, max_rot_err_deg=peak_deg,
