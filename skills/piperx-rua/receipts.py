@@ -87,7 +87,8 @@ def receipt(command, result):
         brief['passed_indices'] = [row['index'] for row in evaluations if row['ok'] is True]
         if command == 'compare-programs':
             fields = ('index', 'ok', 'code', 'message', 'duration_s', 'contacts', 'failed_index',
-                      'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase')
+                      'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase',
+                      'reused_prefix_steps', 'duplicate_of', 'similar_pickup_to', 'pickup_arm')
             brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}
                                     for row in evaluations]
     if (result.get('inspection') or {}).get('frame_id'):

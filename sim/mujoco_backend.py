@@ -110,6 +110,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._live, self.scene = d, scene
             self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
+            self._comparison_cache = None
             for solver in self._ik.values():
                 solver.posture.set_target(d.qpos)
                 solver.recent = {}
@@ -514,6 +515,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         with self._lock:
             if live is self._live:
                 self._frame = (frame_id, data, images.get('head_overview'))
+                self._comparison_cache = None
         return images, dict(frame_id=frame_id, time_s=data.time,
                             **{a: _arm_state(data, a).model_dump() for a in ARMS})
 
@@ -577,6 +579,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 raise perception.VisionError('观察帧已替换', 'STALE_FRAME')
             uid = uuid4().hex
             self._frame = (uid, *self._frame[1:3], points)
+            self._comparison_cache = None
             return uid
 
     def consume_frame(self, frame_id):
@@ -584,6 +587,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             if not self._frame or self._frame[0] != frame_id:
                 return False
             self._frame = None
+            self._comparison_cache = None
             return True
 
     def capture_region_depth(self, req):

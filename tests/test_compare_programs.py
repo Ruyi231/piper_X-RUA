@@ -64,6 +64,20 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         assert failed['grasp']['visible_samples'] and not failed['contacts'][0]['stable']
         assert blocked['code'] == 'SELF_COLLISION' and blocked['failed_arm'] == 'right' and blocked['collision']
         assert passed['ok'] and passed['duration_s'] > 0
+        assert passed['reused_prefix_steps'] == 8 and passed['similar_pickup_to'] == 1
+        assert blocked['reused_prefix_steps'] == 1 and 'similar_pickup_to' not in blocked
+        # An edit after release must reuse both contacts, not mutate the cached data.
+        revised = handover(35)
+        revised[-1] = move('right', [900, 0, 200])
+        follow = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=revised)]*2)
+        alternate = motion_program.run(robot, follow, Event(), views, preview=True, refresh=refresh)
+        a, b = alternate.evaluations
+        assert a['code'] == 'WORKSPACE_LIMIT' and a['reused_prefix_steps'] == 16
+        assert a['contacts'] == passed['contacts'] and b['duplicate_of'] == 0
+        assert robot._comparison_cache.matches(fid, robot.data)
+        modified = robot.data
+        modified.ctrl[0] += .0001
+        assert not robot._comparison_cache.matches(fid, modified)
         assert [c['arm'] for c in passed['contacts']] == ['left', 'right']
         assert all(c['bilateral'] and c['stable'] for c in passed['contacts'])
         assert passed['contacts'][1]['same_load'] is True
@@ -75,6 +89,7 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         live = robot.skill_views(fid, program=True, moving_arm='left')
         result = motion_program.run(robot, selected, Event(), live, preview=False, refresh=refresh)
         assert result.ok and len(result.steps) == 17 and result.steps[10]['same_load'], result
+        assert robot._comparison_cache is None
         mj.mj_step(robot.model, robot._live, nstep=500)
         assert [obj.id for obj in robot.state().objects if obj.released_in_box] == ['blue_mug']
     finally:
@@ -118,6 +133,7 @@ def test_interrupted_or_changed_frame_discards_provisional_passes(monkeypatch):
         req = CompareProgramsRequest(frame_id=fid, programs=plans)
         stale = motion_program.run(robot, req, Event(), views, preview=True, refresh=lambda: None)
         assert stale.code == 'STALE_FRAME' and not stale.evaluations and not stale.steps
+        assert robot._comparison_cache is None
         cancel = Event()
         original = motion_program._compile
         def interrupt(*args, **kwargs):

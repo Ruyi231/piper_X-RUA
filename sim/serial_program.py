@@ -7,6 +7,7 @@ from shared.schemas import ProgramResult
 from .motion_program import _execute, _prepare
 from .mujoco_backend import MuJoCoBimanualBackend
 from .safety import reject
+from .rollout_cache import PrefixCache
 
 
 class _Rollout(MuJoCoBimanualBackend):
@@ -31,6 +32,9 @@ class _Rollout(MuJoCoBimanualBackend):
 @dataclass
 class RolloutEvidence:
     """Only public servo feedback; never leak simulated poses or body IDs."""
+    cache: PrefixCache | None = None
+    key: tuple = ()
+    reused: int = 0
     duration_s: float = 0.
     contacts: list[dict] = field(default_factory=list)
 
@@ -49,7 +53,16 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
     sim = _Rollout(robot, initial)
     prepared = []
     holds = {a: body for a in ('left', 'right') if (body := sim._contact_body(initial, a)) is not None}
+    # No executable controls are cached. Only comparison can skip the prefix;
+    # preview and dispatch always compile from the latest full robot snapshot.
+    cache = evidence.cache if evidence else None
+    if cache is not None:
+        restored = cache.restore(evidence.key, sim._live, result, evidence)
+        if restored is not None:
+            holds = restored
     for index, (arm, action) in enumerate(zip(arms, actions)):
+        if cache is not None and index < evidence.reused:
+            continue
         name = getattr(action, 'action', action.type)
         donor = getattr(action, 'receive_from', None)
         if donor and (donor not in holds or arm in holds):
@@ -80,5 +93,7 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
             holds.pop(arm, None)
         if sim._live.time-initial.time > 110:
             return None, index, reject('整组串行动作超过 110 s', 'TRAJECTORY_LIMIT')
+        if cache is not None:
+            cache.save(evidence.key[:index+1], sim._live, sim._live.time-initial.time, holds, result, evidence)
         prepared.append(step)
     return prepared, None, None

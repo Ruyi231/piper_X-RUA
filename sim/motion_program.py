@@ -252,14 +252,25 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
 
 def _compare(robot, req, cancel, views, refresh, result):
     from .serial_program import RolloutEvidence
+    from .rollout_cache import PrefixCache, program_key, similar_pickup
     initial = robot.data
-    rows = []
+    cache, robot._comparison_cache = robot._comparison_cache, None
+    if cache is None or not cache.matches(req.frame_id, initial):
+        cache = PrefixCache(req.frame_id, initial)
+    rows, seen = [], {}
     for index, plan in enumerate(req.programs):
         if cancel.is_set():
             raise InterruptedError
         robot.skill_progress = SkillProgress(arm=plan.actions[0].arm or plan.arm, stage='planning',
                                              index=index, count=len(req.programs))
-        # Never share the previous proposal's arm mask or predicted contacts.
+        key = program_key(plan)
+        if key in seen:
+            first = seen[key]
+            rows.append(dict(rows[first], index=index, duplicate_of=first))
+            continue
+        seen[key] = index
+        # The pickup arm is included even when the shared prefix ends before close.
+        # Each candidate has its own mask, contact records and mutable data.
         local = list(views)
         if arm := plan.pickup_arm:
             for i, (depth, params) in enumerate(views[:2]):
@@ -269,16 +280,26 @@ def _compare(robot, req, cancel, views, refresh, result):
                 if arm in masks:
                     attributes['arm_depth_m'] = masks[arm]
                 local[i] = depth, attributes
-        verdict, evidence = ProgramResult(), RolloutEvidence()
+        verdict = ProgramResult()
+        evidence = RolloutEvidence(cache=cache, key=tuple((plan.pickup_arm, part) for part in key))
         _compile(robot, initial, plan, cancel, local, verdict, evidence=evidence)
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
-        rows.append(dict(row, index=index, duration_s=evidence.duration_s, contacts=evidence.contacts))
+        if plan.pickup_arm:
+            row['pickup_arm'] = plan.pickup_arm
+            similar = similar_pickup(rows, verdict.grasp, plan.pickup_arm)
+            if similar is not None:
+                row['similar_pickup_to'] = similar
+        rows.append(dict(row, index=index, duration_s=evidence.duration_s, contacts=evidence.contacts,
+                         reused_prefix_steps=evidence.reused))
     if cancel.is_set():
         raise InterruptedError
     # No successful rows escape if the frame changed during the comparison.
     frame_guard.validate_program(refresh())
     if cancel.is_set():
         raise InterruptedError
+    with robot._lock:
+        if robot._frame and robot._frame[0] == req.frame_id:
+            robot._comparison_cache = cache
     result.evaluations = rows
     return result
 

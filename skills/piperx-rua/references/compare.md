@@ -8,6 +8,8 @@
 - 固定用户指定的目标、部位、手臂、姿态、路径、交接方式和终态。只变更未限定的自由度；每组都写全获准的动作，不能把前后段拆成不同方案。证据只够一组就只验一组，不凑数。
 - `compare-programs --frame-id ID --programs JSON [--brief]`，`JSON` 可替换为 `-` 从标准输入读取。一次传 1–4 组，数组每项为 `{arm?, actions}`，与 `execute-program` 规则相同。组内默认 `arm` 为 `left` 或 `right`，逐动作可覆盖；省略默认臂时逐项必填。只在外层传一次帧 ID。各组从同一初态独立做完整离线 PD 预演，不串接、不实动、不自动选案。
 
+`duplicate_of` 是整案重复，不算新尝试；`similar_pickup_to` 表示同臂起手位置差 ≤4 mm、姿态差 ≤5° 且夹宽差 ≤3 mm。同一夹姿失败时优先改变未限定的夹持部位或方向；若已接稳只需改撤离，则保留此前缀。`reused_prefix_steps` 是离线检查点复用数，不是实动步数。
+
 在项目根目录使用 PowerShell。`$id` 是当前帧 ID；`$planA`、`$planB` 分别由本轮实测值构造，如 `@{arm=$arm; actions=$actions}`。用 `-InputObject` 保留单元素数组，保留原始方案及顺序，不从回执重建动作。
 
 ```powershell
