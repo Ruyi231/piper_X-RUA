@@ -2,7 +2,12 @@
 
 ## 当前阶段
 
-2026-12-25 · RUA 修复闭爪过冲与指杆碰撞。全量 pytest 193/193 通过（528.42 s，`.tmp/closure-suite01.log`），GSO 分拣/交接四路 640×480 同步渲染 11.93/15.63 Hz，未单独验证 MX350。未操作或重启用户 8000 服务；后端需安全停机后重启加载，重启会重置场景。预拍钩子待用户审阅信任；人工鼠标门禁未签收。需求见 `spec.md`。
+2026-12-25 · Agent 批量抓姿评估、可选近拍、串行双臂与失败诊断。最终全量 pytest 201/201（550.42 s，`.tmp/agent-suite02.log`）；GSO 分拣/交接四路 640×480 同步重绘 13.15/16.90 Hz，实时因子 1.002/1.000。未操作或重启用户 8000 服务；安全停机后重启后端加载（会重置场景）。未单独验证 MX350，预拍钩子待审阅信任、人工鼠标门禁未签收。需求见 `spec.md`。
+
+- `6400123`：开发前检查工作区，每功能验证后独立本地提交，不擅自推送。`9e11e45`、`62f8694`：`evaluate-grasps` 一帧 ≤32 个候选、干涉区域；`inspect-grasps` 经授权才动，回位复核后换发绑定腕部证据的帧令牌。
+- `7955965`：`execute-program` 支持默认臂及逐动作 `arm` 覆盖，无并行。`sim/serial_program.py` 独立 PD 预演，显式 `receive_from`、持续监测原物接触。隔离 CLI 17 步积木空中交接入盒；不是任意物体成功保证。
+- `a282c5b`、`24d81df`：区分预检失败和最后实动，报告阶段、手臂、航点及涉事部件。仅对离线评估/预览的几何拒绝允许 Agent 改案（最多三轮），实动失败不重发。
+- `52bb2c2`、`tests/test_serial_program.py`：修复持物旋转时静态 FK 把段初负载当障碍的问题，同臂与已夹负载改由强制动态预演及实动检查。隔离仿真右臂避让、左臂斜夹杯把、提起后朝木盒转到水平，结束仍持杯；未测试茶杯空中交接。
 
 ## 2026-12-25 · 抓取高度与反馈闭爪
 
@@ -10,14 +15,9 @@
 - `sim/motion_program.py`、`sim/mujoco_backend.py`、`sim/jaw_feedback.py`：原先预检停在估宽，实际按空爪曲线朝零开度推进，复现 31.46 mm 时左指杆碰撞。带估宽闭爪统一预检与执行行程，检查找正余量、限速、按同物双指反馈预紧，稳定 20 ms 后才搬运；指杆碰撞仍拦截。`steps[].contact` 见 `contracts/api_contract.md`、`README.md`。
 - `tests/test_grasp_feedback.py`：斜姿截面、真实指杆碰撞及空夹拒绝、隔离 HTTP/CLI 原像素复测。自动双视点、一次闭爪，开度 36.02 mm，指垫 9.574/9.415 N，指杆 0 N，目标独立释放入盒；请求 15.346 s（含近拍、不含 Agent 时间）。
 
-## 2026-12-25 · 操作入口与工具回执按需加载
+## 2026-12-25 · 渐进式入口与主动感知
 
-- `AGENTS.md` + 一份 `SKILL.md` 从 6238 B 降为 2309 B；开发约束移入 `docs/development.md`，测量、夹姿、轨迹、双臂、诊断见 `skills/piperx-rua/references/`。两份技能一致，quick_validate 通过。`launch.py` 只预附网格，原图和侧图按需打开；`prefetch.py` 保留控制模式，开发启动跳过预拍。新会话使用，不改变全局设置。
-- `cli.py`、`receipts.py`：普通抓放仍一次下发。`tidy-item` / `execute-program --brief` 报告是否进入执行（含近拍、未知）、失败阶段、结果及可用验收图；`diagnostics` 按 ID 分段查 `logs/rua/`，不访问服务或重放。API 与 CLI 默认字段不变。`tests/test_fast_rua.py`、`tests/test_rua_receipts.py`：隔离抓放回执 1771 → 317 B，未实测模型思考时间。
-- 全量首轮 188 通过，分拣 1 s 仅推进 0.772 s、交接 6.94 Hz；单独复测 11.74/16.07 Hz。门槛未改，完整复跑 190/190（550.17 s，`.tmp/rua-brief-suite02.log`），四路 640×480 分拣/交接 12.38/16.97 Hz；未单独验证 MX350。
-
-## 2026-12-25 · 主动感知与局部抓取规划
-
+- `5bd8123`：`AGENTS.md`、技能和按需参考分层，开发资料见 `docs/development.md`。`launch.py` 仅预附网格；`prefetch.py` 开发时跳过。`--brief` 文档和 `diagnostics` 在 `skills/piperx-rua/`，诊断文件仅保存在本地 `logs/rua/`。
 - `shared/schemas.py`、`backend/app.py`、`skills/piperx-rua/` 和项目技能副本：授权单件抓放一次 `tidy-item --scan auto`；`off`（省略时兼容默认）或 `always` 可选。`look`、`observe`、`preview` 不运动。显式手臂约束全程，指定把手不换部位。`frontend/panel.js` 显示观察、回位、融合阶段。接口见 `contracts/api_contract.md`。
 - `sim/active_perception.py`、`sim/camera_renderer.py`、`sim/mujoco_backend.py`：按分辨率、几何证据和任务部位决定是否近拍。观察臂从实时手眼外参规划两个视点，先预检完整往返，在 PD 到位后采深度，不从物体真值读取位姿。回位后检查头侧变化；`steps` 保留已经执行的观察，失败不重发。
 - `sim/local_fusion.py`、`sim/local_grasps.py`、`sim/skill_executor.py`、`sim/motion_program.py`：按请求融合头、侧、两次腕部深度（1.5 mm 体素），过滤双臂投影与不一致观测；搜索多方向、高度、开度，筛查扫掠净空、Mink IK 和完整路径。近拍不是全物体补全；不可见、紧贴或动态目标仍可能拒绝，松爪后遮挡可导致验收未确认。
