@@ -64,7 +64,15 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
     with service(tmp_path/'episodes') as (http, _):
         cli(http, 'reset', '--scene', 'bimanual_handover')
         frame = cli(http, 'look')['frame_id']
-        result = cli(http, 'execute-program', '--frame-id', frame, '--actions', json.dumps(actions))
+        # Match Windows PowerShell 5.1's untyped positional arguments.
+        for action in actions:
+            for key in ('target_xyz_mm', 'target_rpy_deg'):
+                if action.get(key):
+                    action[key] = [str(x) if x < 0 else x for x in action[key]]
+        args = ['--frame-id', frame, '--actions', json.dumps(actions)]
+        preview = cli(http, 'preview', *args)
+        assert preview['ok'] and not preview['steps'] and len(preview['preview']) == len(actions)
+        result = cli(http, 'execute-program', *args)
         assert result['ok'] and result['selected_arm'] is None
         assert [s['arm'] for s in result['steps']] == [a['arm'] for a in actions]
         assert result['steps'][9]['same_load'] is True and result['steps'][10]['stage'] == 'open'

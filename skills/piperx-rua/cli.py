@@ -16,7 +16,7 @@ def request():
     commands = parser.add_subparsers(dest='command', required=True)
     diagnostics = commands.add_parser('diagnostics', help='read a saved --brief result locally; no HTTP')
     diagnostics.add_argument('uid')
-    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'evaluations', 'obstruction', 'collision', 'preview', 'all'), default='all')
+    diagnostics.add_argument('--section', choices=('steps', 'inspection', 'grasp', 'verification', 'evaluations', 'obstruction', 'collision', 'preview', 'issues', 'all'), default='all')
     commands.add_parser('state')
     commands.add_parser('look', help='idle check + head grid and side image, one request')
     commands.add_parser('estop')
@@ -32,7 +32,7 @@ def request():
         sub = commands.add_parser(command)
         sub.add_argument('--arm', choices=['left', 'right'], required=True)
         if command in ('check', 'move-traj'):
-            sub.add_argument('--waypoints', type=json.loads, required=True)
+            sub.add_argument('--waypoints', required=True, help='JSON array or - for stdin')
         if command.startswith('move-'):
             sub.add_argument('--duration', dest='duration_s', type=float)
         if command == 'move-traj':
@@ -73,7 +73,7 @@ def request():
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     sequence = commands.add_parser('sequence')
     sequence.add_argument('--arm', choices=['left', 'right'], required=True)
-    sequence.add_argument('--actions', type=json.loads, required=True)
+    sequence.add_argument('--actions', required=True, help='JSON array or - for stdin')
     for name in ('plan-grasp', 'pick-place', 'tidy-item'):
         skill = commands.add_parser(name)
         if name == 'tidy-item':
@@ -107,12 +107,18 @@ def request():
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
-    if cmd in ('evaluate-grasps', 'inspect-grasps'):
-        raw = args['candidates']
-        args['candidates'] = json.loads(sys.stdin.read() if raw == '-' else raw)
-    if cmd in ('preview', 'execute-program'):
-        raw = args['actions']
-        args['actions'] = json.loads(sys.stdin.read() if raw == '-' else raw)
+    if cmd in ('preview', 'execute-program', 'sequence', 'check', 'move-traj',
+               'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
+        # Keep schema imports off the emergency stop and observation paths.
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from shared.rua_input import prepare
+        invalid = prepare(cmd, args)
+        if invalid:
+            import receipts
+            return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
     if cmd == 'pick-place':
         if 'target' in args:
             if 'destination_uv' in args or 'frame_id' in args:

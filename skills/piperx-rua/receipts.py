@@ -56,7 +56,7 @@ def receipt(command, result):
     if not ok:
         brief['message'] = result.get('message', code)
         for key in ('failed_index', 'failed_waypoint_idx', 'failed_arm', 'failed_stage', 'failure_phase',
-                    'obstruction', 'collision'):
+                    'obstruction', 'collision', 'sent', 'issue_count'):
             if result.get(key) is not None:
                 brief[key] = result[key]
     elif (not last and not offline) or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
