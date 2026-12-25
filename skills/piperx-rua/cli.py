@@ -162,7 +162,8 @@ def request():
     method = 'GET' if cmd in ('observe', 'state', 'look') else 'POST'
     body = json.dumps(args, allow_nan=False) if method == 'POST' else None
     try:
-        result = send(method, route, body, timeout=4 if cmd == 'look' else 150)
+        # A cold GL context may need >4s for the first frame. One request only.
+        result = send(method, route, body, timeout=8 if cmd == 'look' else 150)
     except (ValueError, OSError, HTTPException) as exc:
         if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
             raise
