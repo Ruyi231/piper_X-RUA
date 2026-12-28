@@ -129,3 +129,50 @@ def test_recovery_does_not_replay_or_promote_untrusted_results(sdk, failure):
     result = rua.recover_comparison(uid, 'f', plans())
     assert not result['ok'] and 'result' not in result
     assert send.call_count == (0 if failure == 'motion' else 1)
+
+
+def transfer(arm):
+    other = 'right' if arm == 'left' else 'left'
+    line = plans()[0]['actions'][0]
+    close = dict(type='gripper', action='close', expected_width_mm=40)
+    return dict(arm=arm, actions=[line, close, line, dict(line, arm=other),
+                                 dict(close, arm=other, receive_from=arm), dict(type='gripper', action='open')])
+
+
+@pytest.mark.parametrize('donor,receiver', [('left', 'right'), ('right', 'left')])
+def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver):
+    rua, send = sdk
+    p = transfer(donor)
+    line = p['actions'][3]
+    staged = rua.with_standby(p, line)
+    assert staged['actions'][0] == line and staged['actions'][1:] == p['actions']
+    assert not send.called
+    with pytest.raises(ValueError):
+        rua.with_standby(staged, line)
+    with pytest.raises(ValueError):
+        rua.with_standby(p, dict(line, arm=donor))
+    with pytest.raises(ValueError):
+        rua.with_standby(plans()[0], line)
+    with pytest.raises(ValueError):
+        rua.with_standby(p, p['actions'][4])
+
+    def row(index, i, arm, *parts):
+        return dict(index=index, ok=False, code='SELF_COLLISION', failure_phase='preflight',
+                    failed_index=i, failed_arm=arm, collision=dict(kind='geometry', parts=list(parts)))
+    rows = [row(0, 0, donor, receiver+'_shank1', donor+'_gripper_base'),
+            row(1, 2, donor, donor+'_link3', receiver+'_link4'),
+            row(2, 3, receiver, donor+'_link2', receiver+'_link4'),
+            row(3, 1, donor, donor+'_link2', donor+'_link6')]
+    send.return_value = dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=rows)
+    batch = [p, p, p, staged]
+    result = rua.compare('f', batch)
+    assert json.loads(send.call_args.args[2])['programs'] == batch
+    assert not result['passed_indices'] and not result['repaired_indices']
+    a, b, c, d = result['evaluations']
+    assert a['replan'] == dict(phase='pickup', focus='plan_standby', contact='grippers',
+                               donor=donor, receiver=receiver, blocking_arm=receiver)
+    assert b['replan']['phase'] == 'donor_carry' and b['replan']['contact'] == 'arm_links'
+    assert c['replan']['focus'] == 'meeting_pose_and_entry' and c['replan']['blocking_arm'] == donor
+    assert 'replan' not in d
+    assert rua.recover_comparison(result['diagnostics_id'], 'f', batch)['result']['evaluations'] == result['evaluations']
+    send.assert_called_once()

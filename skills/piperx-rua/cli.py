@@ -179,7 +179,11 @@ def request(argv=None):
     def dispatch():
         try:
             # A cold GL context may need >4s for the first frame. One request only.
-            return send(method, route, body, timeout=8 if cmd == 'look' else 150)
+            response = send(method, route, body, timeout=8 if cmd == 'look' else 150)
+            if cmd == 'compare-programs':
+                from handover import annotate
+                annotate(args['programs'], response)
+            return response
         except (ValueError, OSError, HTTPException) as exc:
             if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
                 raise

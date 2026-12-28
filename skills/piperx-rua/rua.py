@@ -3,6 +3,7 @@ import json
 from uuid import uuid4
 
 import cli
+from handover import with_standby
 
 
 def call(*args):

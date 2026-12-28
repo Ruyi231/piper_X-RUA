@@ -21,6 +21,12 @@ print(json.dumps(r))  # 仅展示；后续直接读取 r
 
 `duplicate_of` 是整案重复，不算新尝试；`similar_pickup_to` 表示同臂起手位置差 ≤4 mm、姿态差 ≤5° 且夹宽差 ≤3 mm。同一夹姿失败时优先改变未限定的夹持部位或方向；若仅撤离段几何受阻，则保留此前缀。`reused_prefix_steps` 是离线检查点复用数，不是实动步数。
 
+## 交接前跨臂碰撞
+
+接收臂占道时首轮就加入显式避让候选。Python `staged = rua.with_standby(plan, move)` 仅复制整案并前置一条 Agent 指定接收臂的 `move_linear/arc/spline` 动作；不选位置、不发送。将 `staged` 本身放入 `programs`；有待机动作就修改原动作，不重复添加。
+
+`SELF_COLLISION` 先看 `replan.phase`、`blocking_arm` 和 `collision.parts`，优先于 `similar_pickup_to`。`plan_standby/revise_standby`：获准时新增或修正接收臂避让。`meeting_pose_and_entry`：连杆冲突，联合调整交接位置、腕姿和接手进场绕行点，保持同一负载的两夹持点相对关系。`entry_and_grip_clearance`：查指杆、掌部或 TCP 净空，调整接近方向和夹持截面。提示不是通过证据；改后重验整案，仅限 recovery.md 允许的轮次。
+
 ## 松爪后撤离受阻
 
 空中交接且用户未限定撤离路径时，首轮就给 `compare-programs` 加 `--repair-retreat`。已指定严格直线、路线、时序或不允许绕行时禁用。它只做离线搜索，不额外移动、不改变夹持分工，不放宽限位。仅计划明确接手、松爪后的交出臂直线撤离可替换成样条，终点、终姿、速度上限不变。保留所有前后动作，重新验证后续搬运与释放。
