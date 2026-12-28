@@ -25,7 +25,7 @@ def expand(plan):
     return plan.model_copy(update={'actions': [*plan.actions, *extra]})
 
 
-def standby_candidates(d, arm, world):
+def standby_candidates(d, arm, world, *, corridor_mm=None):
     """Rank an outboard working envelope by travel, visibility and clearance.
 
     The ranker is not a feasibility check. Every proposed route still passes
@@ -38,6 +38,9 @@ def standby_candidates(d, arm, world):
     cam = d.cam('head_overview').xpos
     pts = world.points[::12]
     pts = pts[(pts[:, 2] < .21) & (pts[:, 2] > .003)]
+    if corridor_mm is not None:
+        pickup, drop = np.asarray(corridor_mm)[:, :2] / 1000.
+        path = drop - pickup
     scored = []
     for depth in (.125, .19, .265):
         for outward in (.085, .145):
@@ -52,13 +55,18 @@ def standby_candidates(d, arm, world):
                 clearance = min(.12, world.tree.query(xyz)[0])
                 rank = (.4*np.linalg.norm(xyz-here) - .2*np.linalg.norm(xyz-partner)
                         - clearance + min(1., shadow/50.) + .25*rise)
+                if corridor_mm is not None:
+                    # Leave space for the *other* wrist along the planned transfer,
+                    # not just at its current pose. Avoid rewarding excessive detours.
+                    t = np.clip((xyz[:2]-pickup) @ path / max(path @ path, 1e-9), 0., 1.)
+                    rank -= min(.18, np.linalg.norm(xyz[:2]-pickup-t*path))
                 scored.append((rank, xyz*1000))
     for _, point in sorted(scored, key=lambda item: item[0]):
         yield point
 
 
 def exit_paths(d, arm, name, home, world):
-    start, rotation = pose(d, arm)
+    start, _ = pose(d, arm)
     if name == 'retreat':
         # An explicit retreat is a full vertical stroke or a preflight failure.
         yield [Waypoint(xyz_mm=start*1000+[0., 0., 90.])]

@@ -70,3 +70,30 @@ def test_unconfirmed_release_does_not_move():
     result = motion_program._execute(Driver(), None, [motion_program.Stage('left', 'return_home', None, None)],
                                      Event(), ProgramResult())
     assert result.code == 'RELEASE_FAILED' and not result.steps
+
+
+def test_alternate_parking_before_downgrading_grasp(monkeypatch):
+    """Both yields are reachable alone, only the second clears the transfer."""
+    from sim import skill_executor
+    from tests.test_skills import centroid
+
+    robot = OfflineRobot()
+    try:
+        robot.reset('gso_semantic_sorting')
+        for _ in range(300):
+            robot._tick()
+        images, frame = robot.capture_observation(('head_overview',))
+        r, g, b = images['head_overview'][0].astype(int).transpose(2, 0, 1)
+        target = centroid((r > 215) & (g > 200) & (b < 105))
+        dest = centroid((r > 175) & (r < 222) & (r-g > 41) & (g-b > 39) & (b > 70))
+        req = TidyRequest(frame_id=frame['frame_id'], target_uv=target, destination_uv=dest)
+        views = robot.skill_views(req.frame_id)
+        q0 = robot.data.qpos.copy()
+        monkeypatch.setattr(skill_executor, 'standby_candidates', lambda *a, **kw: iter([
+            [50, -315, 200], [115, -250, 190]]))
+        stages, result = skill_executor._plan_once(robot, req, Event(), views)
+        assert result.ok and [stages[0].name, stages[-1].name] == ['park', 'restore']
+        assert abs(result.grasp['rpy_deg'][1]) < 1.
+        np.testing.assert_array_equal(robot.data.qpos, q0)
+    finally:
+        robot.close()

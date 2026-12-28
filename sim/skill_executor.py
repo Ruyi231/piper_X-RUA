@@ -124,7 +124,11 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect
                         [copy(g) for g in candidates], cancel)
         # First try without touching the partner. Only automatic arm selection
         # grants permission to move an empty, elevated partner out of the way.
-        parked = None
+        # Keep alternate starts lazy and reusable across grasp candidates. A safe
+        # parking move alone says nothing about the transfer or restoration.
+        slots = standby_candidates(initial, other, robot.world, corridor_mm=(candidates[0].xyz, drop))
+        parking = []
+        angles = rot.as_euler('xyz', degrees=True)
         for g in options:
             actions = _actions(req, g, drop)
             stages, idx, error = _prepare(robot, initial, arm, actions, cancel, g.width, tidy=True, protect=protect)
@@ -134,38 +138,40 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect
             failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
             if req.arm != 'auto' or error.code != 'SELF_COLLISION' or partner[2] < .14:
                 continue
-            if parked is None:
-                obstacle = reject('没有可行待机位', 'WORKSPACE_LIMIT')
-                for xyz in standby_candidates(initial, other, robot.world):
-                    d = copy(initial)
-                    parked, obstacle = _reposition(robot, d, other, xyz,
-                                                   rot.as_euler('xyz', degrees=True), 'park', cancel, protect)
-                    if parked:
+            for slot in range(3):
+                if slot == len(parking):
+                    for xyz in slots:
+                        d = copy(initial)
+                        parked, obstacle = _reposition(robot, d, other, xyz, angles, 'park', cancel, protect)
+                        if parked:
+                            parking.append((d, parked))
+                            break
+                        if not parking:
+                            failure, failed, failed_arm, failed_stage = obstacle, 0, other, 'park'
+                    else:
                         break
-                if obstacle:
-                    failure, failed = obstacle, 0
-                    failed_arm, failed_stage = other, 'park'
-                    continue
-            stages, idx, error = _prepare(robot, d, arm, actions, cancel, g.width, tidy=True, protect=protect)
-            if error:
-                failure, failed = error, idx+1
-                failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
-                continue
-            stages.insert(0, parked)
-            if req.end_policy == 'home':
-                final = copy(d)
-                joints = arm_slice(final.model, arm)
-                final.qpos[joints] = stages[-1].command.controls[-1]
-                final.qpos[joints.stop:joints.stop+2] = [.05, -.05]
-                mj.mj_fwdPosition(final.model, final)
-                restore, error = _reposition(robot, final, other, partner*1000,
-                                               rot.as_euler('xyz', degrees=True), 'restore', cancel, protect)
+                d, parked = parking[slot]
+                stages, idx, error = _prepare(robot, d, arm, actions, cancel, g.width, tidy=True, protect=protect)
                 if error:
-                    failure, failed = error, len(stages)
-                    failed_arm, failed_stage = other, 'restore'
+                    failure, failed = error, idx+1
+                    failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
+                    if error.code != 'SELF_COLLISION':
+                        break
                     continue
-                stages.append(restore)
-            return arm, g, stages, None, None
+                stages.insert(0, parked)
+                if req.end_policy == 'home':
+                    final = copy(d)
+                    joints = arm_slice(final.model, arm)
+                    final.qpos[joints] = stages[-1].command.controls[-1]
+                    final.qpos[joints.stop:joints.stop+2] = [.05, -.05]
+                    mj.mj_fwdPosition(final.model, final)
+                    restore, error = _reposition(robot, final, other, partner*1000, angles, 'restore', cancel, protect)
+                    if error:
+                        failure, failed = error, len(stages)
+                        failed_arm, failed_stage = other, 'restore'
+                        continue
+                    stages.append(restore)
+                return arm, g, stages, None, None
     result.failed_arm, result.failed_stage = failed_arm, failed_stage
     return None, None, None, failed, failure
 
