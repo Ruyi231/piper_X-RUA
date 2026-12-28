@@ -239,6 +239,7 @@ function showResult() {
     const detail = errors[result.code] || `${result.code} · ${result.message}`;
     return feedback(detail, result.ok ? 'warning' : 'error');
   }
+  if (state.runtime === 'shadow') return feedback('影子模式 · 仅观测和预检，禁止运动', 'warning');
   if (state.task_success) {
     const names = state.objects.filter(o => o.released_in_box && o.id !== 'cube').map(o => o.name);
     return feedback(`${names.join('、') || '积木'}已入盒`, 'ok');
@@ -248,7 +249,7 @@ function showResult() {
 function render() {
   const online = state?.online;
   const stopped = online && state.estop;
-  const blocked = !online || stopped || state.busy || !!pending;
+  const blocked = !online || stopped || state.motion_enabled === false || state.busy || !!pending;
   document.body.classList.toggle('online', !!online);
   document.body.classList.toggle('offline', !!state && !online);
   document.body.classList.toggle('stopped', !!stopped);
@@ -292,6 +293,7 @@ async function api(path, body, signal = AbortSignal.timeout(6000)) {
 // Only a stop may preempt an in-flight request. Never replay a POST or apply its stale reply.
 async function send(button, path, body, label) {
   const stopping = path === 'estop' && body.active;
+  if (state?.runtime === 'shadow' && path !== 'estop') return;
   if (!stopping && (pending || !state?.online || state.busy || (state.estop && path !== 'estop'))) return;
   const token = ++revision;
   // Four HTTP/1.1 streams: release a polling slot for a simultaneous emergency stop.

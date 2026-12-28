@@ -420,6 +420,8 @@ class PlanResponse(Reachability):
 
 
 class State(RobotState):
+    runtime: Literal['sim', 'shadow'] = 'sim'
+    motion_enabled: bool = True
     online: bool = True
     control_mode: Mode = "manual"
     estop: bool = False

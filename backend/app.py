@@ -44,8 +44,26 @@ def make_backend() -> RobotBackend:
     raise ValueError("SIM_BACKEND must be mock or mujoco")
 
 
+def runtime_mode():
+    mode = os.getenv('PIPERX_RUNTIME', 'sim')
+    if mode == 'real':
+        raise RuntimeError('Real hardware driver and independent safety interlocks not commissioned')
+    if mode not in ('sim', 'shadow'):
+        raise ValueError('PIPERX_RUNTIME must be sim, shadow or real')
+    return mode
+
+
+def read_only(action, req):
+    # Whitelist, not a blacklist: new commands never inherit motion authority.
+    if action == 'analyze_region':
+        return req.scan == 'off'
+    return action in {'check_reachability', 'plan_grasp', 'evaluate_grasp', 'evaluate_grasps',
+                      'compare_programs', 'preview_trajectory'}
+
+
 class Controller:
     def __init__(self, driver: RobotBackend, directory: Path):
+        self.runtime = runtime_mode()
         self.driver = driver
         # Load the vision stack at startup, never on the event loop while
         # it is dispatching the first action, MJPEG frames and emergency stop.
@@ -71,7 +89,8 @@ class Controller:
 
     def state(self) -> State:
         age = None if self.last_command is None else monotonic() - self.last_command
-        return State(**self.driver.state().model_dump(), control_mode=self.mode,
+        return State(**self.driver.state().model_dump(), control_mode=self.mode, runtime=self.runtime,
+                     motion_enabled=self.runtime == 'sim' and not self.estop,
                      estop=self.estop, busy=self.lock.locked(), fps=self.streams.fps,
                      command_age_s=age, last_action=self.last_action, last_step_ms=self.last_ms)
 
@@ -114,7 +133,9 @@ class Controller:
         elapsed = round((monotonic()-start)*1000, 3)
         if entry['action'] == 'look':
             result.update(busy=self.lock.locked() or result['code'] == 'BUSY', estop=self.estop,
-                          control_mode=self.mode, scene=entry['before']['scene'], capture_ms=elapsed)
+                          control_mode=self.mode, runtime=self.runtime,
+                          motion_enabled=self.runtime == 'sim' and not self.estop,
+                          scene=entry['before']['scene'], capture_ms=elapsed)
         # Avoid retaining large RGB-D arrays for the lifetime of an episode.
         logged = result
         if entry['action'] == 'get_pointcloud':
@@ -184,6 +205,8 @@ class Controller:
             return self.finish(ActionResult(), start, entry)
         if self.estop and action != "reset":
             return self.finish(ActionResult(ok=False, code="ESTOP_ACTIVE", message="E-stop latched"), start, entry)
+        if self.runtime == 'shadow' and not read_only(action, req):
+            return self.finish(ActionResult(ok=False, code='UNSUPPORTED', message='shadow 只读：禁止运动、近拍或复位'), start, entry)
         if self.lock.locked() or (action == 'reset' and self.sensor_task):
             return self.finish(ActionResult(ok=False, code="BUSY", message="Robot is busy"), start, entry)
 
@@ -314,6 +337,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     @asynccontextmanager
     async def lifespan(app):
         directory = Path(episode_dir or os.getenv("EPISODE_DIR", ROOT / "logs" / "episodes"))
+        runtime_mode()  # Fail closed before constructing any default driver or worker.
         control = Controller(backend if backend is not None else make_backend(), directory)
         app.state.control = control
         try:
