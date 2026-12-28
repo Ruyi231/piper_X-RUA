@@ -14,6 +14,14 @@
 - 仿真用 m/rad，API 和界面用 mm/deg。世界坐标 +Z 向上，其余轴向以接口契约为准，界面浮层须与之一致。
 - Phase 0 锁定 `shared/schemas.py` 和 `contracts/api_contract.md` 后才能启动 Phase 1。并行开发按任务书第 3 节隔离写入范围，最多 3 个子代理，禁止嵌套；共享契约由主代理维护。
 
+## RUA 规划与驱动边界
+
+- `backend/app.py` 负责启动模式、互斥、急停和帧生命周期。`sim` 为仿真，`shadow` 在相同数据源上只准观测和几何预检；`real` 拒绝启动。模式不等于用户授权。预拍脚本只传递已验证的模式和运动许可，不替代服务端准入。
+- `sim/kinematics.py` 只需要关节读数、标称 home、夹爪传感器及校准的 RGB-D。MuJoCo 仍用作固定工位与机器人 FK/碰撞库，Mink 负责 IK；不是完整场景的未来预测。新工位必须改用已标定的机械臂模型、桌面与安装位，并通过关节顺序、相机外参、深度单位和时间同步检查。不可把未观测空间当作已验证的净空。
+- `sim/motion_program.py` 按 Agent 指定的动作顺序编译；`sim/program_comparison.py` 只在同批比较中共享几何前缀。`sim/serial_program.py` 和 `sim/rollout_cache.py` 承载显式物理诊断。不能把该诊断的输出送回规划器作抓取证据或作为控制指令。
+- `shared/feedback.py` 定义双指和开度反馈，交接需独立同物判定。`sim/mujoco_backend.py` 中的接触体联锁只属于仿真驱动。真机要另接关节与夹爪采集、轨迹跟踪、失联停机、硬件急停和负载确认；缺信号不得松开交出臂。`shadow` 不能代替这些验收。
+- 验证使用 `tests/live.py` 隔离端口或 `OfflineRobot`。优先跑 `tests/test_runtime.py`、`tests/test_geometry_planning.py`、`tests/test_feedback_gate.py`、`tests/test_analyze_region.py`。四路流与测试套件错开测量：`python -m tests.benchmark --program --scene gso_semantic_sorting`，再将 `--program` 换为 `--scan`。
+
 ## 会话约定
 
 开始开发或项目查阅前读取根目录的 `PROGRESS.md`（如存在）；完成实质里程碑后更新现有进度文件；只读任务仅查阅。每个阶段结束时由主代理核对验证结果，保持进度文件不超过 150 行。

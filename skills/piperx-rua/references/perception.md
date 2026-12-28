@@ -21,7 +21,8 @@ $g | ConvertTo-Json -Depth 8
 ```
 
 - `inspection.reason` 解释是否需要近拍，`executed=false` 表示未动，`true` 表示进入了观察动作，不代表已抓取。完整响应的 `inspection.frame_id` 在摘要顶层也叫 `frame_id`。评估、比较、执行一律用返回的 `$id` 和对应几何；不要再 `look` / `observe` 覆盖证据。已分析的原帧和近拍返回帧视为同一轮，不按候选、手臂或改案轮次再拍，也不叠加 `inspect-grasps`。
-- `anchor_mm` 是表面锚点；结合支撑面 `support_mm`、口沿 `rim_mm`、可见高度 `height_mm` 及 `bands` 各段的 `z_range_mm`、点数、跨度和中位数选取有支撑的夹持截面。世界轴跨度不等于任意方向的对夹宽度，不把表面 Z 当 TCP 高度。`diagnostics <diagnostics_id> --section geometry` 本地取完整截面和 `points_mm`（最多 512 点，非全量）；`--section inspection` 查看 `views`。
+- 若 `scope=visible_patch`，近拍深度一致但表面归属不确定，`bands=[]`。先看原图辨认，再用同一令牌的 `diagnostics … --section geometry`、`measure` / `cloud` 核对露出面与周围障碍。锚点半径 25 mm 内可能有多个物体，不能把整片跨度当夹宽。只有独立看清目标、两侧夹持面和退路才可按 [夹姿](grasp.md) 评估及做整案几何预检。不自动改为搬容器，不再近拍；证据仍不足就停。
+- 普通截面的 `anchor_mm` 是表面锚点；结合支撑面 `support_mm`、口沿 `rim_mm`、可见高度 `height_mm` 及 `bands` 各段的 `z_range_mm`、点数、跨度和中位数选取有支撑的夹持截面。世界轴跨度不等于任意方向的对夹宽度，不把表面 Z 当 TCP 高度。`diagnostics <diagnostics_id> --section geometry` 本地取完整截面和 `points_mm`（最多 512 点，非全量）；`--section inspection` 查看 `views`。
 - 几何不能证明物品身份或补全遮挡。`low_evidence=true` 或证据矛盾时不据此执行；仍无法确认就停，不反复猜高度，不改变显式部位、手臂、姿态、路径或交接方式。
 
 ## 固定视图补测（只读）

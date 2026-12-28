@@ -1,6 +1,6 @@
 # 指定路径与嵌套取物
 
-先按 [目标分析](perception.md) 做一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。按返回 `geometry.bands` 选夹持截面，用返回的 `frame_id` 按 [夹姿](grasp.md) 同帧批量评估，不追加近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。用 [完整方案对比](compare.md) 做独立离线 PD 预演。拒绝时按 recovery.md 改案。
+先按 [目标分析](perception.md) 做一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。依据 `geometry.bands` 或经图像及同帧测量核实的局部对夹面选夹持截面，用返回的 `frame_id` 按 [夹姿](grasp.md) 同帧批量评估，不追加近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。用 [完整方案对比](compare.md) 做整案几何预检（不预测抓稳）。拒绝时按 recovery.md 改案。
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
@@ -15,7 +15,7 @@
 & $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`（`expected_width_mm`）；可为 `close` 指定不高于实测宽度的 `min_opening_mm` 额外拦截空夹，不能替代双指稳定接触，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
 
 ```powershell
 # 数值来自当前帧的测量和规划；含算术的单个分量加括号。
