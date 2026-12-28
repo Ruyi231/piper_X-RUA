@@ -83,14 +83,17 @@ class MuJoCoBimanualBackend(RobotBackend):
         """Independent snapshot for planning, rendering and diagnostics."""
         return self._snapshot()[0]
 
+    def _cache_model(self, variant, model):
+        # The options refer to render groups assigned on this exact model.
+        self._arm_views[variant] = arm_depth_options(model)
+        self._models[variant] = model
+
     def reset(self, scene: Scene) -> ActionResult:
         # Compile off-lock. The old scene keeps running until the complete new
         # model, controller and contact map can be swapped in together.
         variant = scene if scene in GSO_LAYOUTS else 'classic'
         if variant not in self._models:
-            new_model = load_scene(scene)
-            self._arm_views[variant] = arm_depth_options(new_model)
-            self._models[variant] = new_model
+            self._cache_model(variant, load_scene(scene))
         m = self._models[variant]
         d = mj.MjData(m)
         mj.mj_resetDataKeyframe(m, d, m.key(scene).id)

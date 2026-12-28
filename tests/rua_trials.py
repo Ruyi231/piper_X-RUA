@@ -111,7 +111,7 @@ def main(n, seed):
             for i in range(n//2):
                 if i % 10 == 0:
                     model, height = fixture(rng, appearance, complex_scene, i//10 % 2)
-                    robot._models['classic'] = model
+                    robot._cache_model('classic', model)
                 code, placed, wrong = trial(robot, rng, height, complex_scene)
                 counts[code] += 1
                 actual += int(placed)
