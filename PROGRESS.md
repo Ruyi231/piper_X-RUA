@@ -1,6 +1,6 @@
 # 项目进度
-
 ## 当前阶段
+- 2026-12-28 · 组会闭环架构图：[4K PNG](docs/group_meeting/fig1_piperx_rua_architecture.png) 和 [可编辑 PPTX](docs/group_meeting/fig1_piperx_rua_architecture.pptx)。按现行契约区分离线预检、授权执行与手动旁路；RenderAudit 复核 9 个节点、9 条连线通过，PPTX 回渲及 51 个文本框编辑回读通过。
 ### 2026-12-28 · Agent 决定姿态与整案，底层验证和执行
 - `a4d2618`、`b2fc1a9`、`0b4d892`：普通任务按当帧 RGB-D 自选臂、部位、6DOF、航点和收尾；`move_pose` 必填 XYZ+RPY，`check-program` 只读，`rua.Batch` 仅允许显式选中几何通过的原案并提交一次，超时不重提。已移除 `tidy-item`、`pick-place` 的技能文档、CLI 注册和 SDK 入口，旧 HTTP 接口保持兼容。入口 999/1766 B，副本一致；旧命令本地拒绝、零发包，入口与隔离仿真回归 **165 通过**（`.tmp/no-shortcuts01.log`），未动用户服务。见 [说明](README.md) 与 [契约](contracts/api_contract.md)。
 - `b4f60b3`、`a3433fb`：`analyze-region --suggest-grasps` 按需提供 0–8 个同帧候选，弱证据/归属不清不建议，不代选不实动。`a622498` 隔离 HTTP 测试不请求建议，初版低释放点被盒沿净空拦住，改用实测盒沿规划；两案通过，自选第二案 9° 斜夹，整案一次入盒并回位，新照片和独立接触判分通过。
