@@ -11,13 +11,30 @@ SKILL = ROOT / 'skills' / 'piperx-rua'
 
 
 def test_progressive_entry_budget():
-    assert (ROOT/'AGENTS.md').stat().st_size <= 1000
-    skill = (SKILL/'SKILL.md').read_text(encoding='utf8')
-    assert len(skill.encode()) <= 1800 and 'tidy-item --brief --scan auto' in skill
-    for topic in ('grasp', 'trajectory', 'perception', 'bimanual', 'recovery'):
-        assert topic+'.md' in skill and (SKILL/'references'/(topic+'.md')).is_file()
+    agents = (ROOT/'AGENTS.md').read_bytes()
+    entry = (SKILL/'SKILL.md').read_bytes()
+    assert len(agents) <= 1000 and len(entry) <= 1800
+    assert entry == (ROOT/'.agents'/'skills'/SKILL.name/'SKILL.md').read_bytes()
+    root, skill = agents.decode('utf8'), entry.decode('utf8')
+    for text in (root, skill):
+        for key in ('RUA_FRAME', 'estop', '不拍照', 'Agent', 'RGB-D', '选臂', '部位', '6DOF', '整段动作',
+                    '预检', '执行一次', '实动失败', '不重发'):
+            assert key in text
+    for topic in ('grasp', 'trajectory', 'perception', 'bimanual', 'recovery', 'compare', 'contact', 'shortcut'):
+        path = SKILL/'references'/(topic+'.md')
+        assert path.name in skill and path.is_file()
+        text = path.read_text(encoding='utf8')
+        assert '`push`' not in text and '`press`' not in text
+        if topic != 'shortcut':
+            assert 'tidy-item' not in text and 'pick-place' not in text
+    for key in ('analyze-region', '--scan off', 'motion_enabled=true', 'move_pose', 'move_guarded',
+                'compare-programs', '最多三轮', '不解锁'):
+        assert key in skill
+    ordinary, opt_in, shortcuts = skill.partition('仅用户明确要求快捷')
+    assert opt_in and 'compare-programs' in ordinary
+    for command in ('tidy-item', 'pick-place'):
+        assert command not in root + ordinary and command in shortcuts
     assert 'execute-program' not in skill and 'PROGRESS.md' not in skill
-    assert skill == (ROOT/'.agents'/'skills'/SKILL.name/'SKILL.md').read_text(encoding='utf8')
 
 
 @pytest.fixture

@@ -1,20 +1,19 @@
-# 推移与按压（不抓取）
+# 空爪限力接触：move_guarded
 
-仅明确授权才操作。`scenes` 查询任务说明；`state` 核对当前场景和授权臂，**不自行 reset**。复用 `RUA_FRAME` 或空闲时的 `look`。推盘/拨滑块用 `push`；顺序按钮用 `press`。不要调用 `tidy-item`、`close`、`assert_grasp` 或逐步试探。
+仅明确授权接触时使用。Agent 从当帧 RGB-D 选择获准空臂、接触部位、接近位姿、开度、端点、撤离距离与力限。不依据名称推断方向、行程或动作顺序。不能确认目标、可用净空、允许的受力或终点即停。
 
-1. 在同一头图看清目标、方向与终点，用 `pixel2world --frame-id … --cam head_overview --u … --v …` 测目标顶面中心 `surface_xyz_mm`，再测终点。必要时用 [测量](perception.md) 的 `measure` 或 `cloud` 看轮廓、桌高和基座。不能把目标中心当成水平推移时的 TCP 终点。
-2. 每个授权臂先 `gripper set` 到 0 mm（仅收拢空爪），再 `move_arc` 以 `[0,0,0]` 竖直姿态到接触前的位置。每个 `push` 或 `press` 自带脱离段，不重复下发。`surface_xyz_mm` 是三维可见证据，`target_xyz_mm` 是 Agent 规划的 TCP 最远端。必须是真实测量值，不用名称推断位置。
-3. `push`：按绿色目标与箭头确认方向。沿目标中心线测出运动方向上的物体半宽。收拢的指垫在 X、Y 两侧各伸出约 12、8 mm。接近点在物体后侧边缘之外再留指垫半宽和 12–22 mm；推移终点是目标中心减去物体半宽及指垫半宽。TCP 高度选择顶面下约 4–7 mm，保持同高，核对底端（TCP 下 10 mm）不碰桌面和底座。推程 10–200 mm，推后沿原路退最多 18 mm。
-4. `press`：从顶面正上方约 25 mm 处竖直下压，指垫底端比 TCP 低 10 mm，按机械行程选择 TCP 最低点。当前弹簧按钮行程 12 mm，可在实测顶面 Z 减 1 mm 处折返。回到接近点后才能转移。蓝→橙按顺序写在同一程序；只获单臂授权时用该臂串行完成，不能擅自启用另一臂。
+1. 用 [固定视图测量](perception.md) 的 `pixel2world`、`measure` 或 `cloud` 找到**实际指垫将扫过**的可见表面 `surface_xyz_mm`。按当前开度和旋转后的两块指垫分别核对，不选任意物体中心、爪间空隙或被挡住的点。
+2. 先在同一程序里用 `move_pose` 明确接近点和姿态。空爪不要求收拢；若需改变开度，预先显式写 `gripper` 的 `set`。`move_guarded` 保持接近时的姿态和开度，不再传 RPY，也不闭爪。接近与撤离通道都须有净空。
+3. `target_xyz_mm` 是 TCP 端点，不是表面点。从接近点到端点走三维直线，行程 3–200 mm；到端点沿来路撤 `retract_mm`（必填，2 mm 至行程全长）。下一段从撤后位置起算。每次接触的顺序、转移与收尾均由 Agent 明写在整案内。
+4. `force_limit_n` 必填，0.5–12 N，超限立即停。可选 `max_speed_mps` 为 0.005–0.08 m/s。`contact_radius_mm` 可选 5–47 mm，默认 24 mm；局部 RGB-D 指垫接触放行和首次触碰检查都以实测表面点为中心、用此半径。不能放大范围绕过障碍；不放行指杆或掌部接触。
 
 ```python
-# 所有变量来自当帧测量与 Agent 的几何计算；只构建候选，不执行。
-actions = [
-    dict(type='gripper', action='set', opening_mm=0, arm=arm),
-    dict(type='move_arc', target_xyz_mm=entry, target_rpy_deg=[0, 0, 0], arm=arm),
-    dict(type=kind, surface_xyz_mm=surface, target_xyz_mm=limit, max_speed_mps=0.04, arm=arm),
-]
-programs = [dict(actions=actions, finish='home')]
+# 仅构造；所有参数由 Agent 从当帧证据及授权确定。导入见 compare.md。
+plan = rua.plan([
+    rua.move_pose(entry_xyz, entry_rpy),
+    rua.move_guarded(surface_xyz, end_xyz, retract_mm=retract, force_limit_n=limit,
+                     contact_radius_mm=radius, max_speed_mps=speed),
+], arm=arm, finish=finish)
 ```
 
-按 [整案比较](compare.md) 在同帧预检，跳过抓取选区分析，检查 `runtime_checks` 中的 `contact`，整案只发一次。`finish` 与预检保持一致。成功后看新图；核对接触样本和脱离反馈。两张静态图片不能证明按键顺序；不确定时只报告观测到的动作，不宣称任务已验收。遇到拒绝、失联或急停按 [恢复规则](recovery.md) 停止。
+按 [比较与提交](compare.md) 同帧预检，检查 `runtime_checks` 中的 `contact`。默认不追加收尾，回位须显式指定。获准后仅提交通过的整案一次。实际必须接触且脱离；核对 `contacts` 或本地 `steps[].contact` 的样本、峰值力和 `released`。无接触、未脱离、过载、失联或结果未知立即[停止](recovery.md)，不补动作。反馈和程序 OK 都不能证明任务成功；看新图核对终态，不能从静态图推断未观测到的顺序。

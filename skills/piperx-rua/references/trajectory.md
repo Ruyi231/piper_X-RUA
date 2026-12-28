@@ -1,41 +1,50 @@
-# 指定路径与嵌套取物
+# 从 6DOF 位姿编排完整程序
 
-先按 [目标分析](perception.md) 做一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。依据 `geometry.bands` 或经图像及同帧测量核实的局部对夹面选夹持截面，用返回的 `frame_id` 按 [夹姿](grasp.md) 同帧批量评估，不追加近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪。用 [完整方案对比](compare.md) 做整案几何预检（不预测抓稳）。拒绝时按 recovery.md 改案。
+普通抓放和复杂任务都由 Agent 写整案。抓取复用 [目标分析](perception.md) 返回的 `frame_id`、截面和 [夹姿](grasp.md)；空爪接触看 [contact.md](contact.md)。不追加近拍，不逐步试路。只有当前帧有效，运动后不能复用该帧。
 
-在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
+## 坐标与动作
 
-仅按明确授权编排整组动作。TCP 局部 ±Y 对夹、−Z 接近。只取内容物时量露出部分与口沿，核对指垫、指杆、掌部和负载净空，先直线提离再横移。证据不足即停，不换部位。不要把自然语言或名称当动作，不做逐步试探。
+- 世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。TCP 局部 ±Y 对夹、−Z 接近。每段按实测净空、物体朝向和授权选择目标位置与朝向，不把表面坐标当 TCP，不把未知角度填零。
+- `move_pose` 强制 6DOF：`target_xyz_mm`、`target_rpy_deg` 均为必填三元数组，TCP 直线插值，姿态 SLERP。可代替 `move_linear` 表达强制姿态。即使保持朝向也显式写出该姿态。`move_arc` 同样写目标位姿并自选 `clearance_mm`；连续转弯用一个 `move_spline`，各 `waypoints` 写 `xyz_mm` 和 `rpy_deg`。
+- 先检查开爪、接近、对夹和提离的指垫、指杆与掌部净空，再检查搬运时负载和另一臂的通道，最后核对释放与撤离。仅取嵌套物时测露出部分和口沿，先提离再横移。不得擅自旋转负载、松爪或移动未授权臂。不同臂的动作也按列表顺序串行，见 [交接](bimanual.md)。
+- `gripper` 用 `set` 和 `opening_mm` 设预开度；`close` 仅一次，控制器限力找正并等待稳定接触，不预设夹紧宽度；仅已授权释放时写 `open`。程序中 `arm` 为默认臂，逐项可覆盖；无默认臂时逐项必填。
 
-若另一臂已获授权且在分析前完成避让，用避让后的新图选点，不重复避让。`$id` 取分析返回帧。仅需补量口沿、落点或局部表面时使用下列固定视图 `measure` / `cloud` / `pixel2world`，均不移动。按图重选 ROI 和落点，不用旧坐标；不可把选区内所有点当作同一物品。
+## 仅构造，不执行
 
-```powershell
-& $py $cli measure --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 2
-& $py $cli cloud --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 1 --z-range $low $high
-& $py $cli pixel2world --frame-id $id --cam head_overview --u $du --v $dv
-& $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening
+以下仅展示手写计划的字段；按任务增删动作。所有位置、姿态、开度、路线和收尾均由 Agent 依据本轮观测与授权确定，不照搬动作顺序。Python 导入见 [compare.md](compare.md)。
+
+```python
+actions = [
+    dict(type='gripper', action='set', opening_mm=opening),
+    rua.move_pose(entry_xyz, entry_rpy),
+    rua.move_pose(grasp_xyz, grasp_rpy),
+    dict(type='gripper', action='close'),
+    rua.move_pose(lift_xyz, lift_rpy),
+    *carry_moves,
+    rua.move_pose(release_xyz, release_rpy),
+    dict(type='gripper', action='open'),
+    rua.move_pose(exit_xyz, exit_rpy),
+]
+plan = rua.plan(actions, arm=arm, finish=finish)
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 截面留出预张开量 `$opening`。省略 `--width` 和 `expected_width_mm` 时自动从可见深度估计净空，不需要预测夹稳开度。确有保护下限才传 `min_opening_mm`，不要用估宽代替。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
+PowerShell 等价字段（`$actions` 中的每个动作都使用当前测量值，`$carryMoves` 为 Agent 编写的完整搬运段）：
 
 ```powershell
-# 数值来自当前帧的测量和规划；含算术的单个分量加括号。
-$pick = @($x, $y, $z)
-$rpy = @($roll, $pitch, $yaw)
 $actions = @(
   @{type='gripper'; action='set'; opening_mm=$opening},
-  @{type='move_arc'; target_xyz_mm=$pre; target_rpy_deg=$rpy; clearance_mm=25},
-  @{type='move_linear'; target_xyz_mm=$pick; target_rpy_deg=$rpy; max_speed_mps=0.10},
+  @{type='move_pose'; target_xyz_mm=$entry; target_rpy_deg=$entryRPY},
+  @{type='move_pose'; target_xyz_mm=$pick; target_rpy_deg=$pickRPY},
   @{type='gripper'; action='close'},
-  @{type='move_linear'; target_xyz_mm=$lift; max_speed_mps=0.12},
-  @{type='move_spline'; waypoints=@(@{xyz_mm=$via}, @{xyz_mm=$above})},
-  @{type='move_linear'; target_xyz_mm=$release},
+  @{type='move_pose'; target_xyz_mm=$lift; target_rpy_deg=$liftRPY}
+) + $carryMoves + @(
+  @{type='move_pose'; target_xyz_mm=$release; target_rpy_deg=$releaseRPY},
   @{type='gripper'; action='open'},
-  @{type='move_linear'; target_xyz_mm=$above}
+  @{type='move_pose'; target_xyz_mm=$exit; target_rpy_deg=$exitRPY}
 )
+$plan = @{arm=$arm; actions=$actions; finish=$finish}
 ```
 
-**收尾**：完整抓放、交接并释放、推按任务的 CLI/SDK 默认 `home`。只移动或持物等待不自动回位。连续任务用 `finish='standby'` 动态待机，`retreat` 仅竖直上退 90 mm，`hold` 保留末位（含用户指定终姿）。显式 `return_home`/`standby`/`retreat` 动作表示自行安排收尾，不再自动追加。所有收尾均纳入整案预检；若自选待机绕行，请写入动作并用 `hold`。禁止用 `reset` 回位。预检与执行必须传相同的 `finish`。
+**收尾也要规划**：显式指定 `finish`，不要依赖隐式回位。`hold` 保留末位（包括指定终姿或持物等待）；授权回位用 `finish='home'` 或显式 `return_home` 动作。另可选 `standby` 待机、`retreat` 上退。自行写收尾路径时用 `hold`，不再追加动作。未确认释放、失败或急停不补发回位，禁止用复位代替回位。
 
-将每套动作独立装入 `@{arm=$arm; actions=$actions}`。按 [完整方案对比](compare.md) 用 `compare-programs` 逐组检查；`preview` 可另看单条轨迹，不替代整组比较。保留同帧原方案，仅获实动授权后选择通过组原样 `execute-program` 一次。
-
-默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不移动未授权臂、不自行改路、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪只发一次，底层限力找正并等待稳定接触，空夹或失夹即停。连续转弯使用同一个 `move_spline`。
+按 [完整方案对比](compare.md) 做同帧整案几何预检。`check-program` 等价 `preview`，仅预览单条轨迹，不能代替整案比较。保持原臂、姿态、动作和 `finish`，获准后只执行通过的整案一次。失败按 [停止规则](recovery.md) 处理；成功后用新图核对物品和终态，接触或开度不能证明身份。
