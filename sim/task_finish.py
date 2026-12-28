@@ -6,7 +6,7 @@ import numpy as np
 
 from shared.schemas import ProgramGuard, Waypoint
 from . import trajectory_planner
-from .ik_solver import arm_slice, pose
+from .ik_solver import arm_slice, pose, within_tolerance
 from .safety import HIGH, LOW
 
 
@@ -23,6 +23,42 @@ def expand(plan):
     name = 'return_home' if plan.finish == 'home' else plan.finish
     extra = [ProgramGuard(type=name, arm=a) for a, last in final.items() if last != name]
     return plan.model_copy(update={'actions': [*plan.actions, *extra]})
+
+
+def measured_finish(source, context, steps):
+    """Check both final TCPs in one fresh encoder sample, against the preflight calibration."""
+    last = {s['arm']: s for s in steps}
+    try:
+        measured = np.asarray(source.sample_joints().positions, dtype=float)
+    except (AttributeError, TypeError, ValueError, OSError):
+        measured = None
+    d = copy(context.initial)
+    if measured is None or measured.shape != d.qpos.shape or not np.isfinite(measured).all():
+        return {arm: dict(status='unverified') for arm in last}
+    d.qpos[:] = measured
+    mj.mj_fwdPosition(d.model, d)
+    actual = {arm: pose(d, arm) for arm in last}
+    d.qpos[:] = context.home
+    mj.mj_fwdPosition(d.model, d)
+    report = {}
+    for arm, step in last.items():
+        xyz, rotation = actual[arm]
+        home, nominal = pose(d, arm)
+        mm = float(np.linalg.norm(xyz-home)*1000)
+        deg = float(np.rad2deg((nominal*rotation.inv()).magnitude()))
+        stage = step['stage']
+        if stage == 'return_home':
+            status = 'home_verified' if within_tolerance(mm, deg, False) else 'home_mismatch'
+        elif stage in ('retreat', 'standby'):
+            status = stage
+        elif (step.get('contact') or {}).get('released') is True:
+            status = 'local_retract'
+        else:
+            status = 'hold'
+        report[arm] = dict(status=status, xyz_mm=(xyz*1000).round(3).tolist(),
+                           rpy_deg=rotation.as_euler('xyz', degrees=True).round(3).tolist(),
+                           home_pos_err_mm=round(mm, 4), home_rot_err_deg=round(deg, 4))
+    return report
 
 
 def standby_candidates(d, arm, world, *, corridor_mm=None):

@@ -1,5 +1,6 @@
 """Small agent receipts; local drill-down never contacts the simulation."""
 import json
+import math
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -70,6 +71,35 @@ def _analysis_summary(result, brief):
                                       for band in geometry.get('bands', [])]
 
 
+def _verified_home(row):
+    if not isinstance(row, dict) or row.get('status') != 'home_verified':
+        return False
+    for key in ('xyz_mm', 'rpy_deg'):
+        v = row.get(key)
+        if not isinstance(v, list) or len(v) != 3 or not all(type(x) in (float, int) and math.isfinite(x) for x in v):
+            return False
+    return all(type(row.get(k)) in (float, int) and 0 <= row[k] <= limit
+               for k, limit in (('home_pos_err_mm', 3.), ('home_rot_err_deg', 2.)))
+
+
+def check_home_evidence(request, result):
+    """An older server may acknowledge a program without measuring the requested return."""
+    if result.get('ok') is not True:
+        return
+    last = {a.get('arm') or request.get('arm'): a['type'] for a in request['actions']}
+    measured = result.get('arm_finish') or {}
+    for arm, action in last.items():
+        finish = request.get('finish', 'hold')
+        if finish != 'home' and not (finish == 'hold' and action == 'return_home'):
+            continue
+        row = measured.get(arm) if isinstance(measured, dict) else None
+        if not _verified_home(row):
+            result['arm_finish'] = {arm: dict(status='unverified')}
+            result.update(ok=False, code='UNCONFIRMED', failed_arm=arm, failed_stage='verify_finish',
+                          failure_phase='execution', message=f'{arm} 缺少 Home 到位证据，禁止重发')
+            return
+
+
 def summarize(command, result):
     """Distinguish dispatch (including scans) from placement confirmation."""
     steps = result.get('steps')
@@ -103,6 +133,8 @@ def summarize(command, result):
             brief['scan_arm'] = step['arm']
             break
     if command == 'execute-program':
+        if result.get('arm_finish'):
+            brief['arm_finish'] = result['arm_finish']
         contacts = [dict(index=i, arm=step['arm'], **step['contact'])
                     for i, step in enumerate(steps or []) if step['stage'] == 'move_guarded' and step.get('contact')]
         if contacts:

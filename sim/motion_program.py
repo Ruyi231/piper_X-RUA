@@ -15,7 +15,7 @@ from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProg
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
 from .kinematics import Kinematics, ObservedWorld
-from .task_finish import END_STAGES, expand, exit_paths
+from .task_finish import END_STAGES, expand, exit_paths, measured_finish
 from .contact_motion import stroke
 from .safety import reject
 
@@ -449,7 +449,21 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
         if not robot.consume_frame(req.frame_id):
             return _failure(result, reject('预检期间照片已失效', 'STALE_FRAME'))
         result.planning_ms = round((perf_counter()-start)*1000, 2)
-        return _execute(robot, live, prepared, cancel, result)
+        _execute(robot, live, prepared, cancel, result)
+        if not result.ok:
+            return result
+        if cancel.is_set():
+            raise InterruptedError
+        result.arm_finish = measured_finish(robot, context, result.steps)
+        for arm, feedback in result.arm_finish.items():
+            if feedback['status'] == 'unverified':
+                return _failure(result, reject('缺少有效的末端位姿反馈，无法确认终态', 'SENSOR_ERROR'),
+                                phase='execution', stage='verify_finish', arm=arm)
+            if feedback['status'] == 'home_mismatch':
+                error = reject(f'{arm} 末端实测位姿未回到 Home', 'TRACKING_ERROR',
+                               pos_err_mm=feedback['home_pos_err_mm'], rot_err_deg=feedback['home_rot_err_deg'])
+                return _failure(result, error, phase='execution', stage='verify_finish', arm=arm)
+        return result
     except perception.VisionError as exc:
         result.obstruction = getattr(exc, 'detail', None)
         stage = 'evaluate_grasp' if isinstance(req, EvaluateGraspRequest) else None

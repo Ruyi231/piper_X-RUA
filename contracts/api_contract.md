@@ -80,6 +80,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 程序 1–24 项，另可展开最多两个收尾动作，含收尾运动总计 ≤110 s。每项可传 `arm` 覆盖顶层默认臂；无默认时每项必填。只串行，`preview[].arm`、`steps[].arm` 为实际手臂，混合程序 `selected_arm=null`。
 
+- 执行整案结束后，`arm_finish[arm]` 仅列参与臂，使用同一次新关节反馈在标定机器人模型上计算 `xyz_mm`、`rpy_deg`、`home_pos_err_mm`、`home_rot_err_deg`，简报也返回。`status` 为 `local_retract`（接触后局部回退）、`hold`（保持）、`retreat`（上退）、`standby`（待机）或 `home_verified`（末动作是回位且位置误差 ≤3 mm、姿态误差 ≤2°）。任一应归位臂超差 `home_mismatch/TRACKING_ERROR`，无效反馈 `unverified/SENSOR_ERROR`；阶段 `verify_finish`，不补动作。要求归位但旧服务缺实测证据时客户端报 `UNCONFIRMED`，不可重发。仅 `released:true` 不代表归位。
 - `finish`：原始 HTTP 比较、预览、执行默认 `hold`（不追加）。`home` 回标称 TCP 位姿，不复位关节、开度或场景；`standby` 按视野遮挡、对臂距离和观测点云净空筛选待机位；`retreat` 竖直上退 90 mm。仅涉及动作中已授权的手臂，最后活动臂先退，整案预检。禁止带负载回位；实动失败、急停或松开未确认时停止，不另发收尾。
 - CLI/SDK 对已完成 `close`→`open`（包括交接后各臂松开）或旧 `push/press` 且无未释放夹持的程序，在发送前统一补 `finish:"home"`。显式指定 `finish` 或已有 `return_home/standby/retreat` 动作时不推导。仅移动、持物或纯 `move_guarded` 不追加。Agent 应显式决定收尾。单案使用 `--finish`，批量逐案传 `finish`，比较与执行应一致。
 - `geometry`：比较默认、预览和执行唯一预检方式。读取机器人关节与夹爪反馈，只用双臂与固定工装的独立 FK 模型，无可动物体或未来接触。检查 IK、关节、桌面、自碰撞以及头/侧和已绑定腕部深度的可见障碍。路径点和区间中点检查连杆、腕、掌、指杆和指垫包络，指垫允许局部预期接触；首次拾取可用局部 RGB-D 估计指垫截面（`grasp.width_source=rgbd`，显式估宽为 `hint`），仍要求可见证据和净空。接手不挪用拾取处估宽；无提示时按预开外廓预检后续路线。闭合行程检查桌面和跨臂硬限制。不推断被遮挡的表面，也不保证负载扫掠、抓稳或放置成功。`collision.kind=observed` 带部件与世界 `xyz_mm`。手动点动和独立夹爪仍用驱动自身安全检查。

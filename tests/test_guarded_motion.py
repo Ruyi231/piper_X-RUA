@@ -132,6 +132,7 @@ def test_unregistered_layout_from_rgbd_with_agent_tilt_and_opening():
         np.testing.assert_array_equal(saved.qpos, d.qpos)
         out = submit(robot, fid, actions)
         assert out.ok and out.steps[-1]['contact']['released'], out
+        assert out.arm_finish['left']['status'] == 'local_retract'
         # Only the independent evaluator sees simulated ground truth.
         assert d.joint('object').qpos[1] < saved.joint('object').qpos[1]-.025
         xyz, rot = pose(d, 'left')

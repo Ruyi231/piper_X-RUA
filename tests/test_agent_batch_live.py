@@ -59,6 +59,7 @@ def test_agent_batch_pick_and_place_once(tmp_path, monkeypatch):
         assert report['evaluations'][1]['runtime_checks'] == ['grasp']
         result = batch.submit(1, authorized=True)
         assert result['ok'] and result['last_stage'] == 'return_home', result
+        assert result['arm_finish']['left']['status'] == 'home_verified'
         with pytest.raises(ValueError):
             batch.submit(0, authorized=True)
         assert [s[0] for s in sends] == ['look', 'analyze_region', 'pixel_to_3d', 'measure_geometry',

@@ -84,6 +84,28 @@ def test_single_dispatch_and_offline_detail(client, monkeypatch):
     assert cli.request()['steps'][0]['stage'] == 'close' and sent[0] == sent[1]
 
 
+@pytest.mark.parametrize('brief', [False, True])
+@pytest.mark.parametrize('feedback', [None, {'right': dict(status='home_verified')},
+                                      {'right': dict(status='home_verified', xyz_mm=[1, 2, 3], rpy_deg=[0, 0, 0],
+                                                     home_pos_err_mm=.1, home_rot_err_deg=15)}])
+def test_command_ok_without_final_feedback_is_not_home(client, monkeypatch, brief, feedback):
+    cli, _ = client
+    calls = []
+
+    def old_server(*args, **kwargs):
+        calls.append(args)
+        return dict(ok=True, code='OK', arm_finish=feedback, steps=[dict(stage='return_home', arm='right', code='OK')])
+
+    monkeypatch.setattr(cli, 'send', old_server)
+    args = ['execute-program', '--arm', 'right', '--frame-id', 'f', '--finish', 'home',
+            '--actions', json.dumps([dict(type='return_home')])]
+    report = cli.request(args + (['--brief'] if brief else []))
+    assert not report['ok'] and report['code'] == 'UNCONFIRMED'
+    assert report['failed_stage'] == 'verify_finish' and len(calls) == 1
+    if brief:
+        assert report['executed'] is True
+
+
 def test_unknown_dispatch_and_invalid_id(client, monkeypatch):
     cli, receipts = client
     calls = []

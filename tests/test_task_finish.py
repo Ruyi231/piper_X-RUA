@@ -50,6 +50,7 @@ def test_policy_comparison_and_one_authorized_arm_only():
         for plan in plans:
             out = run(ProgramRequest(frame_id=fid, **plan), True)
             assert out.ok and {step['arm'] for step in out.preview} == {'left'}
+            assert out.arm_finish is None
             end = out.preview[-1]['path'][-1]['xyz_mm']
             if plan['finish'] == 'retreat':
                 assert end[2] == pytest.approx(240, abs=1)
@@ -57,8 +58,47 @@ def test_policy_comparison_and_one_authorized_arm_only():
                 assert end[1] > 200 and end[2] > 160
         result = run(ProgramRequest(frame_id=fid, **plans[1]), False)
         assert result.ok and result.steps[-1]['stage'] == 'return_home'
+        assert set(result.arm_finish) == {'left'}
+        assert result.arm_finish['left']['status'] == 'home_verified'
         for arm in ('left', 'right'):
             np.testing.assert_allclose(getattr(robot.state(), arm).xyz_mm, frame[arm]['xyz_mm'], atol=1)
+    finally:
+        robot.close()
+
+
+@pytest.mark.parametrize('fault, code', [('position', 'TRACKING_ERROR'), ('rotation', 'TRACKING_ERROR'),
+                                        ('invalid', 'SENSOR_ERROR')])
+def test_fault_after_servo_ok_cannot_confirm_home(monkeypatch, fault, code):
+    robot = OfflineRobot()
+    try:
+        _, frame = robot.capture_observation()
+        fid = frame['frame_id']
+        views = robot.skill_views(fid, program=True)
+        plan = ProgramRequest(frame_id=fid, arm='right', finish='home',
+                              actions=[dict(type='move_linear', target_xyz_mm=[-105, -235, 150])])
+        original = robot.sample_joints
+        calls = []
+
+        def sample():
+            reading = original()
+            calls.append(reading)
+            if len(calls) > 1:  # Only corrupt final feedback; never the live robot or IK inputs.
+                from sim.ik_solver import arm_slice
+                joints = reading.positions[arm_slice(robot.model, 'right')]
+                if fault == 'invalid':
+                    joints[0] = np.nan
+                else:
+                    joints[0 if fault == 'position' else -1] += .12
+            return reading
+
+        monkeypatch.setattr(robot, 'sample_joints', sample)
+        result = motion_program.run(robot, plan, Event(), views, preview=False, refresh=lambda: views)
+        assert not result.ok and result.code == code and result.failed_stage == 'verify_finish', result
+        assert result.failed_arm == 'right' and result.failure_phase == 'execution'
+        assert len(calls) == 2 and [s['stage'] for s in result.steps] == ['move_linear', 'return_home']
+        assert result.steps[-1]['code'] == 'OK' and result.arm_finish['right']['status'] != 'home_verified'
+        if fault == 'rotation':
+            assert result.rot_err_deg > 2 and result.pos_err_mm < 3
     finally:
         robot.close()
 

@@ -80,6 +80,10 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
         assert [s['stage'] for s in result['steps'][-2:]] == ['return_home']*2
         final = cli(http, 'state')
         for arm in (left, right):
+            verified = result['arm_finish'][arm]
+            assert verified['status'] == 'home_verified'
+            assert verified['home_pos_err_mm'] <= 3 and verified['home_rot_err_deg'] <= 2
+            np.testing.assert_allclose(verified['xyz_mm'], final[arm]['xyz_mm'], atol=1.)
             np.testing.assert_allclose(final[arm]['xyz_mm'], initial[arm]['xyz_mm'], atol=1.)
         assert result['steps'][9]['same_load'] is True and result['steps'][10]['stage'] == 'open'
         assert http.get('/api/state').json()['objects'][0]['released_in_box']

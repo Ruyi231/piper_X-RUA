@@ -180,6 +180,9 @@ def request(argv=None):
             json.dump(dict(result, _comparison_request=args), file, ensure_ascii=False, allow_nan=False)
         return dict(receipts.summarize(cmd, result), diagnostics_id=uid)
     result = dispatch()
+    if cmd == 'execute-program':
+        import receipts
+        receipts.check_home_evidence(args, result)
     if brief:
         return receipts.receipt(cmd, result)
     if cmd == 'analyze-region':

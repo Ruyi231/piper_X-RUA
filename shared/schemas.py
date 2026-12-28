@@ -445,6 +445,8 @@ class SkillResponse(SkillResult):
 
 
 class ProgramResult(SkillResult):
+    # Execution only; never inferred from a successful preview or release.
+    arm_finish: dict[Arm, dict] | None = None
     preflight: Literal['geometry', 'physics'] | None = None
     geometry: dict | None = None
     evaluations: list[dict] | None = None
