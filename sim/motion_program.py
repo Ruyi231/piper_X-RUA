@@ -74,7 +74,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             return None, i, reject('有负载时不能执行任务回位', 'BUSY')
         if len(holds) == 2 and name not in ('open', 'assert_grasp'):
             return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
-        if evidence and name == 'move_linear':
+        if evidence and isinstance(action, Linear):
             tcp, rot = pose(d, arm)
             evidence.start_pose = (tcp*1000, rot, pose(d, other)[0]*1000)
         opening = expected = None

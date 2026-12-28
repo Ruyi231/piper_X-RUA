@@ -81,7 +81,8 @@ def test_observed_bin_blocks_mid_path_without_object_model():
         robot.close()
 
 
-def test_geometry_handover_can_repair_without_forecasting_contacts():
+@pytest.mark.parametrize('explicit', [False, True])
+def test_geometry_handover_can_repair_without_forecasting_contacts(explicit):
     robot = OfflineRobot()
     try:
         robot.reset('gso_semantic_sorting')
@@ -89,13 +90,20 @@ def test_geometry_handover_can_repair_without_forecasting_contacts():
         _, meta = robot.capture_observation(('head_overview', 'table_side'))
         fid = meta['frame_id']
         views = robot.skill_views(fid, program=True, moving_arms=('left',))
-        req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=blocked_exit())], repair_retreat=True)
+        actions = blocked_exit()
+        if explicit:
+            for action in actions[12:14]:
+                action.update(type='move_pose', target_rpy_deg=[0, 0, 0])
+        req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions)], repair_retreat=True)
         result = motion_program.run(robot, req, Event(), views, preview=True, refresh=lambda: views)
         row, = result.evaluations
         assert row['code'] == 'SELF_COLLISION' and row['failed_index'] == 13, row
         assert row['runtime_checks'] == ['grasp', 'transfer'] and row['contacts'] == []
         assert row['repair']['ok'] and not row['repair']['contacts'] and not result.steps
         assert row['repair']['reused_prefix_steps'] == 13
+        assert row['failed_stage'] == actions[13]['type'] and not row['ok']
+        if explicit:
+            assert row['repair']['replacement']['waypoints'][-1]['rpy_deg'] == actions[13]['target_rpy_deg']
         assert robot._comparison_cache is None
     finally:
         robot.close()

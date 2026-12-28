@@ -1,7 +1,7 @@
 """Agent-side route diagnostics. No scene coordinates, motion or automatic plan edits."""
 from copy import deepcopy
 
-MOVES = ('move_linear', 'move_arc', 'move_spline')
+MOVES = ('move_linear', 'move_pose', 'move_arc', 'move_spline')
 
 
 def _roles(program):

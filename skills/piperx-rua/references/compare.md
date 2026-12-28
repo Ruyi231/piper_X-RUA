@@ -40,7 +40,7 @@ r = batch.compare(receipt_id=rid, repair_retreat=allow_detour)
 
 ## 交接前跨臂碰撞
 
-接收臂占道时首轮就加入显式避让候选。Python `staged = rua.with_standby(plan, move)` 仅复制整案并前置一条 Agent 指定接收臂的 `move_linear`、`move_arc` 或 `move_spline` 动作（显式写姿态）；不选位置、不发送。将 `staged` 本身放入 `programs`；有待机动作就修改原动作，不重复添加。
+接收臂占道时首轮就加入显式避让候选。Python `staged = rua.with_standby(plan, move)` 仅复制整案并前置一条 Agent 指定接收臂的 `move_pose`、`move_linear`、`move_arc` 或 `move_spline` 动作（显式写姿态）；不选位置、不发送。将 `staged` 本身放入 `programs`；有待机动作就修改原动作，不重复添加。
 
 `SELF_COLLISION` 先看 `replan.phase`、`blocking_arm` 和 `collision.parts`，优先于 `similar_pickup_to`。`plan_standby/revise_standby`：获准时新增或修正接收臂避让。`meeting_pose_and_entry`：连杆冲突，联合调整交接位置、腕姿和接手进场绕行点，保持同一负载的两夹持点相对关系。`entry_and_grip_clearance`：查指杆、掌部或 TCP 净空，调整接近方向和夹持截面。提示不是通过证据；改后重验整案，仅限 recovery.md 允许的轮次。
 

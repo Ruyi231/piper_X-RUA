@@ -5,7 +5,7 @@ from threading import Lock
 
 import numpy as np
 
-from shared.schemas import ProgramResult
+from shared.schemas import ProgramLine, ProgramResult
 from .motion_program import _execute, _prepare
 from .mujoco_backend import MuJoCoBimanualBackend
 from .safety import reject
@@ -125,7 +125,7 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
         # A payload in flight no longer occupies the photographed pixels. Only
         # an explicit receive can use the donor's physical contact as evidence.
         origin = sim.data
-        if evidence is not None and name == 'move_linear':
+        if evidence is not None and isinstance(action, ProgramLine):
             from .ik_solver import pose
             tcp, rot = pose(origin, arm)
             other = 'right' if arm == 'left' else 'left'

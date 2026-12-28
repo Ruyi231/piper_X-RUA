@@ -7,13 +7,13 @@ from .safety import HIGH, LOW
 
 def _eligible(plan, failure, evidence):
     if (failure.code not in ('SELF_COLLISION', 'OBSTACLE_COLLISION') or
-            failure.failed_stage != 'move_linear' or evidence.start_pose is None or
+            failure.failed_stage not in ('move_linear', 'move_pose') or evidence.start_pose is None or
             not (evidence.planned_receive or (evidence.contacts and evidence.contacts[-1].get('same_load')
                                               and evidence.contacts[-1]['stable']))):
         return False
     index, arm = failure.failed_index, failure.failed_arm
     action = plan.actions[index]
-    if not isinstance(action, ProgramLine) or action.duration_s is not None:
+    if not isinstance(action, ProgramLine) or failure.failed_stage != action.type or action.duration_s is not None:
         return False
     # Accept consecutive retreat legs, but never change a carry, an approach,
     # a receiver move, a gripper command or a timed segment.
@@ -27,7 +27,7 @@ def _eligible(plan, failure, evidence):
             return False
         if getattr(previous, 'action', None) == 'open':
             released = True
-        elif previous.type not in ('move_linear', 'move_arc', 'move_spline'):
+        elif previous.type not in ('move_linear', 'move_pose', 'move_arc', 'move_spline'):
             return False
     return False
 

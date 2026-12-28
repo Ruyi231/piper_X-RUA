@@ -140,9 +140,14 @@ def transfer(arm):
 
 
 @pytest.mark.parametrize('donor,receiver', [('left', 'right'), ('right', 'left')])
-def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver):
+@pytest.mark.parametrize('explicit', [False, True])
+def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver, explicit):
     rua, send = sdk
     p = transfer(donor)
+    if explicit:
+        for action in p['actions']:
+            if action['type'] == 'move_linear':
+                action.update(type='move_pose', target_rpy_deg=[2, -9, 14])
     line = p['actions'][3]
     staged = rua.with_standby(p, line)
     assert staged['actions'][0] == line and staged['actions'][1:] == p['actions']
