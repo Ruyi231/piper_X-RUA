@@ -255,6 +255,11 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
     arm = req.arm
     if not isinstance(req, SequenceRequest) and not views:
         return None, _failure(result, reject('照片已被替换或复位，请重新拍照', 'STALE_FRAME'))
+    if fused is not None:
+        # Include all validated wrist returns, not just the target segment,
+        # when checking obstacles along a shortcut's entire transport path.
+        depth, params = views[0]
+        views = [(depth, dict(params, wrist_points_mm=fused.wrist_points)), *views[1:]]
     context = Kinematics(robot, views)
     initial = context.initial
     drop = None

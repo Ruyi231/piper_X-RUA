@@ -124,3 +124,34 @@ def test_allowed_pad_contact_does_not_follow_the_arm():
     for name in ('left_pad1', 'left_pad2'):
         moved.geom(name).xpos[:] += shift
     assert guard(moved).code == 'OBSTACLE_COLLISION'
+
+
+def test_registration_refresh_renders_only_live_images_and_detects_change(monkeypatch):
+    from sim.frame_guard import validate_program
+    robot = OfflineRobot()
+    try:
+        _, meta = robot.capture_observation(('head_overview', 'table_side'))
+        fid = meta['frame_id']
+        reference = robot.skill_views(fid, program=True)
+        calls = []
+        capture = perception.capture
+
+        def record(gl, data, name, **kwargs):
+            calls.append((name, kwargs.get('depth', False)))
+            return capture(gl, data, name, **kwargs)
+
+        monkeypatch.setattr(perception, 'capture', record)
+        fresh = robot.verification_views(fid, reference)
+        validate_program(fresh)
+        assert calls == [('head_overview', True), ('table_side', True), ('head_overview', False)]
+        assert all(fresh[i] is reference[i] for i in (2, 3, 5))
+        assert all(fresh[i] is not reference[i] for i in (0, 1, 4))
+        assert 'robot_depth_m' not in fresh[0][1]
+        robot._live.joint('object').qpos[0] -= .1
+        with pytest.raises(perception.VisionError) as stale:
+            validate_program(robot.verification_views(fid, reference))
+        assert stale.value.code == 'STALE_FRAME'
+        robot.consume_frame(fid)
+        assert robot.verification_views(fid, reference) is None
+    finally:
+        robot.close()

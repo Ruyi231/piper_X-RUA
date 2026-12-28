@@ -628,6 +628,25 @@ class MuJoCoBimanualBackend(RobotBackend):
                 params['robot_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
         return views
 
+    def verification_views(self, frame_id=None, reference=None):
+        """Refresh both live depths and head colour, never reuse old live pixels.
+
+        Registration alone needs neither arm masks nor new renders of the
+        original photo. Do not feed these unmasked views back into planning.
+        """
+        if frame_id is not None:
+            frame = self._frame
+            if (not frame or frame[0] != frame_id or not reference or
+                    frame[2] is not reference[3]):
+                return None
+        current = self.data
+        gl = self._graphics(current).gl
+        fresh = [perception.capture(gl, current, cam, depth=True) for cam in ('head_overview', 'table_side')]
+        rgb = perception.capture(gl, current, 'head_overview')
+        if frame_id is None:
+            return [*fresh, rgb]  # post-placement verification
+        return [*fresh, *reference[2:4], rgb, *reference[5:]]
+
     def skill_views(self, frame_id, *, program=False, moving_arm=None, moving_arms=()):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.

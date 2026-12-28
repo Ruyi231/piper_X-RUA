@@ -289,6 +289,10 @@ class Controller:
             elif isinstance(req, ProgramRequest) and req.pickup_arm:
                 exposure = partial(capture, moving_arm=req.pickup_arm)
             views = await loop.run_in_executor(self.streams.worker, exposure)
+            # Only registration-only checks may skip new arm masks. A skill
+            # that can replan on a moved target still needs a full exposure.
+            if frame_id and (action in PROGRAMS or (isinstance(req, TidyRequest) and req.scan != 'off')):
+                capture = partial(self.driver.verification_views, frame_id, views)
             # The skill worker must never use the render context directly.
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)
@@ -308,7 +312,7 @@ class Controller:
             from sim.perception import save_images
             self.driver.skill_progress = SkillProgress(arm=result.selected_arm, stage='verify', index=0, count=0)
             try:
-                after = await loop.run_in_executor(self.streams.worker, self.driver.skill_views, None)
+                after = await loop.run_in_executor(self.streams.worker, self.driver.verification_views)
                 folder = self.episodes.directory.parent / 'observations' / uuid4().hex
                 saved = await asyncio.to_thread(save_images, folder, {'head_overview': after[2]}, False)
                 result.verification = dict(confirmed=False, head_path=saved['head_overview']['rgb_path'])
