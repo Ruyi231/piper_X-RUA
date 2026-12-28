@@ -100,6 +100,15 @@ def check_home_evidence(request, result):
             return
 
 
+def _failure_evidence(row):
+    """Keep measured causes for the agent, not a prescribed replacement motion."""
+    fields = ('obstruction', 'collision', 'pos_err_mm', 'rot_err_deg')
+    evidence = {key: row[key] for key in fields if row.get(key) is not None}
+    if row.get('limit_joints'):
+        evidence['limit_joints'] = row['limit_joints']
+    return evidence
+
+
 def summarize(command, result):
     """Distinguish dispatch (including scans) from placement confirmation."""
     steps = result.get('steps')
@@ -148,19 +157,20 @@ def summarize(command, result):
         if command == 'compare-programs':
             brief['repaired_indices'] = [row['index'] for row in evaluations if row.get('repair', {}).get('ok')]
             fields = ('index', 'ok', 'code', 'message', 'duration_s', 'contacts', 'failed_index',
-                      'repair', 'replan', 'collision', 'preflight', 'runtime_checks', 'joint_travel_rad', 'min_joint_margin_deg',
+                      'repair', 'replan', 'preflight', 'runtime_checks', 'joint_travel_rad', 'min_joint_margin_deg',
                       'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase',
                       'reused_prefix_steps', 'duplicate_of', 'similar_pickup_to', 'pickup_arm')
             brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}
-                                    for row in evaluations]
+                                    | _failure_evidence(row) for row in evaluations]
     if (result.get('inspection') or {}).get('frame_id'):
         brief['frame_id'] = result['inspection']['frame_id']
     if command == 'analyze-region':
         _analysis_summary(result, brief)
     if not ok:
         brief['message'] = result.get('message', code)
+        brief.update(_failure_evidence(result))
         for key in ('failed_index', 'failed_waypoint_idx', 'failed_arm', 'failed_stage', 'failure_phase',
-                    'obstruction', 'collision', 'sent', 'issue_count'):
+                    'sent', 'issue_count'):
             if result.get(key) is not None:
                 brief[key] = result[key]
     elif command == 'analyze-region':

@@ -63,6 +63,21 @@ def test_compare_wire_evidence_and_local_diagnostics(client, brief):
                       dict(RIGHT['actions'][1], expected_width_mm=25)])])
 
 
+@pytest.mark.parametrize('evidence', [
+    dict(code='GRIPPER_CLEARANCE', obstruction=dict(part='shank', samples=18, xyz_mm=[2, -10, 60],
+                                                    tcp_bounds_mm=[[4, 7, 10], [6, 12, 18]])),
+    dict(code='IK_UNREACHABLE', pos_err_mm=4.8, rot_err_deg=0.0, limit_joints=['left_joint4']),
+])
+def test_single_rejected_plan_exposes_replanning_evidence_without_retry(client, evidence):
+    run, conn = client
+    row = dict(index=0, ok=False, failed_index=0, failed_arm='left', failure_phase='preflight', **evidence)
+    reply = dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=[dict(row, grasp={'width_mm': 44})])
+    result = run('compare-programs', '--frame-id', 'f', '--programs', json.dumps([LEFT]), '--brief', reply=reply)
+    assert result['executed'] is False and result['passed_indices'] == []
+    assert result['evaluations'] == [row]
+    conn.request.assert_called_once()
+
+
 @pytest.mark.parametrize('count', [1, 4])
 def test_completed_compare_does_not_imply_any_pass(client, count):
     run, conn = client
