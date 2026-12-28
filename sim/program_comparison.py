@@ -7,6 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .ik_solver import arm_slice
+from .kinematics import ObservedWorld
 
 
 def program_key(plan):
@@ -39,6 +40,7 @@ class _Prefix:
     planned_receive: bool
     travel: float
     margin: float | None
+    world: ObservedWorld
 
 
 @dataclass
@@ -52,6 +54,7 @@ class GeometryEvidence:
     contacts: list = field(default_factory=list)  # Deliberately empty; no contact forecasts.
     travel: float = 0.
     margin: float | None = None
+    world: ObservedWorld | None = None
 
     @property
     def metrics(self):
@@ -65,6 +68,7 @@ class GeometryEvidence:
                 continue
             d.qpos[:] = hit.joints
             mj.mj_fwdPosition(d.model, d)
+            self.world = hit.world
             result.grasp = deepcopy(hit.grasp)
             self.reused, self.planned_receive = size, hit.planned_receive
             self.duration_s = round(hit.duration, 3)
@@ -72,7 +76,7 @@ class GeometryEvidence:
             return hit.duration, set(hit.predicted_holds)
         return 0., holds
 
-    def save(self, index, d, holds, result, elapsed, stage):
+    def save(self, index, d, holds, result, elapsed, stage, world):
         if hasattr(stage.command, 'controls'):
             path = np.vstack((stage.start, stage.command.controls[:, :6]))
             self.travel += float(np.abs(np.diff(path, axis=0)).sum())
@@ -82,4 +86,4 @@ class GeometryEvidence:
         self.duration_s = round(elapsed, 3)
         self.planned_receive |= stage.receive_from is not None
         self.cache[self.key[:index+1]] = _Prefix(d.qpos.copy(), frozenset(holds), deepcopy(result.grasp),
-                                               elapsed, self.planned_receive, self.travel, self.margin)
+                                               elapsed, self.planned_receive, self.travel, self.margin, world)

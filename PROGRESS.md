@@ -1,5 +1,7 @@
 # 项目进度
 ## 当前阶段
+### 2026-12-28 · RGB-D 负载与静态障碍分离
+- 复现原案四种姿态均在第 7 步被残留杯沿误拦。几何程序只跟踪双侧证据充分的连通表面，逐段检查负载、桌面、环境及两臂；交接换系，放回后恢复静态表面。歧义不清图，不读仿真真值，不改变 Agent 轨迹或接触门禁。隔离近拍四案预检通过，接触实测首案顺时针约 90°、转轴偏移 <2 mm 且回 Home；含嵌套取物、交接与反馈 **16 通过**（`.tmp/payload-reg02`）。
 ### 2026-12-28 · 任务回程与逐臂实测验收
 - `239b028`：`execute_program` 结束重采关节，逐臂检查标称 TCP（≤3 mm、≤2°），仅 `arm_finish[arm].status=home_verified` 可报归位。接触脱离、局部回退、上退、待机分开；反馈缺失或超差即停，不补发。CLI/SDK 完整抓放、交接和 `move_guarded` 默认整案预检并回 Home；留位须明确请求或连续操作理由。持物、纯移动不追加，原始 HTTP 省略仍保持末位。
 - 隔离服务复测右臂推盘：沿原路退 52 mm 后同案 `return_home`，入圈成功，Home 实测误差 0.0002 mm / 0.0000°，左臂未动。全量 **455 通过，864.36 s**（`.tmp/home-full01.log`），三组 GSO 四路 640×480 最低 11.2 Hz；91 个文档链接、技能副本通过。未动用户服务，需重启后端加载终态反馈。
@@ -78,7 +80,6 @@
 - 全量 `python -X utf8 -u -m pytest -p no:cacheprovider -q -s --tb=short --basetemp=.tmp/rua-suite-03`：130/130 通过，362.75 s（`.tmp/rua-suite-03.log`）。新增 `tests/test_generalization.py` 17 项，含现有场景未使用的 `teal_bowl` 与装玩偶的杯子放入空盒/有罐头的盒子。软接触单步可能断开，测得杯底波动约 0.03 mm；测试在独立副本连续 125 步检查分窗支撑比例和漂移。实拍仿真图 `docs/cameras/loaded_container.jpg`。整理急停 9.48 ms。
 - `python -m tests.rua_trials --trials 200 --seed 1217`：随机尺寸、颜色、光照、位置和旋转，长方体/圆柱各半；离线时钟逐步执行真实接触，颜色选点代替 VLM。物理入盒 200/200，视觉与物理均确认：空盒 99/100、盒内另有一件物品 97/100，4 次未确认，0 次误确认（`.tmp/rua-generalization-200.log`）。不代表任意场景成功率。
 - `backend/app.py` 将技能模块加载从首次请求移至 MuJoCo 服务启动；修复首个 2 s 窗口仅 4 Hz。`python -m tests.benchmark --tidy` 四路 640×480，GSO 分拣（加 `--scene gso_semantic_sorting`）均值 14.2–14.3 Hz、最小窗口 12 Hz；经典均值 14.1 Hz、最小 14 Hz，服务 Python C 盘写入审计通过（`.tmp/rua-streams-gso-02.log`、`.tmp/rua-streams-classic.log`）。曾与随机压测并行时 GSO 全画质渲染 9.66 Hz；单独全量回归分拣/交接 12.45/16.71 Hz，不承诺多实例并发性能。未单独验证 MX350。
-## 已完成与验证
 - `env.ps1`、`pyproject.toml`、`uv.lock`、`.venv`：Python 3.13.5、MuJoCo 3.17.0，`uv pip check` 46 个包兼容，`uv lock --check` 通过；mink 1.5.0、daqp 0.12.1、qpsolvers 4.14.0 已装 D 盘 .venv，缓存 D:\cache\uv。`run_sim.ps1` 已验证本机 8000 端口启动、冲突拒绝、页面和 Ctrl+C 关闭。默认 MuJoCo，也可切换 Mock。
 - `assets/piper_x/PROVENANCE.json`：官方 `agx_arm_urdf` 提交 `680fa925cd00db7e2628563d2edc5540963045de`，MIT，URDF + 夹爪 Xacro、11 个 STL。`sim/scene_builder.py` 从原始表面提取并简化网格，保留包围尺寸，单臂 9020 个三角面。`sim/workcell.py` 生成浅木纹/牛皮纸 PNG、室内背景、无碰撞支架、哑光黑灰机械臂和三点光，主灯投影。GSO 资产与重建命令见 `assets/objects/README.md`。
 - `sim/export_views.py` 已导出 `docs/cameras/*.jpg`（4×640×480）、`assets/piper_x/preview.jpg`；面板实测图 `docs/panel.png`。检查两个初始场景，蓝标左、绿标右，工作区、积木和盒子可见，腕部对准夹爪，未见黑屏、支架挡镜或明显穿模。`tests/test_cameras.py` 对比阴影开关、GL 投影与 JPEG 实际像素，并验证腕部挂载与主侧机位。
@@ -143,7 +144,6 @@
 - 默认双臂脚本仍采用中央桌面放置后接手；空中交接由独立物理回归测试验证。物理循环持续运行，推流按订阅限速并只保留最新 JPEG。入盒场景 `in_box` 只判断质心，`task_success` 要求至少一件物品接触盒底且只接触盒体，供界面和自动日志确认释放。
 ## 阻塞与当前状态
 - 自动鼠标操作不能替代人工两分钟抓放门禁，Phase 2 尚未最终签收。未实际调用外部 Skydive；本机 OpenGL 使用 Intel UHD，未验证 MX350 路径。
-
 ## 下一步
 1. 在 `D:\agent_space\skydive-piperx-sim` 执行 `.\run_sim.ps1`，按 `README.md` 的人工步骤在 `http://127.0.0.1:8000` 用鼠标完成一次单臂抓放，记录是否在 120 秒内出现「积木已入盒」。
 2. 确认全屏与半屏下画面、按钮和坐标可读，关闭页面后按 Ctrl+C 保留 `logs/episodes/` 记录；将实际用时和人工结论补入本文件。

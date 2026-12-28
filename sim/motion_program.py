@@ -51,11 +51,17 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
     duration = 0.
     strict = program is not None
     protect = protect or strict
+    geometry = strict and isinstance(robot, Kinematics)
+    if geometry:
+        # A proposal may replace its immutable world, never the batch's input.
+        robot = copy(robot)
     holds = set(robot.loaded if predicted_holds is None else predicted_holds)
     offset = 0
     if evidence is not None:
         duration, holds = evidence.restore(d, holds, program)
         offset = evidence.reused
+        if offset:
+            robot.world = evidence.world
     home = robot.home
     default_arm = arm
     for i, action in enumerate(actions[offset:], offset):
@@ -109,13 +115,23 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             holds.discard(arm)
         # An airborne receiver has no valid target pixels in the pickup frame.
         # Do not exempt other observed surfaces at the handoff point.
-        guard = robot.guard(arm, d if pads and not donor else None, expected)
+        if geometry and robot.world.payload is not None:
+            guard = robot.guard(arm, pad_contacts=holds | ({arm} if carrying else set()))
+        else:
+            guard = robot.guard(arm, d if pads and not donor else None, expected)
         if isinstance(action, Grip):
             command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
             error = robot.sweep(d, command, fingers, other, expected, guard, cancel, minimum,
                                 unknown_load=bool(donor and expected is None))
             if error:
                 return None, i, error
+            if geometry and name == 'close' and not donor:
+                robot.world = robot.world.pickup(d, arm, expected)
+                load = robot.world.payload
+                program.grasp['payload'] = dict(mode='tracked' if load else 'static',
+                                                samples=load.tree.n if load else 0)
+            elif geometry and name == 'open':
+                robot.world = robot.world.release(d, arm, holds)
         elif action.type == 'assert_grasp':
             if strict and not carrying:
                 return None, i, reject('此阶段没有预期夹持', 'GRASP_FAILED')
@@ -173,7 +189,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         prepared.append(Stage(arm, name, start, command, policy, expected, minimum,
                               donor, protect, contact))
         if evidence is not None:
-            evidence.save(i, d, holds, program, duration, prepared[-1])
+            evidence.save(i, d, holds, program, duration, prepared[-1], robot.world)
     return prepared, None, None
 
 

@@ -1,4 +1,5 @@
 """Robot-only FK scene + measured obstacle returns. No dynamic scene assets or PD steps."""
+from copy import copy
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
@@ -11,6 +12,7 @@ from scipy.spatial import cKDTree
 from shared.feedback import GripperFeedback
 from . import perception
 from .ik_solver import arm_slice
+from .payload import Payload, pickup_indices, tcp_frame
 from .safety import contact_error, neighbor_pairs, reject, unsafe
 from .scene_builder import ARMS, MODEL, OUT
 
@@ -56,9 +58,14 @@ class ObservedWorld:
         inside = (np.abs(points[:, :2]) < [430, 510]).all(axis=1)
         inside &= (points[:, 2] > 1.) & (points[:, 2] < 550.)
         # Fixed risers already have exact collision geometry in the robot model.
-        self.points = points[inside] / 1000.
-        self.tree = cKDTree(self.points)
-        self.ceiling = self.points[:, 2].max(initial=0.)
+        self.payload = None
+        self._index(points[inside] / 1000.)
+
+    def _index(self, points):
+        points.setflags(write=False)
+        self.points = points
+        self.tree = cKDTree(points)
+        self.ceiling = points[:, 2].max(initial=0.)
 
     @classmethod
     def from_views(cls, views):
@@ -79,38 +86,106 @@ class ObservedWorld:
             clouds.append(wrist)
         return cls(np.vstack(clouds))
 
-    def guard(self, model, arm, contact=None):
-        parts = ['link'+str(i) for i in range(1, 7)] + ['flange_link', 'gripper_base', 'shank1', 'shank2']
-        parts += ['pad1', 'pad2']
-        ids = np.array([model.geom(arm+'_'+p).id for p in parts])
-        local, size = np.split(model.geom_aabb[ids], 2, axis=1)
-        size = size + .0005  # registration margin in metres
-        radii = np.linalg.norm(size, axis=1)
+    def pickup(self, data, arm, width_mm):
+        ids = pickup_indices(self, data, arm, width_mm)
+        if ids is None:
+            return self
+        scene = copy(self)
+        scene.payload = Payload.bind(data, arm, self.points[ids])
+        scene._index(np.delete(self.points, ids, axis=0))
+        return scene
+
+    def release(self, data, arm, holds):
+        if self.payload is None or arm != self.payload.arm:
+            return self
+        scene = copy(self)
+        xyz = self.payload.points_at(data)
+        if holds:  # Explicit same-load transfer: re-express, don't re-segment.
+            scene.payload = Payload.bind(data, next(iter(holds)), xyz)
+        else:
+            # A prediction for this plan only. Do not reapply sensor cropping.
+            scene.payload = None
+            scene._index(np.vstack((self.points, xyz)))
+        return scene
+
+    def guard(self, model, arm, contact=None, *, pad_contacts=()):
+        static = _surface_guard(model, (arm,), self.tree, contact=contact)
+        load = self.payload
+        if load is None:
+            return static
+        # A moving load can hit the stationary arm, and vice versa. The pad
+        # exception applies to the load ONLY, not to the static environment.
+        arms = ARMS if arm == load.arm else (arm,)
+        carried = _surface_guard(model, arms, load.tree, payload=load, pad_contacts=pad_contacts)
+
+        receiver = arm != load.arm and arm in pad_contacts
+        stop = None
+
         def collision(d):
-            rotations = d.geom_xmat[ids].reshape(-1, 3, 3)
-            centers = d.geom_xpos[ids] + np.einsum('ijk,ik->ij', rotations, local)
-            low = centers[:, 2] - np.sum(abs(rotations[:, 2])*size, axis=1)
-            for k in np.flatnonzero(low <= self.ceiling):
-                nearby = self.tree.query_ball_point(centers[k], radii[k], return_sorted=False)
-                if not nearby:
-                    continue
-                xyz = self.points[nearby]
-                inside = (abs((xyz-centers[k]) @ rotations[k]) <= size[k]).all(axis=1)
-                if inside.any() and contact is not None and parts[k].startswith('pad'):
-                    # Exception is fixed in the *source* frame. Never mute the
-                    # pads for new obstacles elsewhere along the carry path.
-                    origin, axes, extent = contact
-                    if axes is None:  # spherical pad-only exception around a measured return
-                        inside &= np.sum((xyz-origin)**2, axis=1) > extent**2
-                    else:
-                        inside &= (abs((xyz-origin) @ axes) > extent).any(axis=1)
-                if inside.any():
-                    part = arm+'_'+parts[k]
-                    return reject(f'{part} 与可见障碍物冲突', 'OBSTACLE_COLLISION',
-                                  collision=dict(kind='observed', parts=[part, 'RGB-D'],
-                                                 xyz_mm=(xyz[inside][0]*1000).round(2).tolist()))
-            return None
+            nonlocal stop
+            if error := static(d):
+                return error
+            if arm == load.arm:
+                if error := load.check_environment(self, *tcp_frame(d, load.arm)):
+                    return error
+            elif receiver:
+                # A no-hint sweep tests the entire empty stroke. Past first pad
+                # contact the rigid load would have stopped closing, but the
+                # static, self and table checks still cover the entire stroke.
+                j = arm_slice(model, arm).stop
+                if stop is None:
+                    stop = min(d.qpos[j], load.receiver_contact(d, arm))
+                if d.qpos[j] < stop:
+                    return None
+            return carried(d)
         return collision
+
+
+def _surface_guard(model, arms, tree, *, contact=None, payload=None, pad_contacts=()):
+    parts = ['link'+str(i) for i in range(1, 7)] + ['flange_link', 'gripper_base', 'shank1', 'shank2']
+    if payload:
+        parts += ['base_link', 'riser']
+    names = [a+'_'+p for a in arms for p in parts]
+    names += [a+'_'+p for a in arms if a not in pad_contacts for p in ('pad1', 'pad2')]
+    ids = np.array([model.geom(name).id for name in names])
+    local, size = np.split(model.geom_aabb[ids], 2, axis=1)
+    size = size + .0005  # registration margin in metres
+    radii = np.linalg.norm(size, axis=1)
+    ceiling = tree.data[:, 2].max(initial=0.)
+
+    def collision(d):
+        rotations = d.geom_xmat[ids].reshape(-1, 3, 3)
+        centers = d.geom_xpos[ids] + np.einsum('ijk,ik->ij', rotations, local)
+        if payload:
+            origin, axes = tcp_frame(d, payload.arm)
+            centers = (centers-origin) @ axes
+            rotations = axes.T @ rotations
+        low = centers[:, 2] - np.sum(abs(rotations[:, 2])*size, axis=1)
+        for k in np.flatnonzero(low <= ceiling):
+            nearby = tree.query_ball_point(centers[k], radii[k], return_sorted=False)
+            if not nearby:
+                continue
+            xyz = tree.data[nearby]
+            inside = (abs((xyz-centers[k]) @ rotations[k]) <= size[k]).all(axis=1)
+            if contact is not None and names[k].endswith(('_pad1', '_pad2')):
+                # A bounded exception in the source frame, not along a route.
+                center, basis, extent = contact
+                if basis is None:
+                    inside &= np.sum((xyz-center)**2, axis=1) > extent**2
+                else:
+                    inside &= (abs((xyz-center) @ basis) > extent).any(axis=1)
+            if inside.any():
+                hit = xyz[inside.argmax()]
+                if payload:
+                    hit = origin + axes @ hit
+                part = names[k]
+                obstacle = payload.arm+'_payload' if payload else 'RGB-D'
+                reason = '负载' if payload else '可见障碍物'
+                return reject(f'{part} 与{reason}冲突', 'OBSTACLE_COLLISION',
+                              collision=dict(kind='payload' if payload else 'observed', parts=[part, obstacle],
+                                             xyz_mm=(hit*1000).round(2).tolist()))
+        return None
+    return collision
 
 
 class Kinematics:
@@ -134,7 +209,9 @@ class Kinematics:
     def path_policy(self, arm, policy):
         return self.allowed
 
-    def guard(self, arm, source=None, width=None):
+    def guard(self, arm, source=None, width=None, *, pad_contacts=()):
+        if self.world.payload is not None:
+            return self.world.guard(self.model, arm, pad_contacts=pad_contacts)
         contact = None
         if source is not None:
             tcp = source.site(arm+'_tcp')

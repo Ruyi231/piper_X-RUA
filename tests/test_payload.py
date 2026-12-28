@@ -1,0 +1,132 @@
+"""Payload geometry is inferred from RGB-D; all real PD motion here is isolated."""
+from threading import Event
+from types import SimpleNamespace
+
+import mujoco as mj
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from shared.schemas import CompareProgramsRequest, ProgramRequest
+from sim import motion_program
+from sim.kinematics import ObservedWorld
+from sim.payload import tcp_frame
+from tests.rua_trials import OfflineRobot
+from tests.test_analyze_region import analyze
+
+
+def frames():
+    def site(x, yaw):
+        return SimpleNamespace(xpos=np.array([x, 0., .06]),
+                               xmat=Rotation.from_euler('z', yaw, degrees=True).as_matrix())
+    sites = {'left_tcp': site(0., 0), 'right_tcp': site(.05, 40)}
+    return SimpleNamespace(site=sites.__getitem__)
+
+
+def surface():
+    # A long, asymmetric observed strip with surfaces at both pad faces.
+    x, y = np.mgrid[-10:49:2, -16:17:2]
+    return np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 58.)))
+
+
+def test_load_sweeps_into_obstacle_then_changes_hands_without_a_jump():
+    data = frames()
+    source = surface()
+    wall = [0., -48., 58.]
+    original = ObservedWorld(np.vstack((source, wall)))
+    moving = original.pickup(data, 'left', 32.)
+    assert original.payload is None and len(original.points) == len(source)+1
+    np.testing.assert_allclose(moving.points*1000, [wall])
+    load = moving.payload
+    assert load.check_environment(moving, *tcp_frame(data, 'left')) is None
+    data.site('left_tcp').xmat = Rotation.from_euler('z', -90, degrees=True).as_matrix()
+    hit = load.check_environment(moving, *tcp_frame(data, 'left'))
+    assert hit.code == 'OBSTACLE_COLLISION' and hit.collision['kind'] == 'payload'
+    np.testing.assert_allclose(hit.collision['xyz_mm'], wall)
+    data.site('left_tcp').xpos[2] += .06
+    received = moving.release(data, 'left', {'right'})
+    assert received.payload.arm == 'right' and moving.payload.arm == 'left'
+    np.testing.assert_allclose(received.payload.points_at(data), load.points_at(data), atol=1e-12)
+    data.site('right_tcp').xpos[0] += .1
+    released = received.release(data, 'right', set())
+    assert released.payload is None and len(released.points) == len(original.points)
+    assert released.tree.query([.1, -.048, .118])[0] < 1e-9
+    assert released.tree.query([.048, 0., .058])[0] > .02
+    data.site('left_tcp').xpos[2] = .03
+    data.site('left_tcp').xmat = Rotation.from_euler('y', 90, degrees=True).as_matrix()
+    assert load.check_environment(moving, *tcp_frame(data, 'left')).code == 'TABLE_COLLISION'
+
+
+def test_uncertain_identity_never_carves_a_jaw_volume():
+    data = frames()
+    strip = surface()
+    # Separate objects at opposite faces, weak evidence, a narrow bridge to
+    # another object, or a broad fixture must not follow the wrist.
+    for cloud in (strip[abs(strip[:, 1]) > 6], strip[:10],
+                  np.vstack((strip, strip+[61.6, 0, 0])),
+                  np.vstack([strip+[x, 0, 0] for x in (0, 60, 120)])):
+        world = ObservedWorld(cloud)
+        assert world.pickup(data, 'left', 32.) is world
+        np.testing.assert_allclose(world.points*1000, cloud)
+
+
+def rotate_plan(yaw, z):
+    # Recorded agent-selected waypoints are test fixtures, not a planning rule.
+    def move(height, angle):
+        return dict(type='move_pose', target_xyz_mm=[-105, 65, height], target_rpy_deg=[0, 0, angle])
+    return dict(arm='left', finish='home', actions=[
+        dict(type='gripper', action='set', opening_mm=86), move(120, yaw), move(z, yaw),
+        dict(type='gripper', action='close'), move(80, yaw), move(80, yaw-90), move(z+5, yaw-90),
+        dict(type='gripper', action='open'), move(120, yaw-90)])
+
+
+def test_rotate_in_place_wrist_scan_geometry_then_contact_execution():
+    robot = OfflineRobot()
+    try:
+        robot.reset('gso_semantic_sorting')
+        mj.mj_step(robot.model, robot._live, nstep=250)
+        _, meta = robot.capture_observation(('head_overview', 'table_side'))
+        scan = analyze(robot, meta['frame_id'], (279, 196), scan='auto', arm='left')
+        assert scan.ok and len(scan.steps) == 3
+        fid = scan.inspection['frame_id']
+        views = robot.skill_views(fid, program=True, moving_arms=('left',))
+        start = robot.data
+        plans = [rotate_plan(y, h) for y, h in [(40, 43), (-40, 43), (35, 46), (-35, 46)]]
+
+        def compare(programs):
+            request = CompareProgramsRequest(frame_id=fid, programs=programs)
+            result = motion_program.run(robot, request, Event(), views, preview=True, refresh=lambda: views)
+            assert result.ok and not result.steps
+            return result.evaluations
+
+        rows = compare(plans)
+        assert all(row['ok'] and row['grasp']['payload']['mode'] == 'tracked' for row in rows), rows
+        # Restore the state just after the rotation. The released snapshot of
+        # the first candidate must not leak into the next branch.
+        lower = rotate_plan(40, 43)
+        lower['actions'][6]['target_xyz_mm'][2] = 35
+        good, blocked = compare([plans[0], lower])
+        assert good['ok'] and blocked['reused_prefix_steps'] == 6
+        assert blocked['code'] == 'TABLE_COLLISION' and blocked['collision']['kind'] == 'payload'
+        assert blocked['failed_index'] == 6
+        np.testing.assert_array_equal(robot.data.qpos, start.qpos)
+        req = ProgramRequest(frame_id=fid, **plans[0])
+        views = robot.skill_views(fid, program=True, moving_arm='left')
+        result = motion_program.run(robot, req, Event(), views, preview=False, refresh=lambda: views)
+        assert result.ok and result.arm_finish['left']['status'] == 'home_verified', result
+        assert result.steps[3]['contact']['bilateral'] and result.steps[7]['stage'] == 'open'
+        assert robot.skill_views(fid, program=True) is None
+        # Independent test oracle only; planning and execution receive no object pose.
+        end = robot.data
+        def rotation(d):
+            return Rotation.from_matrix(d.body('blue_mug').xmat.reshape(3, 3))
+        delta = rotation(end) * rotation(start).inv()
+        assert delta.as_euler('xyz', degrees=True)[2] == pytest.approx(-90, abs=2)
+        # The mesh origin is offset from the cylinder axis. Check the same
+        # material point on that axis, not the off-axis free joint's origin.
+        pivot = np.array(plans[0]['actions'][2]['target_xyz_mm'])/1000
+        offset = pivot - start.body('blue_mug').xpos
+        actual = end.body('blue_mug').xpos + delta.apply(offset)
+        np.testing.assert_allclose(actual[:2], pivot[:2], atol=.002)
+    finally:
+        robot.close()
