@@ -234,6 +234,12 @@ class ProgramLine(Linear):
     duration_s: Duration | None = None
 
 
+class ProgramPose(ProgramLine):
+    """An explicit 6-DOF target; omitted attitude is never interpreted as vertical."""
+    type: Literal['move_pose']
+    target_rpy_deg: Coordinates
+
+
 class ProgramArc(Arc):
     arm: Arm | None = None
     max_speed_mps: Speed = .25
@@ -283,7 +289,7 @@ class ProgramPlan(Model):
     # default once, before submission, for both comparison and execution.
     finish: Finish = 'hold'
     arm: Arm | None = None
-    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ContactStroke | ProgramGrip | ProgramGuard,
+    actions: list[Annotated[ProgramArc | ProgramLine | ProgramPose | Spline | ContactStroke | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
     @model_validator(mode='after')

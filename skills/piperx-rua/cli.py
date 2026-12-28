@@ -77,7 +77,7 @@ def request(argv=None):
     evaluate.add_argument('--opening', dest='opening_mm', type=float, required=True)
     evaluate.add_argument('--width', dest='expected_width_mm', type=float, help='optional clearance estimate (mm)')
     for name in ('preview', 'execute-program'):
-        program = commands.add_parser(name)
+        program = commands.add_parser(name, aliases=['check-program'] if name == 'preview' else [])
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
         program.add_argument('--finish', choices=['home', 'standby', 'retreat', 'hold'])
@@ -122,6 +122,8 @@ def request(argv=None):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args(argv)).items() if v is not None}
     cmd = args.pop('command')
+    if cmd == 'check-program':
+        cmd = 'preview'
     brief = args.pop('brief', False)
     uid = args.pop('receipt_id', None)
     recover = cmd == 'recover-comparison'

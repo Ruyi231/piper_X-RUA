@@ -441,6 +441,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     async def compare_programs(req: CompareProgramsRequest) -> ProgramResponse:
         return await api.state.control.command('compare_programs', req)
 
+    @api.post('/api/check_program')
     @api.post('/api/preview_trajectory')
     async def preview_trajectory(req: ProgramRequest) -> ProgramResponse:
         return await api.state.control.command('preview_trajectory', req)
