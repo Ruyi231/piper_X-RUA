@@ -1,6 +1,6 @@
-# 整案比较与单次提交
+# 整案预检与单次提交
 
-普通抓放和复杂任务走同一入口。抓取复用 [分析](perception.md) 返回帧和几何；[空爪接触](contact.md) 用当帧实测表面。Agent 自写 [完整程序](trajectory.md)，包括收尾。只预检不执行时到选案为止。Python 与 CLI 二选一，不重复发包。
+`compare-programs` 是整案几何预检接口，**一套完整程序即可**。Agent 根据本轮 [观测](perception.md)、双臂状态与任务写 [动作](trajectory.md) 和收尾。多案仅用于有必要的对比，没有固定组合、次序或数量要求。只预检不执行时止于回执。Python 与 CLI 二选一。
 
 ## 收尾与验收
 
@@ -19,16 +19,15 @@ import rua
 
 # 完整任务；双臂也可逐动作给 arm。
 plan = rua.plan(actions, arm=arm, finish='home')
-programs = [plan]  # 可并列其他手写整案，不拆分前后段
+programs = [plan]
 rid = rua.new_id()  # 发包前保留；改案换新 ID
 batch = rua.Batch(frame_id, programs)
-allow_detour = False  # 仅获准改变交接撤离路径时可改为 True
-r = batch.compare(receipt_id=rid, repair_retreat=allow_detour)
+r = batch.compare(receipt_id=rid)
 ```
 
 `rua.check_program(frame_id, plan)` 等价 `rua.preview(frame_id, **plan)`，只预览；仅需比较时可用 `rua.compare(frame_id, programs)`。预览、夹姿评估、比较本身都不执行。
 
-## 读回执，再由 Agent 选案
+## 核对原案与执行权限
 
 1. 顶层 `ok=true` 只表示比较完成。必须 `code=OK`、`preflight=geometry`、`executed=false`，`evaluations` 与输入数量、顺序一致。原案只认 `passed_indices` 中且对应行 `index` 一致、`ok=true`、`code=OK` 的项，索引从 0 起。不把 `repaired_indices` 当原案通过。
 2. 几何预检不预测夹稳、接手或触碰，`contacts=[]` 正常；按计划核对 `runtime_checks` 中的 `grasp` / `transfer` / `contact`。按可见支撑、负载净空、路径、`min_joint_margin_deg`、`joint_travel_rad` 与任务终态选案，不默认第一组或最快组。`duration_s` 不含闭爪与等待。物理诊断不能用作控制依据。
@@ -36,26 +35,20 @@ r = batch.compare(receipt_id=rid, repair_retreat=allow_detour)
 4. 仅当实动授权明确、帧与控制权仍有效、空闲、未急停且 `motion_enabled=true`，由 Agent 指定已核对的原案索引 `choice`，**只调用一次** `result = batch.submit(choice, authorized=True)`。参数仅表明已核实授权，不授予权限。`Batch` 使用本批原始帧、默认臂、动作、姿态和 `finish` 的副本；改案要另建批次重新预检。提交前即消耗整批，不能换组重试。
 5. `execute-program` 实动失败、超时或结果不明立即停止，不重发、不回位、不解锁。成功后重新 `look` 看图核对物品和终态，程序 OK 不等于任务成功。
 
-## 先设计差异，再比较整条路径
+## 输入与反馈
 
-- Agent 从当前帧的可见支撑、对夹宽度、净空和末端目标反推方案。未指定部位时**没有部位偏好**，主动比较不同夹持点、方向、高度；[交接](bimanual.md) 时联合改变交出点、接手点、交接姿态，获准时也可换起手臂。不得按任务名、物品名预设动作或复制示例。
-- 固定用户指定的目标、部位、手臂、姿态、路径、交接方式和终态。只变更未限定的自由度；每组都写全获准的动作，不能把前后段拆成不同方案。证据只够一组就只验一组，不凑数。
-- `compare-programs --frame-id ID --programs JSON [--brief]`，`JSON` 可替换为 `-` 从标准输入读取。一次传 1–4 组，数组每项为 `{arm?, actions, finish?, hold_reason?}`，与 `execute-program` 规则相同。组内默认 `arm` 为 `left` 或 `right`，逐动作可覆盖；省略默认臂时逐项必填。只在外层传一次帧 ID。各组从同一关节读数和 RGB-D 观测独立做整条路径的几何预检，不串接、不实动、不自动选案。
+- `compare-programs --frame-id ID --programs JSON [--brief]`，`-` 从 stdin 读 JSON。数组容量 1–4，每项 `{arm?, actions, finish?, hold_reason?}` 是一套完整程序。各项从同一初态独立预检，不串接、不实动、不自动选案。
+- `duplicate_of` 表示重复整案，`similar_pickup_to` 只表示起手夹姿相近，不说明路径相同或夹姿有错。`reused_prefix_steps` 是同批复用的预检步数，不是实动。
+- 定位冲突看失败行的 `collision.kind`、`parts` 和 `xyz_mm`（如有）。`clearance_mm` 为有符号间隙，负值表示重叠；`kind=tcp` 时是相对 TCP 下限的余量。TCP 间距充足也可能有连杆碰撞。`normal_0_to_1` 是接触法向，不是可行路径。按 [诊断](recovery.md) 自主改案。
 
-`duplicate_of` 是整案重复，不算新尝试；`similar_pickup_to` 表示同臂起手位置差 ≤4 mm、姿态差 ≤5° 且夹宽差 ≤3 mm。同一夹姿失败时优先改变未限定的夹持部位或方向；若仅撤离段几何受阻，则保留此前缀。`reused_prefix_steps` 是离线检查点复用数，不是实动步数。
+## 仅限空中交接的可选工具
 
-## 交接前跨臂碰撞
+`replan` 标记交接前冲突阶段和相关手臂，`focus` 仅供参考，不要求按提示改案。`rua.with_standby(plan, move)` 仅给同物交接程序前置一条 Agent 指定的接收臂运动，返回副本，不选位置、不发送。普通任务无需模拟交接；按 [动作字段](trajectory.md) 写获准动作即可。
 
-接收臂占道时首轮就加入显式避让候选。Python `staged = rua.with_standby(plan, move)` 仅复制整案并前置一条 Agent 指定接收臂的 `move_pose`、`move_linear`、`move_arc` 或 `move_spline` 动作（显式写姿态）；不选位置、不发送。将 `staged` 本身放入 `programs`；有待机动作就修改原动作，不重复添加。
-
-`SELF_COLLISION` 先看 `replan.phase`、`blocking_arm` 和 `collision.parts`，优先于 `similar_pickup_to`。`plan_standby/revise_standby`：获准时新增或修正接收臂避让。`meeting_pose_and_entry`：连杆冲突，联合调整交接位置、腕姿和接手进场绕行点，保持同一负载的两夹持点相对关系。`entry_and_grip_clearance`：查指杆、掌部或 TCP 净空，调整接近方向和夹持截面。提示不是通过证据；改后重验整案，仅限 recovery.md 允许的轮次。
-
-## 松爪后撤离受阻
-
-空中交接且允许撤离绕行时，可给 `compare-programs` 加 `--repair-retreat`。已指定严格直线、路线、时序或不允许绕行时禁用。它只做离线搜索，不额外移动、不改变夹持分工，不放宽限位。仅计划明确接手、松爪后的交出臂直线撤离可替换成样条，终点、终姿、速度上限不变。保留所有前后动作，重新验证后续搬运与释放。
+空中交接且允许撤离绕行时，可给 `compare-programs` 加 `--repair-retreat`（SDK：`batch.compare(receipt_id=rid, repair_retreat=True)`）。已指定严格直线、路线、时序或不允许绕行时禁用。它只做离线搜索，不额外移动、不改变夹持分工，不放宽限位。仅计划明确接手、松爪后的交出臂直线撤离可替换成样条，终点、终姿、速度上限不变。保留所有前后动作，重新验证后续搬运与释放。
 
 - 原方案仍看 `passed_indices`。原案失败时，独立看 `repaired_indices` 和对应的 `repair.ok`，**不得执行被拒的原直线**。核对 `repair.action_index` 与 `failed_index` 一致，指向接手、松爪后的交出臂撤离；`runtime_checks` 含 `transfer`，`repair.replacement.type=move_spline`。核对 `receive_from`、松爪顺序、中间航点、终点、终姿、`exit_direction`、速度和 `duration_s`。仅在授权内由 Agent 决定是否用 `repair.replacement` 替换该一项，作为新候选重新比较整案；不执行原拒绝索引或直接提交修复回执。
-- `collision.kind=observed` 时按 `parts` 和 `xyz_mm` 找可见障碍点；其余 `collision.parts` 和 `clearance_mm` 指失败采样点的部件与有符号间隙，负值表示重叠；`kind=tcp` 时是距 TCP 安全下限的余量。`normal_0_to_1` 是接触法向，不能当作无碰撞路径。`repair.ok=false` 只说明本次有界搜索未通过。
+- `repair.ok=false` 只说明本次有界搜索未通过。
 
 ## PowerShell 等价入口
 

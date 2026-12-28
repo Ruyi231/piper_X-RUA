@@ -66,11 +66,11 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 默认流程：Agent 指定 6DOF 抓姿与完整路径
 
-普通的「把物品放进盒子」也走这条路径。Agent 看图确定物体、夹持部位和操作臂，按实测截面写预开度、接近方向、抓取与释放姿态、避障、撤离和 `finish`。`move_pose` 强制填写 XYZ 和 RPY，底层做插值、IK、安全检查与反馈控制。不能通过就报告失败，不换臂、换部位或改回竖直抓取。禁止转交自动抓放接口或在失败后回退。
+普通的「把物品放进盒子」也走这条路径。Agent 看图确定物体、夹持部位和操作臂，按实测截面写预开度、接近方向、抓取与释放姿态、避障、撤离和 `finish`。`move_pose` 强制填写 XYZ 和 RPY，底层做插值、IK、安全检查与反馈控制。离线几何拒绝时，Agent 按反馈自主调整授权内未限定的部分并重验整案，无需重复请示。用户指定的手臂、部位、姿态和路径不能改；权限不明或实动失败即停，不回退到自动抓放。
 
-抓放、交接：复用本轮照片或 `look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、预张开量与航点 → 按需批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 自选通过的原案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+抓放、交接：复用本轮照片或 `look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、预张开量与航点 → 按需批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧预检整案（一案即可）](skills/piperx-rua/references/compare.md) → Agent 自选通过的原案，一次 `execute-program` → 新 `look` 验收。示例见 [动作字段](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
-[交接前](skills/piperx-rua/references/bimanual.md)先检查接收臂是否占道。Agent 可用 `rua.with_standby` 把自己选的避让动作加入候选；CLI 和 SDK 在交接前跨臂碰撞时附带 `replan` 建议，不自动移动，也不改变后端判定。交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预检通过的替代方案；按 [选案规程](skills/piperx-rua/references/compare.md) 审核、替换后作为新整案重新比较。几何比较仅在同批复用已验证前缀，实动前仍从起点完整预检。
+双臂均获准时，由 Agent 根据通道决定是否让空臂配合，直接在同一程序中指定动作所属臂，避让不等于交接。仅在[同物交接](skills/piperx-rua/references/bimanual.md)中可选用 `rua.with_standby` 前置接收臂动作；CLI 和 SDK 在交接前跨臂碰撞时附带 `replan` 建议，不自动移动，也不改变后端判定。交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预检通过的替代方案；按 [预检规程](skills/piperx-rua/references/compare.md) 审核、替换后作为新整案重新比较。几何比较仅在同批复用已验证前缀，实动前仍从起点完整预检。
 
 **夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。旧 `sequence` 仍需显式 `assert_grasp`。
 
@@ -80,13 +80,13 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 `analyze-region --frame-id $id --target $u $v --brief` 默认不动、不建议抓姿。可选 `--suggest-grasps` 返回最多 8 个同帧几何候选 `geometry.grasp_suggestions`，不选臂、不自动执行、不证明可达，Agent 可全部不用。只有获准近拍才加 `--scan auto --arm left`（或获准的 `right`，两臂均获准才用 `auto`）。先看固定视图，证据不足才做一次双视点近拍并回位。复用返回的 `frame_id` 和 `geometry`，不再拍新照。腕部与头侧深度一致但物体归属冲突时，`visible_patch` 只提供局部测量，不等于完整物品或允许抓取。`EMPTY_SELECTION` 只表示高度过滤为空，可在原帧调整。
 
-- **离线改案**：CLI 对轨迹和抓姿的 JSON 数值字段兼容 PowerShell 5.1 产生的数字字符串，复用严格 API 模型整组预检。仅只读评估或预览的本地参数错误（`failure_phase=local_validation` 且 `sent=false`）、几何拒绝和离线夹持失败可按[诊断规则](skills/piperx-rua/references/recovery.md)修正，合计最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
+- **离线改案**：CLI 对轨迹和抓姿的 JSON 数值字段兼容 PowerShell 5.1 产生的数字字符串，复用严格 API 模型整组预检。仅只读评估、预览或整案预检的本地参数错误（`failure_phase=local_validation` 且 `sent=false`）和几何拒绝可按[诊断规则](skills/piperx-rua/references/recovery.md)修正，合计最多三轮。真实运动请求失败不自动重发。摘要 `last_stage` 是最后进入的实动，`failed_stage` 才是具体失败环节。
 - **关节路径**：`sim/trajectory_planner.py` 用 Mink 解算离散点，对 SciPy 三次样条检查各轴导数根与端点。只有过冲的轴换用保形 PCHIP；不裁剪关节或放宽限位。中点末端误差超限时，沿原始笛卡尔曲线插入 IK 点并重新检查（每段最多三次）。真实越界、IK 无解或碰撞仍拒绝。`failed_waypoint_idx` 从 0 起算，弧线包含自动生成的过渡点。
 - **运动时长**：`sim/path_timing.py` 借鉴 TOPP-RA 的前后向可达性思路，按局部曲率及速度、加速度分配时间，不是完整的 TOPP-RA 优化器。`duration_s` 是最短时长，不保证准时到达。Ruckig 社区版的中间航点模式依赖云端，项目未启用它；用 SciPy 在本地平滑统一时间进度，不改原关节路径。必要时延长时间并复核，不满足则返回 `TRAJECTORY_LIMIT`。
 - **约束范围**：每段从静止到静止，按 2 ms 对六轴位置指令做差分（速度 ≤3 rad/s、加速度 ≤24 rad/s²、Jerk ≤1200 rad/s³）；同步预张开每指 ≤0.53 m/s。TCP 速度及旋转按参考路径采样估算。它们是仿真规划参数，不是厂商额定值、连续时间 Jerk 保证或实际负载下的测量值。点动、独立夹爪和急停不走这套时钟。
 - **左右臂交替**：每个动作可独立指定 `arm`，混合程序在同一个机器人 FK 副本上逐段检查。Agent 明确规划避让、交接点、接手与释放，不能同时移动两臂。见[双臂规则](skills/piperx-rua/references/bimanual.md)。
 - **运动程序不解析物体名称或操作意图**。进入 `sim/motion_program.py`，不经过自动分割、选臂或落点搜索。SDK 负责整组离线 IK、关节与碰撞检查、定时插值、稳定接触和滑落保护。`move_spline` 内部平滑经过中间航点，独立动作仍需伺服到位，夹持和释放有必要的物理等待。
-- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：只测量露出部分，确认指尖高于杯沿，先沿直线提离，再用多航点绕开另一臂；杯子不应被一起搬走。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型；几何预检通过不保证抓对物体或最终落入容器。用新图核对容器与物品。
+- 例如[取出杯中物品（初始、提离、释放）](docs/cameras/program_extraction.jpg)：该测试用露出面规划提离和搬运，不是通用抓取路线。SDK 不会用“整杯搬运”替代，也不能凭接触判断是否抓对。可见点不是完整物体模型；几何预检通过不保证抓对物体或最终落入容器。用新图核对容器与物品。
 - `tests/test_program.py` 在隔离的真实接触仿真中覆盖上述取出、主动绕障、失败不动、CLI、帧失效和急停；`python -m tests.benchmark --program --scene gso_semantic_sorting` 测并发四路视频与程序调度。
 
 ### 旧版自动抓放：仅保留 HTTP 兼容与隔离复测

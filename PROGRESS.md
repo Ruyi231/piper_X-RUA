@@ -1,5 +1,7 @@
 # 项目进度
 ## 当前阶段
+### 2026-12-28 · Agent 自主规划与单案纠错
+- `8341bd3`：预检摘要保留净空点、IK 残差和触限关节。Skill 与入口不再规定多案、待机顺序、进场方向或固定预抓高度；仅授权内离线改案，整案通过后一次提交，实动失败即停。隔离 GSO 黄罐旋转 90° 测试中，第 6 项跨臂碰撞，调用方同帧新增空臂配合后单案通过，两轮预检均未实动。9 个相关测试文件 **128 通过**（140.44 s），入口与避让复测 4 通过，技能双副本校验、95 个链接及 7 段示例语法通过。未动用户服务，未实测外部模型决策。
 ### 2026-12-28 · RGB-D 负载与静态障碍分离
 - `c980149`：原四案第 7 步被旧杯沿拦截。仅分离双侧证据充分的 RGB-D 连通表面，逐点检查负载、桌面、环境与两臂；交接换系，歧义保留静态点。最终松爪后重新采集双视角深度，按原轨迹复查撤离，不改案、不重发。隔离近拍 4/4 案可行，首案接触仿真顺时针约 90°、轴偏移 <2 mm 并回 Home。全量 **461 通过，780.18 s**（`.tmp/payload-full01.log`）；隔离 HTTP 比较+旋转，复查 356 ms，四路 640×480 最低 13.5 Hz、峰值 515 MiB、服务 C 盘写入审计通过（`.tmp/payload-bench01.log`）。未动用户服务，需重启后端加载；未验证指定独显或真机。
 ### 2026-12-28 · 任务回程与逐臂实测验收
@@ -94,10 +96,8 @@
 - `sim/grasp_planner.py`、`sim/skill_executor.py`、`sim/placement_check.py`：按支撑面修正抓放高度，检查指垫和指杆净空，抬升越过盒沿；头图复核改查原支撑面是否露出。`shared/schemas.py`、`contracts/api_contract.md`、`skills/piperx-rua/SKILL.md`、`README.md`：区分 `SEGMENTATION_FAILED`、`GRIPPER_CLEARANCE`、`INVALID_DESTINATION`。仅适用可见低平面，不保证贴墙、堆叠、遮挡下成功。
 - `tests/test_container_perception.py`：6/12/20 mm 支撑面、低净空、无效选点和真实 CLI/HTTP。独立服务先入盒，再移开右臂拍照，一次 `tidy-item` 取黄罐放到木盒右侧，8.00 s，估计夹宽 35.58 mm、盒沿 52 mm、原支撑面露出率 91.5%，验收通过；[前后图](docs/cameras/container_extract.jpg)。未操作用户实例。
 - `python -m tests.benchmark --tidy`（GSO 加 `--scene gso_semantic_sorting`），四路 640×480、5×2 s：GSO 入盒均值 14.4–14.5 Hz、最低 13.5 Hz；经典均值 14.1–14.2 Hz、最低 14 Hz。服务 Python C 盘写入审计通过，未单独验证 MX350。
-## 2026-12-24 · 单次整理 tidy-item（旧流程）
-- `skills/piperx-rua/`、`backend/app.py`、`shared/schemas.py`、`contracts/api_contract.md`、`README.md`：默认 `observe --grid` 读头图 → `tidy-item --frame-id $id --target $u $v --destination $du $dv` → 查看 `verification.head_path`。一个 `POST /api/tidy_item` 完成一件，返回 `selected_arm`、各阶段耗时、验收证据。不使用场景物体名称、预置物体坐标或真值标签定位。
-- `sim/skill_executor.py`、`sim/trajectory_planner.py`、`sim/mujoco_backend.py`：复现左臂搬黄罐与右夹爪底座相撞；自动模式整组预检含空闲臂让路和恢复，指定臂不动另一臂。同步调爪与接近，预抓点不断速，保留夹持、释放与安全停顿。实时监测同物双指接触及闭爪宽度。`sim/placement_check.py`：比较前后头图 RGB-D，查原处清空和目标附近新增物品；遮挡可拒绝，不保证任意动态负载避障、容器边界或落稳。失败不重发。
-- `tests/test_tidy.py`、`tests/test_placement_check.py`：真实 CLI/HTTP 独立仿真，先右臂抓杯把 8.88 s，后左臂放黄罐到已有杯子的盒内并双臂回位 12.39 s（夹宽 33.31 mm）；每件只有一次运动请求，急停 10.11 ms。实拍 `docs/cameras/tidy_item.jpg`。测试用图像选点代替外部 VLM，上述耗时不包含模型看图和思考。
+## 2026-12-24 · 单次整理（历史，现仅 HTTP 兼容）
+- 旧 `/api/tidy_item` 按像素自动规划，含空闲臂避让与恢复、接触和前后 RGB-D 核验，不保证物品身份及落稳，已从技能移除。`tests/test_tidy.py`、`tests/test_placement_check.py` 隔离验证右臂抓杯把 8.88 s、左臂放黄罐入盒并回位 12.39 s（夹宽 33.31 mm），每件一次运动请求，急停 10.11 ms；不含 VLM 思考。图 `docs/cameras/tidy_item.jpg`。
 - `tests/benchmark.py --tidy`（`python -m tests.benchmark --tidy`，GSO 加 `--scene gso_semantic_sorting`）四路 640×480，5×2 s：积木 6.26 s，均值 14.2、最低 14 Hz；黄罐 13.35 s，均值 13.5、最低 11.5 Hz，峰值 387.6 MiB。两次服务 Python C 盘写入审计均通过。`frontend/panel.js`、`tests/check_panel.py`：node 语法、独立无头 Edge 两组 14 视口、整理进度与 ESC、原有按钮回归通过。未重启用户服务。
 ## 2026-12-24 · 任务级抓取规划与本地执行
 - `sim/perception.py`、`sim/grasp_planner.py`：头/侧同步深度融合，5 mm 体素分离，PCA、支撑带法向、杯沿拟合和外伸杯把估计，按指垫净空、关节余量、运动代价排名。命名模式只覆盖内置蓝绿杯、橙色积木到收纳盒；其他目标由 Agent 指定头图像素，遮挡或歧义可拒绝。`handle` 不回退抓杯身。不读取物体坐标定位。
