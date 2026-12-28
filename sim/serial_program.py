@@ -15,8 +15,6 @@ from .rollout_cache import PrefixCache
 class _Rollout(MuJoCoBimanualBackend):
     """Share immutable model/filters only. No live thread, sensors or state writes."""
 
-    diagnostic_rollout = True
-
     def __init__(self, source, initial):
         self.model, self.scene = initial.model, source.scene
         self._allowed, self._targets, self._pads = source._allowed, source._targets, source._pads
@@ -33,11 +31,14 @@ class _Rollout(MuJoCoBimanualBackend):
     def policy(self, arm, pads, protect):
         return self.program_contacts(arm, pads)
 
-    def sweep(self, d, command, fingers, other, expected, guard, cancel):
+    def sweep(self, d, command, fingers, other, expected, guard, cancel, minimum=None):
+        # The diagnostic steps one action at a time; only its PD loop can
+        # determine where a movable load stops the fingers.
+        if command.action == 'close':
+            return None
         target = np.array([command.target_mm, -command.target_mm])/2000
         return self.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other,
-                               self.program_contacts(command.arm, command.action in ('close', 'open')),
-                               expected_width=expected)
+                               self.program_contacts(command.arm, command.action == 'open'))
 
     def path_policy(self, arm, policy):
         # A frozen load cannot follow the gripper in FK. Check it at every PD tick below.

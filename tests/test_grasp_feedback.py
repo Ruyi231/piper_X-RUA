@@ -29,7 +29,7 @@ def test_pad_band_and_shoulder_are_checked_in_the_gripper_frame():
     assert closing_risk(band[:17], grasp) == 'uncertain_width'
 
 
-def test_measured_close_cannot_push_with_a_shank_or_close_to_zero():
+def test_adaptive_close_cannot_push_with_a_shank_or_cross_explicit_floor():
     robot = OfflineRobot()
     try:
         req = GripperRequest(arm='left', action='close')
@@ -38,11 +38,11 @@ def test_measured_close_cannot_push_with_a_shank_or_close_to_zero():
         d.joint('object').qpos[:3] = (d.geom('left_shank1').xpos + d.geom('left_shank2').xpos)/2
         mj.mj_forward(robot.model, d)
         before = d.qpos.copy()
-        result = robot.gripper(req, Event(), expected_width=40.)
+        result = robot.gripper(req, Event(), require_load=True, minimum_mm=28.)
         assert result.code == 'OBSTACLE_COLLISION' and 'shank' in result.message
         np.testing.assert_array_equal(before, d.qpos)
         robot.reset('single_pick_place')
-        result = robot.gripper(req, Event(), expected_width=40.)
+        result = robot.gripper(req, Event(), require_load=True, minimum_mm=28.)
         assert result.code == 'GRASP_FAILED' and robot.state().left.jaw_mm >= 27.9
     finally:
         robot.close()
@@ -65,6 +65,7 @@ def test_auto_inspect_and_single_close_can_into_box(tmp_path):
         print('measured close', close, 'duration', receipt['duration_s'])
         assert report['bilateral'] and min(report['pad_normal_n']) > .25
         assert report['shank_normal_n'] == 0 and report['peak_penetration_mm'] < 1.
-        assert 0 < report['stop_mm'] <= close['jaw_mm'] <= report['expected_mm']+2
+        assert report['outcome'] == 'stable_contact' and report['stop_mm'] == 0.
+        assert 0 < close['jaw_mm'] <= report['expected_mm']+2
         objects = http.get('/api/state').json()['objects']
         assert {o['id'] for o in objects if o['released_in_box']} == {'cocoa'}

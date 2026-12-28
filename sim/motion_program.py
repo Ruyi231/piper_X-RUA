@@ -96,7 +96,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 holds.add(arm)
             elif name == 'open':
                 holds.discard(arm)
-            error = robot.sweep(d, command, fingers, other, expected, guard, cancel)
+            error = robot.sweep(d, command, fingers, other, expected, guard, cancel,
+                                getattr(action, 'min_opening_mm', None))
             if error:
                 return None, i, error
         elif action.type == 'assert_grasp':
@@ -151,7 +152,8 @@ def _holding(robot: GripperFeedback, arm):
 
 def _execute(robot, live, prepared, cancel, result, *, on_step=None):
     # A live guard is armed only by observed contact, never a predicted grasp.
-    guarded = {arm: Hold(arm) for arm in ('left', 'right') if _holding(robot, arm)}
+    guarded = {arm: Hold(arm, reading.opening_mm) for arm in ('left', 'right')
+               if (reading := robot.read_jaw(arm)).supports()}
     previous = None
     offset = len(result.steps)
     for i, item in enumerate(prepared):
@@ -176,20 +178,24 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         if command is None:
             status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹持', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
-            feedback = {} if item.expected_width is not None else None
-            status = robot.gripper(command, cancel, allowed=policy, expected_width=item.expected_width,
-                                   feedback=feedback, required_holds=required)
+            require_load = stage == 'close' and item.protect
+            feedback = {} if require_load else None
+            if feedback is not None and item.expected_width is not None:
+                feedback['expected_mm'] = round(float(item.expected_width), 3)
+            status = robot.gripper(command, cancel, allowed=policy, require_load=require_load,
+                                   minimum_mm=item.min_opening, feedback=feedback, required_holds=required,
+                                   prechecked=item.protect)
             if feedback:
                 timing['contact'] = feedback
             reading = robot.read_jaw(arm)
             timing['jaw_mm'] = round(reading.opening_mm, 2)
             if status.ok and command.action == 'close':
-                hold = Hold(arm, item.expected_width, item.min_opening)
+                hold = Hold(arm, reading.opening_mm, item.min_opening)
                 if item.min_opening is not None:
                     timing['min_opening_mm'] = item.min_opening
                 if hold.valid(reading):
                     guarded[arm] = hold
-                elif item.expected_width is not None:
+                elif require_load:
                     status = reject('双指接触或夹持开度不符合要求，停止搬运', 'GRASP_FAILED')
             elif status.ok:
                 guarded.pop(arm, None)

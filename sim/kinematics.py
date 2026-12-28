@@ -11,7 +11,6 @@ from scipy.spatial import cKDTree
 from shared.feedback import GripperFeedback
 from . import perception
 from .ik_solver import arm_slice
-from .jaw_feedback import minimum_gap
 from .safety import contact_error, neighbor_pairs, reject, unsafe
 from .scene_builder import ARMS, MODEL, OUT
 
@@ -149,9 +148,9 @@ class Kinematics:
             contact = (tcp.xpos.copy(), axes, np.array([.015+lift_x, width/2000+.003, .025]))
         return self.world.guard(self.model, arm, contact)
 
-    def sweep(self, d, req, fingers, other, expected, guard, cancel):
+    def sweep(self, d, req, fingers, other, expected, guard, cancel, minimum=None):
         start = d.qpos[fingers].copy()
-        gap = req.target_mm if expected is None else minimum_gap(expected)
+        gap = (minimum or 0.) if req.action == 'close' else req.target_mm
         if expected is not None and (start[0]-start[1])*1000 < expected+2:
             return reject('预张开度不足', 'GRIPPER_CLEARANCE')
         target = np.array([gap, -gap])/2000

@@ -49,8 +49,10 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         fid = meta['frame_id']
         views = robot.skill_views(fid, program=True, moving_arms=('left',))
         original = robot.data
-        # A visually admissible yet unstable close, a later collision, and a complete transfer.
-        actions = [approach([-59, 66, 28], 50, 44, 19), handover(45), handover(35)]
+        # A visually admissible pinch blocked by an explicit minimum, a
+        # later collision and a complete transfer. Width alone is advisory.
+        actions = [approach([-59, 66, 28], 50, 44, 24), handover(45), handover(35)]
+        actions[0][4]['min_opening_mm'] = 24
         req = CompareProgramsRequest(preflight='physics', frame_id=fid, programs=[dict(actions=a) for a in actions])
         def refresh():
             return robot.skill_views(fid, program=True)
@@ -62,6 +64,7 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         assert [r['index'] for r in batch.evaluations] == [0, 1, 2]
         assert failed['code'] == 'GRASP_FAILED' and failed['failed_stage'] == 'close' and failed['failed_index'] == 4
         assert failed['grasp']['visible_samples'] and not failed['contacts'][0]['stable']
+        assert failed['contacts'][0]['outcome'] == 'minimum_reached'
         assert blocked['code'] == 'SELF_COLLISION' and blocked['failed_arm'] == 'right' and blocked['collision']
         assert passed['ok'] and passed['duration_s'] > 0
         assert passed['reused_prefix_steps'] == 8 and passed['similar_pickup_to'] == 1

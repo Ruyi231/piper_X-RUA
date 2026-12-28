@@ -232,7 +232,7 @@ def test_program_no_contact_stops_before_transfer():
         # Pretend a scan overestimates height. A visible surface is not proof of a grasp.
         from shared.schemas import GripperRequest
         status = robot.gripper(GripperRequest(arm='left', action='close'), Event(),
-                               allowed=robot.program_contacts('left', True), expected_width=35)
+                               allowed=robot.program_contacts('left', True), require_load=True)
         assert status.code == 'GRASP_FAILED'
     finally:
         robot.close()

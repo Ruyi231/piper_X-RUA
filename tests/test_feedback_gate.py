@@ -29,6 +29,9 @@ class SensorsOnly:
         self.jaws = dict.fromkeys(('left', 'right'), JawReading(100., False))
         self.calls = []
 
+    def live_policy(self, arm, pads, partner_loaded):
+        return None
+
     def read_jaw(self, arm):
         return self.jaws[arm]
 
@@ -43,7 +46,7 @@ class SensorsOnly:
 
 def stage(side, action, **kw):
     command = GripperRequest(arm=side, action=action)
-    return Stage(side, action, np.zeros(6), command, expected_width=40. if action == 'close' else None, **kw)
+    return Stage(side, action, np.zeros(6), command, protect=True, **kw)
 
 
 def test_unconfirmed_receive_never_releases_and_gap_stops_suffix():
