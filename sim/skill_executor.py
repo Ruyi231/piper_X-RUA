@@ -10,6 +10,7 @@ from shared.schemas import (Arc, Grip, Guard, Linear, NamedPickRequest,
 from . import active_perception, frame_guard, grasp_planner, legacy_targets, perception, placement_planner, trajectory_planner
 from .ik_solver import ArmIK, arm_slice, pose
 from .safety import reject
+from .kinematics import Kinematics
 from .motion_program import Approach, Stage, _execute, _failure, _holding, _prepare
 
 
@@ -55,7 +56,7 @@ def _actions(req, grasp, drop):
 
 def _rank(robot, data, req, options, cancel):
     """Cheap endpoint pass before the costlier whole-path collision checks."""
-    solver = ArmIK(data.model, req.arm, data.model.key(robot.scene).qpos)
+    solver = ArmIK(data.model, req.arm, robot.home)
     q = data.qpos[solver.joints]
     valid = []
     poses = {}
@@ -95,12 +96,11 @@ def _reposition(robot, d, arm, xyz, angles, name, cancel, protect):
     # Both endpoints of an empty-arm yield are already above the workpiece
     # envelope. Avoid an extra up/down excursion, but still check every knot.
     points = [Waypoint(xyz_mm=xyz, rpy_deg=angles)]
-    policy = robot.program_contacts(arm, False) if protect else robot._allowed
-    plan = trajectory_planner.plan(d, arm, points, d.model.key(robot.scene).qpos,
-                                   policy, cancel, arc=True, cruise=True)
+    plan = trajectory_planner.plan(d, arm, points, robot.home, robot.allowed, cancel,
+                                   arc=True, cruise=True, guard=robot.guard(arm))
     if not plan.report.ok:
         return None, plan.report
-    step = Stage(arm, name, q0, plan, policy)
+    step = Stage(arm, name, q0, plan, protect=protect)
     d.qpos[joints] = plan.controls[-1]
     mj.mj_fwdPosition(d.model, d)
     return step, None
@@ -114,12 +114,11 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect
         start = pose(initial, arm)[0]*1000
         return np.linalg.norm(start-candidates[0].xyz) + .5*np.linalg.norm(start-drop)
     arms.sort(key=cost)
-    if any(robot._grasp_contact(initial, arm) for arm in ('left', 'right')):
+    if robot.loaded:
         return None, None, None, None, reject('夹爪已有负载，禁止整理', 'BUSY')
     failure = reject('没有可达的候选夹持姿态', 'IK_UNREACHABLE')
     failed = failed_arm = failed_stage = None
     for arm in arms:
-        robot.skill_progress = SkillProgress(arm=arm, stage='planning', index=0, count=0)
         other = 'right' if arm == 'left' else 'left'
         partner, rot = pose(initial, other)
         options = _rank(robot, initial, req.model_copy(update={'arm': arm}),
@@ -231,19 +230,39 @@ def _visual_plan(req, views, fused=None):
     return options, target, placement
 
 
+def _clearance_variants(grasp, views, placement, req):
+    """Try either side of the pad centre without changing yaw, part or closing width."""
+    yield grasp
+    if grasp is None:
+        return
+    cloud = perception.grasp_cloud(views)
+    for dx in (1., -1., 2., -2.):
+        adjusted = copy(grasp)
+        adjusted.xyz = grasp.xyz + grasp.rotation.apply([dx, 0., 0.])
+        try:
+            perception.evaluate_grasp(views, adjusted.xyz, grasp.rotation, min(100., grasp.width+22), grasp.width,
+                                      cloud=cloud)
+        except perception.VisionError:
+            continue
+        if placement is not None:
+            adjusted.release_min = placement.release_height(adjusted, req.keep_upright)
+        yield adjusted
+
+
 def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
     if result is None:
         result = SkillResult()
     arm = req.arm
-    initial = robot.data
+    if not isinstance(req, SequenceRequest) and not views:
+        return None, _failure(result, reject('照片已被替换或复位，请重新拍照', 'STALE_FRAME'))
+    context = Kinematics(robot, views)
+    initial = context.initial
     drop = None
     if cancel.is_set():
         raise InterruptedError
     if isinstance(req, SequenceRequest):
         options = [None]
     else:
-        if not views:
-            return None, _failure(result, reject('照片已被替换或复位，请重新拍照', 'STALE_FRAME'))
         if arm != 'auto' and _holding(robot, arm):
             return None, _failure(result, reject('夹爪已有负载，禁止自动张爪', 'BUSY'))
         options, target, placement = _visual_plan(req, views, fused)
@@ -252,7 +271,7 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
         drop = placement.xyz if placement else None
         if isinstance(req, TidyRequest):
             arm, grasp, prepared, index, error = _tidy_plan(
-                robot, initial, req, options, drop, cancel, result=result, protect=req.scan != 'off')
+                context, initial, req, options, drop, cancel, result=result, protect=True)
             if error:
                 return None, _failure(result, error, len(result.steps)+index if index is not None else None,
                                       arm=result.failed_arm, stage=result.failed_stage)
@@ -262,13 +281,19 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
                 return None, _failure(result, reject('整组运动超过 110 s', 'TRAJECTORY_LIMIT'))
             result.selected_arm = arm
         else:
-            options = _rank(robot, initial, req, options, cancel)
+            options = _rank(context, initial, req, options, cancel)
             if not options:
                 return None, _failure(result, reject('没有可达的候选夹持姿态', 'IK_UNREACHABLE'))
     if not isinstance(req, TidyRequest):
-        for grasp in options:
-            actions = _actions(req, grasp, drop) if grasp else req.actions
-            prepared, index, error = _prepare(robot, initial, arm, actions, cancel, grasp.width if grasp else None)
+        for proposed in options:
+            for grasp in _clearance_variants(proposed, views, placement if proposed else None, req):
+                actions = _actions(req, grasp, drop) if grasp else req.actions
+                prepared, index, error = _prepare(context, initial, arm, actions, cancel, grasp.width if grasp else None,
+                                                  protect=grasp is not None)
+                # Only the automatic skill may refine a near-edge optical fit.
+                if (prepared or error.code != 'OBSTACLE_COLLISION' or not error.collision or
+                        error.collision.get('kind') != 'observed' or getattr(actions[index], 'action', None) != 'close'):
+                    break
             if prepared:
                 break
         else:
@@ -331,8 +356,7 @@ def run(robot, req, cancel, views=None, preview=False, refresh=None, scan=None):
     arm = 'left' if req.arm == 'auto' else req.arm
     robot.skill_progress = SkillProgress(arm=arm, stage='planning', index=0, count=0)
     try:
-        with robot._lock:
-            live = robot._live
+        live = robot.motion_token()
         if not preview and isinstance(req, TidyRequest) and req.scan != 'off':
             if not refresh or not scan:
                 raise perception.VisionError('缺少观察回调', 'SENSOR_ERROR')

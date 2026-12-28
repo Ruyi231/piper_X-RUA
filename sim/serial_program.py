@@ -3,6 +3,8 @@ from copy import copy
 from dataclasses import dataclass, field
 from threading import Lock
 
+import numpy as np
+
 from shared.schemas import ProgramResult
 from .motion_program import _execute, _prepare
 from .mujoco_backend import MuJoCoBimanualBackend
@@ -13,10 +15,39 @@ from .rollout_cache import PrefixCache
 class _Rollout(MuJoCoBimanualBackend):
     """Share immutable model/filters only. No live thread, sensors or state writes."""
 
+    diagnostic_rollout = True
+
     def __init__(self, source, initial):
         self.model, self.scene = initial.model, source.scene
         self._allowed, self._targets, self._pads = source._allowed, source._targets, source._pads
         self._live, self._lock, self._motion = copy(initial), Lock(), None
+
+    @property
+    def home(self):
+        return self.model.key(self.scene).qpos
+
+    @staticmethod
+    def guard(arm, source=None, width=None):
+        return None
+
+    def policy(self, arm, pads, protect):
+        return self.program_contacts(arm, pads)
+
+    def sweep(self, d, command, fingers, other, expected, guard, cancel):
+        target = np.array([command.target_mm, -command.target_mm])/2000
+        return self.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other,
+                               self.program_contacts(command.arm, command.action in ('close', 'open')),
+                               expected_width=expected)
+
+    def path_policy(self, arm, policy):
+        # A frozen load cannot follow the gripper in FK. Check it at every PD tick below.
+        body = self._contact_body(self._live, arm)
+        if body is not None:
+            policy = policy.copy()
+            load = np.flatnonzero(self.model.geom_bodyid == body)
+            moving = [i for i, b in enumerate(self.model.geom_bodyid) if self.model.body(b).name.startswith(arm+'_')]
+            policy[np.ix_(moving, load)] = policy[np.ix_(load, moving)] = True
+        return policy
 
     def _submit(self, motion, duration, expected=None):
         self._motion = motion
@@ -35,6 +66,8 @@ class RolloutEvidence:
     cache: PrefixCache | None = None
     key: tuple = ()
     reused: int = 0
+    planned_receive: bool = False
+    metrics: dict = field(default_factory=dict)
     start_pose: tuple | None = None
     duration_s: float = 0.
     contacts: list[dict] = field(default_factory=list)
@@ -80,7 +113,7 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
             evidence.start_pose = (tcp*1000, rot, pose(origin, other)[0]*1000)
         steps, _, error = _prepare(sim, origin, arm, [action], cancel, protect=True, views=views,
                                    width=action.expected_width_mm if donor else None,
-                                   program=None if donor else result, rollout_payload=holds.get(arm))
+                                   program=None if donor else result, predicted_holds=holds)
         if error:
             return None, index, error
         step = steps[0]

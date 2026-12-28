@@ -69,6 +69,8 @@ def receipt(command, result):
                                         and not result.get('verification')):
         executed = False
     brief = dict(ok=ok, code=code, executed=executed)
+    if result.get('preflight'):
+        brief['preflight'] = result['preflight']
     if result.get('selected_arm'):
         brief['arm'] = result['selected_arm']
     if 'step_ms' in result:
@@ -88,7 +90,7 @@ def receipt(command, result):
         if command == 'compare-programs':
             brief['repaired_indices'] = [row['index'] for row in evaluations if row.get('repair', {}).get('ok')]
             fields = ('index', 'ok', 'code', 'message', 'duration_s', 'contacts', 'failed_index',
-                      'repair', 'collision',
+                      'repair', 'collision', 'preflight', 'runtime_checks', 'joint_travel_rad', 'min_joint_margin_deg',
                       'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase',
                       'reused_prefix_steps', 'duplicate_of', 'similar_pickup_to', 'pickup_arm')
             brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}

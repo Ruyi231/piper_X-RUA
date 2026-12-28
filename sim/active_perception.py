@@ -12,6 +12,7 @@ from scipy.spatial.transform import Rotation
 from shared.schemas import Arc, Linear, SkillProgress
 from . import frame_guard, grasp_planner, perception
 from .ik_solver import pose
+from .kinematics import Kinematics
 from .motion_program import _execute, _prepare
 from .perception import VisionError
 
@@ -106,8 +107,7 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
     if req.scan != 'off' and survey.reason:
         if not capture or not refresh:
             raise VisionError('缺少观察回调', 'SENSOR_ERROR')
-        with robot._lock:
-            live = robot._live
+        live = robot.motion_token()
         fused = inspect(robot, live, req, survey, views, refresh, capture, cancel, result)
         if fused is None:
             return result
@@ -151,15 +151,16 @@ def _poses(data, arm, survey):
                    clearance_mm=25)]
 
 
-def plan_inspection(robot, req, survey, cancel):
-    data = robot.data
+def plan_inspection(robot, req, survey, cancel, views):
+    context = Kinematics(robot, views)
+    data = context.initial
     arms = ['left', 'right'] if req.arm == 'auto' else [req.arm]
-    if any(robot._grasp_contact(data, a) for a in ('left', 'right')):
+    if context.loaded:
         raise VisionError('夹爪已有负载，不能主动观察', 'BUSY')
     arms.sort(key=lambda a: np.linalg.norm(pose(data, a)[0]*1000-survey.anchor))
     for arm in arms:
         for actions in _poses(data, arm, survey):
-            stages, _, error = _prepare(robot, data, arm, actions, cancel, protect=True)
+            stages, _, error = _prepare(context, data, arm, actions, cancel, protect=True)
             if stages:
                 for step, name in zip(stages, ('inspect', 'inspect', 'scan_return')):
                     step.name = name
@@ -183,7 +184,7 @@ def check_scene(before, latest, survey, destination):
 
 
 def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result):
-    stages = plan_inspection(robot, req, survey, cancel)
+    stages = plan_inspection(robot, req, survey, cancel, views)
     arm = stages[0].arm
     report = result.inspection
     report.update(arm=arm, views=[], motion_s=round(sum(s.command.report.duration_s for s in stages), 3))
@@ -238,8 +239,7 @@ def inspect_candidates(robot, req, views, refresh, capture, cancel, result):
         raise VisionError('请选择可见目标表面', 'SEGMENTATION_FAILED')
     if 'wrist_points_mm' in views[0][1]:
         raise VisionError('本帧已近拍，不能重复运动', 'STALE_FRAME')
-    with robot._lock:
-        live = robot._live
+    live = robot.motion_token()
     survey = Survey(uv, anchor, None, 'agent_requested')
     result.inspection = dict(mode='explicit', reason=survey.reason)
     samples = _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result)

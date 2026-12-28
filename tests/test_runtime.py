@@ -21,6 +21,8 @@ def test_shadow_rejects_every_motion_before_driver(tmp_path, monkeypatch):
         target = dict(frame_id='f', target_uv=[10, 20], arm='left')
         for route, body in [('step', MOVE), ('reset', {}), ('gripper', dict(arm='left', action='close')),
                             ('analyze_region', dict(target, scan='auto')),
+                            ('compare_programs', dict(frame_id='f', preflight='physics',
+                                                      programs=[dict(arm='left', actions=[dict(type='return_home')])])),
                             ('tidy_item', dict(target, destination_uv=[30, 40])),
                             ('execute_program', dict(arm='left', frame_id='f', actions=[dict(type='return_home')]))]:
             response = http.post('/api/'+route, json=body)

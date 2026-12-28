@@ -1,5 +1,5 @@
 """Regressions for pixel-based tasks. Object poses below are fixtures/oracles only."""
-from threading import Event, Lock
+from threading import Event
 from types import SimpleNamespace
 
 import mujoco as mj
@@ -70,7 +70,7 @@ def test_replan_only_before_motion(monkeypatch, unstable):
     monkeypatch.setattr(skill_executor, '_plan_once', plan)
     monkeypatch.setattr(skill_executor, '_execute', execute)
     updates = iter([frames(2, -1), frames() if unstable else frames(2, -1)])
-    robot = SimpleNamespace(_lock=Lock(), _live=object())
+    robot = SimpleNamespace(motion_token=object)
     result = skill_executor.run(robot, req, Event(), frames(), refresh=lambda: next(updates))
     assert calls == ['plan', 'plan'] + ([] if unstable else ['execute'])
     assert result.code == ('STALE_FRAME' if unstable else 'OK') and result.grasp['replans'] == 1

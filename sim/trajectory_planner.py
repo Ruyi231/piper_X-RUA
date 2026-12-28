@@ -138,7 +138,7 @@ def _bounded_spline(phase, path, solver):
 
 
 def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_speed_mps=.25,
-         arc=False, opening_mm=None, cruise=False):
+         arc=False, opening_mm=None, cruise=False, guard=None):
     """Only the caller's disposable MjData and a private QP workspace are mutated."""
     model = data.model
     start, rotation = pose(data, arm)
@@ -181,6 +181,8 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
             safe = allowed[pairs[:, 0], pairs[:, 1]]
             if not safe.all():
                 return contact_error(model, data, int(safe.argmin()))
+        if guard:
+            return guard(data)
 
     if error := collision():
         return fail(0, error)

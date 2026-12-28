@@ -51,7 +51,7 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         original = robot.data
         # A visually admissible yet unstable close, a later collision, and a complete transfer.
         actions = [approach([-59, 66, 28], 50, 44, 19), handover(45), handover(35)]
-        req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=a) for a in actions])
+        req = CompareProgramsRequest(preflight='physics', frame_id=fid, programs=[dict(actions=a) for a in actions])
         def refresh():
             return robot.skill_views(fid, program=True)
         with monkeypatch.context() as guard:
@@ -69,7 +69,7 @@ def test_compare_mug_grips_and_airborne_transfer(monkeypatch):
         # An edit after release must reuse both contacts, not mutate the cached data.
         revised = handover(35)
         revised[-1] = move('right', [900, 0, 200])
-        follow = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=revised)]*2)
+        follow = CompareProgramsRequest(preflight='physics', frame_id=fid, programs=[dict(actions=revised)]*2)
         alternate = motion_program.run(robot, follow, Event(), views, preview=True, refresh=refresh)
         a, b = alternate.evaluations
         assert a['code'] == 'WORKSPACE_LIMIT' and a['reused_prefix_steps'] == 16
@@ -105,7 +105,7 @@ def test_compare_api_two_masks_and_frame_lifetime(tmp_path):
         before = cli(http, 'state')
         candidates = [dict(arm=arm, actions=[grip(arm, 'set', opening_mm=70), line(arm, 100, 20),
                       grip(arm, 'close', expected_width_mm=40), line(arm, 100, 95)]) for arm in ('right', 'left')]
-        batch = cli(http, 'compare-programs', '--frame-id', frame, '--programs', json.dumps(candidates))
+        batch = cli(http, 'compare-programs', '--preflight', 'physics', '--frame-id', frame, '--programs', json.dumps(candidates))
         assert batch['ok'] and batch['executed'] is False and not batch['steps']
         assert batch['evaluations'][1]['ok'] and batch['evaluations'][1]['contacts'][0]['stable']
         assert batch['evaluations'][1]['grasp']['excluded_arm_samples'] > 0

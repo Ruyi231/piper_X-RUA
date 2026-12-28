@@ -55,3 +55,14 @@ def test_unconfirmed_receive_never_releases_and_gap_stops_suffix():
         assert result.code == 'GRASP_FAILED' and result.failure_phase == 'execution'
         assert source.calls == ['close']*expected
         assert result.failed_index == expected-1
+
+
+def test_receiver_evidence_is_checked_again_before_release():
+    source = SensorsOnly()
+    readings = iter((True, None))
+    source.confirm_transfer = lambda *arms: next(readings)
+    actions = [stage('left', 'close'), stage('right', 'close', receive_from='left'),
+               Stage('right', 'assert_grasp', np.zeros(6), None), stage('left', 'open')]
+    result = _execute(source, None, actions, Event(), ProgramResult())
+    assert result.code == 'GRASP_FAILED' and result.failed_index == 3
+    assert source.calls == ['close', 'close']

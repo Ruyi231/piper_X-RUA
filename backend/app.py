@@ -57,8 +57,9 @@ def read_only(action, req):
     # Whitelist, not a blacklist: new commands never inherit motion authority.
     if action == 'analyze_region':
         return req.scan == 'off'
-    return action in {'check_reachability', 'plan_grasp', 'evaluate_grasp', 'evaluate_grasps',
-                      'compare_programs', 'preview_trajectory'}
+    if action == 'compare_programs':
+        return req.preflight == 'geometry'
+    return action in {'check_reachability', 'plan_grasp', 'evaluate_grasp', 'evaluate_grasps', 'preview_trajectory'}
 
 
 class Controller:
@@ -233,7 +234,11 @@ class Controller:
                 if method is None:
                     result = ActionResult(ok=False, code='UNSUPPORTED', message='RUA requires MuJoCo')
                 else:
-                    result = await asyncio.to_thread(method, **req.model_dump(), cancel=cancel)
+                    inputs = req.model_dump()
+                    if hasattr(self.driver, 'planning_views'):
+                        inputs['views'] = await asyncio.get_running_loop().run_in_executor(
+                            self.streams.worker, self.driver.planning_views)
+                    result = await asyncio.to_thread(method, **inputs, cancel=cancel)
             else:
                 method = self.driver.step if action == "step" else self.driver.gripper
                 result = await asyncio.to_thread(method, req, cancel)
@@ -264,7 +269,9 @@ class Controller:
         if self.run_skill is None:
             return SkillResult(ok=False, code='UNSUPPORTED', message='Skills require MuJoCo')
         views = refresh = None
-        if action != 'execute_sequence':
+        if action == 'execute_sequence':
+            views = await asyncio.get_running_loop().run_in_executor(self.streams.worker, self.driver.planning_views)
+        else:
             loop = asyncio.get_running_loop()
             frame_id = getattr(req, 'frame_id', None)
             capture = partial(self.driver.skill_views, frame_id)

@@ -80,7 +80,8 @@ def request():
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
-    compare = commands.add_parser('compare-programs', help='independent offline PD rehearsals; check each evaluation')
+    compare = commands.add_parser('compare-programs', help='offline geometry checks; check each evaluation')
+    compare.add_argument('--preflight', choices=['geometry', 'physics'], help='physics is a simulation-only diagnostic')
     compare.add_argument('--frame-id', required=True)
     compare.add_argument('--repair-retreat', action='store_true', default=None,
                          help='offline only: propose a tested detour for a blocked post-handover exit')

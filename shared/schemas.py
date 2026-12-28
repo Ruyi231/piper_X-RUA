@@ -289,6 +289,7 @@ class ProgramRequest(ProgramPlan):
 
 
 class CompareProgramsRequest(Model):
+    preflight: Literal['geometry', 'physics'] = 'geometry'
     frame_id: FrameId
     repair_retreat: StrictBool = False
     programs: list[ProgramPlan] = Field(min_length=1, max_length=4)
@@ -399,6 +400,7 @@ class SkillResponse(SkillResult):
 
 
 class ProgramResult(SkillResult):
+    preflight: Literal['geometry', 'physics'] | None = None
     geometry: dict | None = None
     evaluations: list[dict] | None = None
     obstruction: dict | None = None

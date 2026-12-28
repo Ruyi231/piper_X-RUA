@@ -32,7 +32,7 @@ def test_donor_exit_repaired_from_release_checkpoint_then_fully_rechecked(monkey
             return robot.skill_views(fid, program=True)
 
         def compare(actions, enabled):
-            req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions)], repair_retreat=enabled)
+            req = CompareProgramsRequest(preflight='physics', frame_id=fid, programs=[dict(actions=actions)], repair_retreat=enabled)
             result = motion_program.run(robot, req, Event(), views, preview=True, refresh=refresh)
             assert result.ok and not result.steps
             return result.evaluations[0]

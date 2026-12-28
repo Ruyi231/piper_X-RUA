@@ -13,6 +13,7 @@ from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProg
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
+from .kinematics import Kinematics
 from .safety import reject
 
 
@@ -34,37 +35,50 @@ class Stage:
     expected_width: float | None = None
     min_opening: float | None = None
     receive_from: str | None = None
+    protect: bool = False
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
-             rollout_payload=None):
-    """Dry-run every segment in order, including the predicted jaw envelope."""
+             predicted_holds=None, evidence=None):
+    """Use only FK, sensor feedback and observed surfaces outside explicit physics diagnostics."""
     d = copy(initial)
     m = d.model
-    joints = arm_slice(m, arm)
-    fingers = slice(joints.stop, joints.stop+2)
-    other = 'right' if arm == 'left' else 'left'
-    home = m.key(robot.scene).qpos
     prepared = []
     duration = 0.
     strict = program is not None
     protect = protect or strict
-    carrying = protect and robot._grasp_contact(initial, arm)
-    if protect:
-        policies = {pads: robot.program_contacts(arm, pads) for pads in (False, True)}
+    holds = set(robot.loaded if predicted_holds is None else predicted_holds)
+    home = robot.home
+    default_arm = arm
     for i, action in enumerate(actions):
         if cancel.is_set():
             raise InterruptedError
         name = action.action if isinstance(action, Grip) else action.type
+        arm = getattr(action, 'arm', None) or default_arm
+        other = 'right' if arm == 'left' else 'left'
+        joints = arm_slice(m, arm)
+        fingers = slice(joints.stop, joints.stop+2)
+        carrying = arm in holds
+        donor = getattr(action, 'receive_from', None)
+        if donor and (donor not in holds or carrying):
+            return None, i, reject('接手要求交出臂仍夹持且接收臂为空', 'GRASP_FAILED')
+        if len(holds) == 2 and name not in ('open', 'assert_grasp'):
+            return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
+        if evidence and name == 'move_linear':
+            tcp, rot = pose(d, arm)
+            evidence.start_pose = (tcp*1000, rot, pose(d, other)[0]*1000)
         opening = expected = None
         start = d.qpos[joints].copy()
-        policy = policies[carrying or name == 'close'] if protect else None
+        pads = carrying or name == 'close'
+        guard = robot.guard(arm, d if pads else None,
+                            getattr(action, 'expected_width_mm', width) if name == 'close' else None)
+        policy = robot.policy(arm, pads, protect)
         if isinstance(action, Grip):
             command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
             if protect:
                 if carrying and name != 'open':
                     return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
-                if strict and name == 'close':
+                if strict and name == 'close' and not donor:
                     xyz, rot = pose(d, arm)
                     gap = float((d.qpos[fingers][0]-d.qpos[fingers][1])*1000)
                     width = action.expected_width_mm
@@ -73,13 +87,12 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                     except perception.VisionError as exc:
                         program.obstruction = getattr(exc, 'detail', None)
                         return None, i, reject(str(exc), exc.code)
-                carrying = name == 'close'
-            expected = width if name == 'close' else None
-            if expected is not None and policy is None:
-                policy = robot.program_contacts(arm, True)
-            target = np.array([command.target_mm, -command.target_mm])/2000
-            error = robot.sweep_jaws(d, command, d.qpos[fingers].copy(), target, fingers, other, policy,
-                                     expected_width=expected)
+            if name == 'close':
+                expected = getattr(action, 'expected_width_mm', width)
+                holds.add(arm)
+            elif name == 'open':
+                holds.discard(arm)
+            error = robot.sweep(d, command, fingers, other, expected, guard, cancel)
             if error:
                 return None, i, error
         elif action.type == 'assert_grasp':
@@ -106,18 +119,10 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if isinstance(action, Approach):
                 opening = action.opening_mm
                 points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
-            fk_policy = policy if protect else robot._allowed
-            if rollout_payload is not None and carrying:
-                # Static FK cannot move a free body with its gripper. Defer
-                # ONLY the held pair to the mandatory physical rollout; keep
-                # the original stage policy for every simulated and live tick.
-                fk_policy = fk_policy.copy()
-                load = np.flatnonzero(m.geom_bodyid == rollout_payload)
-                moving = [i for i, b in enumerate(m.geom_bodyid) if m.body(b).name.startswith(arm+'_')]
-                fk_policy[np.ix_(moving, load)] = fk_policy[np.ix_(load, moving)] = True
+            fk_policy = robot.path_policy(arm, policy)
             command = trajectory_planner.plan(
                 d, arm, points, home, fk_policy, cancel,
-                arc=arc, opening_mm=opening, cruise=tidy or protect,
+                arc=arc, opening_mm=opening, cruise=tidy or protect, guard=guard,
                 duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
             if not command.report.ok:
                 return None, i, command.report
@@ -129,7 +134,12 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if opening is not None:
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
-        prepared.append(Stage(arm, name, start, command, policy, expected, getattr(action, 'min_opening_mm', None)))
+        prepared.append(Stage(arm, name, start, command, policy, expected, getattr(action, 'min_opening_mm', None),
+                              donor, protect))
+        if evidence:
+            evidence.duration_s = round(duration, 3)
+            if donor:
+                evidence.planned_receive = True
     return prepared, None, None
 
 
@@ -153,11 +163,19 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         if any(not h.valid(robot.read_jaw(h.arm)) for h in guarded.values()):
             return _failure(result, reject('搬运前夹持接触丢失或开度越界', 'GRASP_LOST'), offset+i,
                             phase='execution', stage=stage, arm=arm)
+        if stage == 'open' and arm in guarded and len(guarded) == 2:
+            partner = next(side for side in guarded if side != arm)
+            if robot.confirm_transfer(arm, partner) is not True:
+                return _failure(result, reject('释放前同物夹持证据失效，保持双臂夹持', 'GRASP_FAILED'),
+                                offset+i, phase='execution', stage=stage, arm=arm)
+        policy = item.allowed
+        if policy is None and item.protect:
+            policy = robot.live_policy(arm, arm in guarded or stage == 'close', any(side != arm for side in guarded))
         if command is None:
             status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹持', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
             feedback = {} if item.expected_width is not None else None
-            status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=item.expected_width,
+            status = robot.gripper(command, cancel, allowed=policy, expected_width=item.expected_width,
                                    feedback=feedback, required_holds=required)
             if feedback:
                 timing['contact'] = feedback
@@ -182,7 +200,7 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         elif np.max(abs(robot.joint_angles(arm)-start)) > .01:
             status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
         else:
-            status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=item.allowed,
+            status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=policy,
                                        required_holds=required)
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
@@ -229,15 +247,15 @@ def _preview(initial, prepared, cancel):
 
 
 def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
-    """Use the same contact-aware compiler for comparison, preview and dispatch."""
     arms = [a.arm or plan.arm for a in plan.actions]
     result.selected_arm = arms[0] if len(set(arms)) == 1 else None
-    if evidence is not None or result.selected_arm is None or plan.pickup_arm:
+    if result.preflight == 'physics':
         from .serial_program import prepare_serial
         prepared, index, error = prepare_serial(robot, initial, arms, plan.actions, cancel, result, views,
                                                 evidence=evidence)
     else:
-        prepared, index, error = _prepare(robot, initial, arms[0], plan.actions, cancel, program=result, views=views)
+        prepared, index, error = _prepare(robot, initial, plan.arm, plan.actions, cancel, program=result,
+                                          views=views, evidence=evidence)
     if error:
         action = plan.actions[index]
         _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])
@@ -248,10 +266,17 @@ def _compare(robot, req, cancel, views, refresh, result):
     from .serial_program import RolloutEvidence
     from .rollout_cache import PrefixCache, program_key, similar_pickup
     from .retreat_planner import search
-    initial = robot.data
-    cache, robot._comparison_cache = robot._comparison_cache, None
-    if cache is None or not cache.matches(req.frame_id, initial):
-        cache = PrefixCache(req.frame_id, initial)
+    result.preflight = req.preflight
+    physics = req.preflight == 'physics'
+    if physics:
+        initial = robot.data
+        cache, robot._comparison_cache = robot._comparison_cache, None
+        if cache is None or not cache.matches(req.frame_id, initial):
+            cache = PrefixCache(req.frame_id, initial)
+        context = robot
+    else:
+        context = Kinematics(robot, views)
+        initial, cache = context.initial, None
     rows, seen = [], {}
     for index, plan in enumerate(req.programs):
         if cancel.is_set():
@@ -277,14 +302,20 @@ def _compare(robot, req, cancel, views, refresh, result):
                 local[i] = depth, attributes
 
         def rehearse(candidate):
-            verdict = ProgramResult()
+            verdict = ProgramResult(preflight=req.preflight)
             prefix = tuple((candidate.pickup_arm, part) for part in program_key(candidate))
             evidence = RolloutEvidence(cache=cache, key=prefix)
-            _compile(robot, initial, candidate, cancel, local, verdict, evidence=evidence)
+            stages = _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence)
+            if not physics and stages:
+                evidence.metrics = context.metrics(stages)
             return verdict, evidence
 
         verdict, evidence = rehearse(plan)
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
+        if not physics:
+            row.update(evidence.metrics)
+            row['runtime_checks'] = [getattr(a, 'receive_from', None) and 'transfer' or 'grasp'
+                                     for a in plan.actions if getattr(a, 'action', None) == 'close']
         if req.repair_retreat and not verdict.ok:
             repair = search(plan, verdict, evidence, cancel, rehearse)
             if repair is not None:
@@ -302,9 +333,10 @@ def _compare(robot, req, cancel, views, refresh, result):
     frame_guard.validate_program(refresh())
     if cancel.is_set():
         raise InterruptedError
-    with robot._lock:
-        if robot._frame and robot._frame[0] == req.frame_id:
-            robot._comparison_cache = cache
+    if physics:
+        with robot._lock:
+            if robot._frame and robot._frame[0] == req.frame_id:
+                robot._comparison_cache = cache
     result.evaluations = rows
     return result
 
@@ -354,10 +386,11 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
             return result
         robot.skill_progress = SkillProgress(arm=req.actions[0].arm or req.arm, stage='planning',
                                              index=0, count=len(req.actions))
-        with robot._lock:
-            live = robot._live
-        initial = robot.data
-        prepared = _compile(robot, initial, req, cancel, views, result)
+        result.preflight = 'geometry'
+        live = None if preview else robot.motion_token()
+        context = Kinematics(robot, views)
+        initial = context.initial
+        prepared = _compile(context, initial, req, cancel, views, result)
         if not result.ok:
             return result
         if preview:

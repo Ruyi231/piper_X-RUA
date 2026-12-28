@@ -57,6 +57,8 @@ class _Motion:
 
 
 class MuJoCoBimanualBackend(RobotBackend):
+    diagnostic_rollout = False
+
     def __init__(self):
         self.model = None
         self._models = {}
@@ -110,6 +112,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 self.model, self._ik, self._allowed = m, solvers, allowed
                 self._pads, self._targets = pads, targets
             self._live, self.scene = d, scene
+            self._generation = object()
             self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
             self._comparison_cache = None
@@ -145,41 +148,51 @@ class MuJoCoBimanualBackend(RobotBackend):
                           task_success=any(o.released_in_box for o in objects),
                           camera_views=camera_views(d), **{a: _arm_state(d, a) for a in ARMS})
 
-    def check_reachability(self, arm, waypoints, *, cancel=None):
+    def check_reachability(self, arm, waypoints, *, cancel=None, views=None):
         req = CheckRequest(arm=arm, waypoints=waypoints)
-        return self._plan(req, cancel or Event(), check=True)
+        return self._plan(req, cancel or Event(), views=views, check=True)
 
-    def move_trajectory(self, arm, waypoints, duration_s=None, max_speed_mps=.25, *, cancel=None):
+    def move_trajectory(self, arm, waypoints, duration_s=None, max_speed_mps=.25, *, cancel=None, views=None):
         req = TrajectoryRequest(arm=arm, waypoints=waypoints, duration_s=duration_s,
                                 max_speed_mps=max_speed_mps)
-        return self._plan(req, cancel or Event())
+        return self._plan(req, cancel or Event(), views=views)
 
-    def move_arc(self, arm, target_xyz_mm, target_rpy_deg=None, clearance_mm=80., duration_s=None, *, cancel=None):
+    def move_arc(self, arm, target_xyz_mm, target_rpy_deg=None, clearance_mm=80., duration_s=None, *, cancel=None, views=None):
         req = ArcRequest(arm=arm, target_xyz_mm=target_xyz_mm, target_rpy_deg=target_rpy_deg,
                          clearance_mm=clearance_mm, duration_s=duration_s)
-        return self._plan(req, cancel or Event())
+        return self._plan(req, cancel or Event(), views=views)
 
-    def _plan(self, req, cancel, check=False):
+    def _plan(self, req, cancel, *, views, check=False):
+        from .kinematics import Kinematics
         with self._lock:
-            live, allowed = self._live, self._allowed
             if self._motion is not None:
                 return reject('Robot is busy', 'BUSY')
-            data = copy(live)
-            home = self.model.key(self.scene).qpos
-        mj.mj_fwdPosition(data.model, data)
+            live = self._generation
+        if cancel.is_set():
+            return _stopped()
+        try:
+            # HTTP supplies GL-worker captures. Standalone callers own their GL context.
+            context = Kinematics(self, self.planning_views() if views is None else views)
+        except perception.VisionError as exc:
+            return reject(str(exc), exc.code)
+        data = context.initial
+        guard = context.guard(req.arm, data if req.arm in context.loaded else None)
         arc = isinstance(req, ArcRequest)
         points = (trajectory_planner.arc_waypoints(pose(data, req.arm)[0], req.target_xyz_mm,
                                                    req.target_rpy_deg, req.clearance_mm)
                   if arc else req.waypoints)
         try:
-            plan = trajectory_planner.plan(data, req.arm, points, home, allowed, cancel, arc=arc,
+            plan = trajectory_planner.plan(data, req.arm, points, context.home, context.allowed, cancel,
+                                           arc=arc, guard=guard,
                                            duration_s=getattr(req, 'duration_s', None),
                                            max_speed_mps=getattr(req, 'max_speed_mps', .25))
         except InterruptedError:
             return _stopped()
         if check or not plan.report.ok:
             return plan.report
-        return self.submit_plan(plan, req.arm, cancel, live)
+        return self.submit_plan(plan, req.arm, cancel, live, require_grasp=req.arm in context.loaded,
+                                allowed=self.live_policy(req.arm, req.arm in context.loaded,
+                                                         bool(context.loaded - {req.arm})))
 
     def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None, required_holds=()):
         joints = arm_slice(self.model, arm)
@@ -187,6 +200,11 @@ class MuJoCoBimanualBackend(RobotBackend):
             joints = slice(joints.start, joints.stop+2)
         motion = _Motion(joints, plan.controls, cancel, arm, plan.goal,
                          clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed, required_holds=required_holds)
+        if live is getattr(self, '_generation', None):
+            with self._lock:
+                if live is not self._generation:
+                    return reject('控制代次已改变', 'BUSY')
+                live = self._live
         result = self._submit(motion, plan.report.duration_s, expected=live)
         return plan.report if result.ok else result
 
@@ -256,12 +274,22 @@ class MuJoCoBimanualBackend(RobotBackend):
         other = 'right' if req.arm == 'left' else 'left'
         if expected_width is not None and allowed is None:
             allowed = self.program_contacts(req.arm, True)
-        if error := self.sweep_jaws(d, req, start, target, fingers, other, allowed,
-                                    expected_width=expected_width):
+        # Measured program closes are already swept on the robot-only FK model.
+        # The stop comes from measured width, not future simulated contact.
+        measured = feedback is not None and expected_width is not None and not self.diagnostic_rollout
+        if measured:
+            target = np.array([1., -1.]) * (minimum_gap(expected_width)/2000)
+            if start[0]-start[1] <= target[0]-target[1]:
+                return reject('预张开度不足', 'GRIPPER_CLEARANCE')
+            if error := self._contact_error(d, allowed):
+                return error
+        elif error := self.sweep_jaws(d, req, start, target, fingers, other, allowed,
+                                      expected_width=expected_width):
             return error
         closure = None
         if expected_width is not None:
-            target = d.qpos[fingers].copy()
+            if not measured:
+                target = d.qpos[fingers].copy()
             closure = JawFeedback(self.model, req.arm, target, expected_width, feedback)
         return self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
                              closure=closure, required_holds=required_holds)
@@ -347,6 +375,10 @@ class MuJoCoBimanualBackend(RobotBackend):
         motion.result = result
         motion.done.set()
 
+    def live_policy(self, arm, pads, partner_loaded):
+        other = 'right' if arm == 'left' else 'left'
+        return self.program_contacts(arm, pads) & self.program_contacts(other, partner_loaded)
+
     def program_contacts(self, arm, allow_pads):
         """Unlike manual jog, a programmed approach must not push task objects."""
         mask = self._allowed.copy()
@@ -366,6 +398,17 @@ class MuJoCoBimanualBackend(RobotBackend):
                 return contact_error(self.model, d, int(allowed.argmin()))
         return None
 
+    def motion_token(self):
+        # Opaque generation token. A reset swaps the generation under the lock.
+        with self._lock:
+            return self._generation
+
+    def sample_joints(self):
+        from .kinematics import JointSample
+        with self._lock:
+            n = self.model.nu
+            return JointSample(self._live.qpos[:n].copy(), self.model.key(self.scene).qpos[:n].copy())
+
     def joint_angles(self, arm):
         with self._lock:
             return self._live.qpos[arm_slice(self.model, arm)].copy()
@@ -374,8 +417,14 @@ class MuJoCoBimanualBackend(RobotBackend):
         start = arm_slice(self.model, arm).stop
         opening = float((d.qpos[start]-d.qpos[start+1])*1000)
         pads = self._pads[arm]
-        touched = {int(g) for pair in d.contact.geom for g in pair if g in pads}
-        return JawReading(opening, touched == pads)
+        forces = dict.fromkeys(sorted(pads), 0.)
+        wrench = np.empty(6)
+        for i, pair in enumerate(d.contact.geom):
+            for g in pair:
+                if g in forces:
+                    mj.mj_contactForce(self.model, d, i, wrench)
+                    forces[g] += float(wrench[0])
+        return JawReading(opening, min(forces.values()) > .25, tuple(forces.values()))
 
     def read_jaw(self, arm):
         with self._lock:
@@ -564,6 +613,21 @@ class MuJoCoBimanualBackend(RobotBackend):
         params['arm_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
         return depth, params
 
+    def planning_views(self):
+        return self._depth_views(self.data)
+
+    def _depth_views(self, current):
+        gl = self._graphics(current).gl
+        views = [perception.capture(gl, current, camera, depth=True)
+                 for camera in ('head_overview', 'table_side')]
+        # Both arms are present in the kinematic model, not static obstacles.
+        # Leave the per-pickup-arm masks below separate for optical grasp tests.
+        for (depth, params), camera in zip(views, ('head_overview', 'table_side')):
+            opt = self._arm_options.get('both')
+            if opt is not None:
+                params['robot_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+        return views
+
     def skill_views(self, frame_id, *, program=False, moving_arm=None, moving_arms=()):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
@@ -571,9 +635,8 @@ class MuJoCoBimanualBackend(RobotBackend):
         if frame_id is not None and (not frame or frame[0] != frame_id):
             return None
         current = self.data
+        views = self._depth_views(current)
         gl = self._graphics(current).gl
-        views = [perception.capture(gl, current, camera, depth=True)
-                 for camera in ('head_overview', 'table_side')]
         if frame_id is None:
             views.append(perception.capture(gl, current, 'head_overview'))
         else:
@@ -592,7 +655,10 @@ class MuJoCoBimanualBackend(RobotBackend):
                     if opt is None:
                         continue  # Keep the full depth image when a mask is unavailable.
                     for (_, params), camera in zip(views[:2], ('head_overview', 'table_side')):
-                        predicted, _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+                        if arm == 'both' and 'robot_depth_m' in params:
+                            predicted = params['robot_depth_m']
+                        else:
+                            predicted, _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
                         if moving_arm:
                             params['arm_depth_m'] = predicted
                         else:

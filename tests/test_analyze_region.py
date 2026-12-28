@@ -60,7 +60,7 @@ def test_cup_empty_height_then_authorized_inspection_and_handover_preview(monkey
         views = robot.skill_views(new, program=True, moving_arms=('left',))
         assert len(views[0][1]['wrist_points_mm']) > 20
         # Reuse evidence in an agent-specified plan, with no new photo or live grasp.
-        batch = CompareProgramsRequest(frame_id=new, programs=[dict(actions=handover(35))])
+        batch = CompareProgramsRequest(preflight='physics', frame_id=new, programs=[dict(actions=handover(35))])
         original = robot.data
         verdict = motion_program.run(robot, batch, Event(), views, preview=True,
                                      refresh=lambda: robot.skill_views(new, program=True))
@@ -110,7 +110,8 @@ def test_active_analysis_refuses_payload_and_drops_interrupted_evidence(monkeypa
         _, meta = robot.capture_observation(('head_overview', 'table_side'))
         fid, uv = meta['frame_id'], (253, 255)
         with monkeypatch.context() as guard:
-            guard.setattr(robot, '_grasp_contact', lambda d, a: a == 'right')
+            from shared.feedback import JawReading
+            guard.setattr(robot, 'read_jaw', lambda a: JawReading(40., a == 'right'))
             blocked = analyze(robot, fid, uv, arm='left', scan='always')
             assert blocked.code == 'BUSY' and not blocked.steps
         capture = robot.inspection_depth

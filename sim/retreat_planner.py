@@ -8,8 +8,8 @@ from .safety import HIGH, LOW
 def _eligible(plan, failure, evidence):
     if (failure.code not in ('SELF_COLLISION', 'OBSTACLE_COLLISION') or
             failure.failed_stage != 'move_linear' or evidence.start_pose is None or
-            not evidence.contacts or not evidence.contacts[-1].get('same_load') or
-            not evidence.contacts[-1]['stable']):
+            not (evidence.planned_receive or (evidence.contacts and evidence.contacts[-1].get('same_load')
+                                              and evidence.contacts[-1]['stable']))):
         return False
     index, arm = failure.failed_index, failure.failed_arm
     action = plan.actions[index]
