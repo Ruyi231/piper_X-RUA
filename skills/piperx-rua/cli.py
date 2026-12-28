@@ -83,6 +83,8 @@ def request(argv=None):
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
         program.add_argument('--finish', choices=['home', 'standby', 'retreat', 'hold'])
+        program.add_argument('--hold-reason', choices=['user_requested', 'continuation'],
+                             help='required to hold after a completed task instead of returning home')
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     compare = commands.add_parser('compare-programs', help='offline geometry checks; check each evaluation')
     compare.add_argument('--preflight', choices=['geometry', 'physics'], help='physics is a simulation-only diagnostic')

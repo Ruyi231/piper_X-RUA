@@ -65,25 +65,38 @@ def _issue(error):
     return issue
 
 
-def _task_end(program):
-    """Only a complete released task implies home, never a partial action list."""
-    if 'finish' in program:
+class FinishError(ValueError):
+    """The action list is valid, but the task ending is ambiguous."""
+
+
+def _task_end(program, hold_reason=None):
+    """Apply the task boundary before preview, comparison and execution, never after."""
+    if hold_reason is not None and (program.get('finish') != 'hold' or
+                                    hold_reason not in ('user_requested', 'continuation')):
+        raise FinishError('hold_reason requires finish=hold and user_requested or continuation')
+    if program.get('finish') not in (None, 'hold'):
         return
     active = set()
     completed = False
+    last = {}
     for a in program['actions']:
         arm = a.get('arm') or program.get('arm')
-        if a['type'] in ('return_home', 'standby', 'retreat'):
-            return  # explicit routing, no implicit suffix
-        if a['type'] in ('push', 'press'):
+        last[arm] = a['type']
+        if a['type'] in ('move_guarded', 'push', 'press'):
             completed = True
         if a.get('action') == 'close':
             active.add(arm)
         elif a.get('action') == 'open' and arm in active:
             active.remove(arm)
             completed = True
-    if completed and not active:
-        program['finish'] = 'home'
+    if not completed or active or any(t in ('standby', 'retreat') for t in last.values()) or all(
+            t == 'return_home' for t in last.values()):
+        return  # partial, loaded or already explicitly routed
+    if program.get('finish') == 'hold':
+        if not hold_reason:
+            raise FinishError('完整任务默认回 Home；仅明确要求留位或连续操作可用 hold，须提供 hold_reason')
+        return
+    program['finish'] = 'home'
 
 
 def prepare(command, args):
@@ -94,13 +107,20 @@ def prepare(command, args):
             raw = args[field]
             args[field] = json.loads(sys.stdin.read() if raw == '-' else raw,
                                      object_pairs_hook=_object, parse_float=_number)
-        REQUESTS[command].model_validate(args)
+        # Client-only policy metadata must never alter the strict HTTP schema.
+        plans = []
         if command in ('execute-program', 'preview'):
-            _task_end(args)
-        elif command == 'compare-programs':
-            for program in args['programs']:
-                _task_end(program)
+            plans = [args]
+        elif command == 'compare-programs' and isinstance(args.get('programs'), list):
+            plans = [p for p in args['programs'] if isinstance(p, dict)]
+        reasons = [p.pop('hold_reason', None) for p in plans]
+        REQUESTS[command].model_validate(args)
+        for index, (plan, reason) in enumerate(zip(plans, reasons)):
+            _task_end(plan, reason)
         return None
+    except FinishError as exc:
+        path = f'programs[{index}].hold_reason' if command == 'compare-programs' else 'hold_reason'
+        issues = [dict(path=path, type='invalid_finish', message=str(exc))]
     except ValidationError as exc:
         issues = [_issue(e) for e in exc.errors(include_url=False)]
     except (ValueError, RecursionError) as exc:

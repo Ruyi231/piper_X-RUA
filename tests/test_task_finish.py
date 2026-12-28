@@ -25,9 +25,20 @@ def test_only_a_complete_task_implies_home():
     assert task['finish'] == 'home'
     assert [a.arm for a in expand(ProgramRequest(frame_id='x', **task)).actions[-2:]] == ['right', 'left']
     task['finish'] = 'hold'
-    _task_end(task)
+    with pytest.raises(ValueError, match='hold_reason'):
+        _task_end(task)
+    _task_end(task, 'continuation')
     assert len(expand(ProgramRequest(frame_id='x', **task)).actions) == 4
     assert TidyRequest(frame_id='x', target_uv=[11, 10], destination_uv=[20, 40], return_home=False).end_policy == 'retreat'
+
+
+def test_an_intermediate_exit_does_not_cancel_another_arms_home():
+    task = dict(actions=[dict(arm='left', type='return_home'),
+                         grip('right', 'close'), grip('right', 'open')])
+    _task_end(task)
+    assert task['finish'] == 'home'
+    steps = expand(ProgramRequest(frame_id='f', **task)).actions
+    assert [a.arm for a in steps if a.type == 'return_home'] == ['left', 'right']
 
 
 def test_policy_comparison_and_one_authorized_arm_only():

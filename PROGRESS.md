@@ -1,8 +1,11 @@
 # 项目进度
 ## 当前阶段
+### 2026-12-28 · 任务回程与逐臂实测验收
+- `239b028`：`execute_program` 结束重采关节，逐臂检查标称 TCP（≤3 mm、≤2°），仅 `arm_finish[arm].status=home_verified` 可报归位。接触脱离、局部回退、上退、待机分开；反馈缺失或超差即停，不补发。CLI/SDK 完整抓放、交接和 `move_guarded` 默认整案预检并回 Home；留位须明确请求或连续操作理由。持物、纯移动不追加，原始 HTTP 省略仍保持末位。
+- 隔离服务复测右臂推盘：沿原路退 52 mm 后同案 `return_home`，入圈成功，Home 实测误差 0.0002 mm / 0.0000°，左臂未动。全量 **455 通过，864.36 s**（`.tmp/home-full01.log`），三组 GSO 四路 640×480 最低 11.2 Hz；91 个文档链接、技能副本通过。未动用户服务，需重启后端加载终态反馈。
 - 2026-12-28 · 组会闭环架构图：[4K PNG](docs/group_meeting/fig1_piperx_rua_architecture.png) 和 [可编辑 PPTX](docs/group_meeting/fig1_piperx_rua_architecture.pptx)。按现行契约区分离线预检、授权执行与手动旁路；RenderAudit 复核 9 个节点、9 条连线通过，PPTX 回渲及 51 个文本框编辑回读通过。
 ### 2026-12-28 · Agent 决定姿态与整案，底层验证和执行
-- `a4d2618`、`b2fc1a9`、`0b4d892`：普通任务按当帧 RGB-D 自选臂、部位、6DOF、航点和收尾；`move_pose` 必填 XYZ+RPY，`check-program` 只读，`rua.Batch` 仅允许显式选中几何通过的原案并提交一次，超时不重提。已移除 `tidy-item`、`pick-place` 的技能文档、CLI 注册和 SDK 入口，旧 HTTP 接口保持兼容。入口 999/1766 B，副本一致；旧命令本地拒绝、零发包，入口与隔离仿真回归 **165 通过**（`.tmp/no-shortcuts01.log`），未动用户服务。见 [说明](README.md) 与 [契约](contracts/api_contract.md)。
+- `a4d2618`、`b2fc1a9`、`0b4d892`：普通任务按当帧 RGB-D 自选臂、部位、6DOF、航点和收尾；`move_pose` 必填 XYZ+RPY，`check-program` 只读，`rua.Batch` 仅允许显式选中几何通过的原案并提交一次，超时不重提。已移除 `tidy-item`、`pick-place` 的技能文档、CLI 注册和 SDK 入口，旧 HTTP 接口保持兼容。入口 999/1781 B，副本一致；旧命令本地拒绝、零发包，入口与隔离仿真回归 **165 通过**（`.tmp/no-shortcuts01.log`），未动用户服务。见 [说明](README.md) 与 [契约](contracts/api_contract.md)。
 - `b4f60b3`、`a3433fb`：`analyze-region --suggest-grasps` 按需提供 0–8 个同帧候选，弱证据/归属不清不建议，不代选不实动。`a622498` 隔离 HTTP 测试不请求建议，初版低释放点被盒沿净空拦住，改用实测盒沿规划；两案通过，自选第二案 9° 斜夹，整案一次入盒并回位，新照片和独立接触判分通过。
 - `d6d4418`：空爪 `move_guarded` 由 Agent 选方向、开度、行程、撤离与力限，逐指垫扫掠检查，反馈和仿真接触体联锁分离。三机构、未注册的旋转方块布置、超力停止和旧推按等 19 项通过。`64224f0`：姿态动作支持交接避让和显式启用的撤离建议，原拒绝不改，27 项回归通过。新仿真资产仍需配置碰撞与驱动许可，不保证未知物体成功。
 - `python -m tests.benchmark_tasks`：换位分拣和三个通用接触任务，隔离四路 640×480，144 个 2 s 窗口最低 13.5 Hz，各路均值 14.00–14.17 Hz，峰值 446.3 MiB，服务 Python C 盘写入审计通过（`.tmp/agentbench01.log`）。未动用户服务，未验证指定 MX350 或真机。
@@ -75,7 +78,6 @@
 - 全量 `python -X utf8 -u -m pytest -p no:cacheprovider -q -s --tb=short --basetemp=.tmp/rua-suite-03`：130/130 通过，362.75 s（`.tmp/rua-suite-03.log`）。新增 `tests/test_generalization.py` 17 项，含现有场景未使用的 `teal_bowl` 与装玩偶的杯子放入空盒/有罐头的盒子。软接触单步可能断开，测得杯底波动约 0.03 mm；测试在独立副本连续 125 步检查分窗支撑比例和漂移。实拍仿真图 `docs/cameras/loaded_container.jpg`。整理急停 9.48 ms。
 - `python -m tests.rua_trials --trials 200 --seed 1217`：随机尺寸、颜色、光照、位置和旋转，长方体/圆柱各半；离线时钟逐步执行真实接触，颜色选点代替 VLM。物理入盒 200/200，视觉与物理均确认：空盒 99/100、盒内另有一件物品 97/100，4 次未确认，0 次误确认（`.tmp/rua-generalization-200.log`）。不代表任意场景成功率。
 - `backend/app.py` 将技能模块加载从首次请求移至 MuJoCo 服务启动；修复首个 2 s 窗口仅 4 Hz。`python -m tests.benchmark --tidy` 四路 640×480，GSO 分拣（加 `--scene gso_semantic_sorting`）均值 14.2–14.3 Hz、最小窗口 12 Hz；经典均值 14.1 Hz、最小 14 Hz，服务 Python C 盘写入审计通过（`.tmp/rua-streams-gso-02.log`、`.tmp/rua-streams-classic.log`）。曾与随机压测并行时 GSO 全画质渲染 9.66 Hz；单独全量回归分拣/交接 12.45/16.71 Hz，不承诺多实例并发性能。未单独验证 MX350。
-
 ## 已完成与验证
 - `env.ps1`、`pyproject.toml`、`uv.lock`、`.venv`：Python 3.13.5、MuJoCo 3.17.0，`uv pip check` 46 个包兼容，`uv lock --check` 通过；mink 1.5.0、daqp 0.12.1、qpsolvers 4.14.0 已装 D 盘 .venv，缓存 D:\cache\uv。`run_sim.ps1` 已验证本机 8000 端口启动、冲突拒绝、页面和 Ctrl+C 关闭。默认 MuJoCo，也可切换 Mock。
 - `assets/piper_x/PROVENANCE.json`：官方 `agx_arm_urdf` 提交 `680fa925cd00db7e2628563d2edc5540963045de`，MIT，URDF + 夹爪 Xacro、11 个 STL。`sim/scene_builder.py` 从原始表面提取并简化网格，保留包围尺寸，单臂 9020 个三角面。`sim/workcell.py` 生成浅木纹/牛皮纸 PNG、室内背景、无碰撞支架、哑光黑灰机械臂和三点光，主灯投影。GSO 资产与重建命令见 `assets/objects/README.md`。
@@ -133,14 +135,12 @@
 - `sim/ik_solver.py`：两套 mink.Configuration，TCP FrameTask + home PostureTask + DampingTask + ConfigurationLimit。40/80 mm 分 4/8 步，优先留 0.01 rad，必要时用真实闭区间。位置 ≤3 mm、平移姿态 ≤8°、旋转 ≤2°；合法触限仅诊断，失败不下发。
 - 迁移时 `tests/test_sim.py` 24/24。J4 贴限 0.42 mm / 1.31° 可接受；两臂各自触限后拒绝不可达目标，状态不变，可立即回撤并连续 50 步 ±80/40 mm。单击 IK 独占复测最大 7.68 ms，非硬实时保证。
 - 另一臂退避，双臂各自覆盖 Z=40/80/120/160/200 mm。X ±40、Y ±240 mm 按 20 mm 采样，纯 IK 各 625/625，最小关节余量 5.38°；物理三区按 10 mm 采样，X ±40、Y 180..220 / -40..40 / -220..-180 mm，含碰撞检查各 855/855，最小余量 9.08°。保留原 40–160 mm 关节余量 >10° 门禁，新增 200 mm 层 >5°。最大误差 <0.006 mm / 0.0022°。网格是独立目标位姿，非任意路径无碰撞保证。
-
 ## 关键决定
 - 项目位于 `D:\agent_space\skydive-piperx-sim`，PowerShell 先执行 `. .\env.ps1`，依赖和缓存仅放 D 盘。仿真 m/rad，API mm/deg；+X 向桌面深处，+Y 向左，+Z 朝上。
 - 物理轴不变：双底座连线沿 Y，底座中心 (240, ±170, 150) mm，头部按桌面基准向操作者伸出 50 mm 至 (190, 0, 600) mm，俯角 55°、主点上移 95 px，JPEG 水平镜像一次以保持左臂在左。台面相机 (-720, 950, 360) mm，俯角约 10°，两光轴夹角约 101°。腕部 64° 不变。
 - `shared/schemas.py` 和 `contracts/api_contract.md` 新增 `camera_views`。`sim/camera_renderer.py` 从当前相机位姿导出含镜像的显示基向量；`frontend/panel.js` 在选中臂 TCP 处实时透视投影，不使用固定 SVG 角度。
 - 仿真和 Mock 共用同步 RobotBackend；服务负责串行准入、急停事件和单线程按需渲染，前端同源静态托管。
 - 默认双臂脚本仍采用中央桌面放置后接手；空中交接由独立物理回归测试验证。物理循环持续运行，推流按订阅限速并只保留最新 JPEG。入盒场景 `in_box` 只判断质心，`task_success` 要求至少一件物品接触盒底且只接触盒体，供界面和自动日志确认释放。
-
 ## 阻塞与当前状态
 - 自动鼠标操作不能替代人工两分钟抓放门禁，Phase 2 尚未最终签收。未实际调用外部 Skydive；本机 OpenGL 使用 Intel UHD，未验证 MX350 路径。
 

@@ -13,7 +13,7 @@ plan = rua.plan([
     rua.move_pose(entry_xyz, entry_rpy),
     rua.move_guarded(surface_xyz, end_xyz, retract_mm=retract, force_limit_n=limit,
                      contact_radius_mm=radius, max_speed_mps=speed),
-], arm=arm, finish=finish)
+], arm=arm, finish='home')
 ```
 
-按 [比较与提交](compare.md) 同帧预检，检查 `runtime_checks` 中的 `contact`。默认不追加收尾，回位须显式指定。获准后仅提交通过的整案一次。实际必须接触且脱离；核对 `contacts` 或本地 `steps[].contact` 的样本、峰值力和 `released`。无接触、未脱离、过载、失联或结果未知立即[停止](recovery.md)，不补动作。反馈和程序 OK 都不能证明任务成功；看新图核对终态，不能从静态图推断未观测到的顺序。
+按 [比较与提交](compare.md) 同帧预检，检查 `runtime_checks` 中的 `contact`。完整任务默认回 Home，把收尾一起预检。仅用户明确要求留位或有连续操作才按 compare.md 指定例外，禁止为绕过预检而省略回程。获准后仅提交通过的整案一次。实际必须接触且脱离；核对 `contacts` 或本地 `steps[].contact` 的样本、峰值力和 `released`。`released=true` 仅表示脱离接触。`arm_finish` 的 `local_retract` 仅表示沿来路局部退开，不能称已撤出工作区或归位；须逐臂检查 `home_verified`。无接触、未脱离、过载、失联或结果未知立即[停止](recovery.md)，不补动作。反馈和程序 OK 都不能证明任务成功；看新图核对终态，不能从静态图推断未观测到的顺序。

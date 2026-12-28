@@ -31,7 +31,7 @@ def test_progressive_entry_budget():
         for removed in ('tidy-item', 'pick-place', 'tidy_item', 'pick_and_place', 'shortcut.md'):
             assert removed not in text, path
     for key in ('analyze-region', '--scan off', 'motion_enabled=true', 'move_pose', 'move_guarded',
-                'compare-programs', '最多三轮', '不解锁'):
+                'compare-programs', '最多三轮', '不解锁', 'finish=home', 'home_verified'):
         assert key in skill
     assert 'execute-program' in skill and 'batch.submit' in skill and 'PROGRESS.md' not in skill
 

@@ -119,7 +119,7 @@ def test_selection_requires_explicit_authority_and_timeout_consumes_batch(sdk):
     assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **plan)
 
 
-def test_guarded_move_keeps_explicit_approach_and_no_implicit_finish(sdk):
+def test_guarded_move_keeps_explicit_approach_and_defaults_to_home(sdk):
     rua, send = sdk
     surface, end = [36, -15, 50], [44, -9, 39]
     guard = rua.move_guarded(surface, end, retract_mm=8, force_limit_n=2.5, contact_radius_mm=13, max_speed_mps=.02)
@@ -138,10 +138,42 @@ def test_guarded_move_keeps_explicit_approach_and_no_implicit_finish(sdk):
     batch = rua.Batch('f', [plan])
     send.return_value = comparison(dict(index=0, ok=True, code='OK', runtime_checks=['contact']))
     assert batch.compare()['passed_indices'] == [0]
-    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', programs=[plan])
-    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='left', stage='move_guarded')])
-    batch.submit(0, authorized=True)
-    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **plan)
+    checked = dict(plan, finish='home')
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', programs=[checked])
+    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='left', stage='move_guarded',
+                                                            contact=dict(released=True))])
+    result = batch.submit(0, authorized=True)
+    assert result['code'] == 'UNCONFIRMED' and not result['ok'] and result['executed']
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **checked)
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize('reason', ['user_requested', 'continuation'])
+def test_contact_hold_requires_explicit_exception_and_never_implies_home(sdk, reason):
+    rua, send = sdk
+    actions = [rua.move_guarded([36, -15, 50], [44, -9, 39], retract_mm=8, force_limit_n=2)]
+    for bad in (None, 'faster'):
+        plan = rua.plan(actions, arm='right', finish='hold', hold_reason=bad)
+        rejected = rua.compare('f', [plan])
+        assert rejected['code'] == 'INVALID_REQUEST' and rejected['sent'] is False
+        assert 'programs[0].hold_reason' in rejected['message']
+    for command in ('preview', 'execute-program'):
+        rejected = rua.call(command, '--brief', '--frame-id', 'f', '--arm', 'right', '--finish', 'hold',
+                            '--actions', actions)
+        assert not rejected['ok'] and rejected['sent'] is False
+    send.assert_not_called()
+    plan = rua.plan(actions, arm='right', finish='hold', hold_reason=reason)
+    batch = rua.Batch('f', [plan])
+    send.return_value = comparison(dict(index=0, ok=True, code='OK', runtime_checks=['contact']))
+    assert batch.compare()['passed_indices'] == [0]
+    checked = json.loads(send.call_args.args[2])['programs'][0]
+    assert checked == dict(arm='right', actions=actions, finish='hold')
+    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='right', stage='move_guarded',
+                                                            contact=dict(released=True))],
+                             arm_finish={'right': dict(status='local_retract')})
+    result = batch.submit(0, authorized=True)
+    assert result['ok'] and result['arm_finish']['right']['status'] == 'local_retract'
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **checked)
     assert send.call_count == 2
 
 

@@ -72,3 +72,43 @@ def test_agent_batch_pick_and_place_once(tmp_path, monkeypatch):
         new_pixel = centroid((r > 230) & (g < 130) & (b < 50))
         assert np.linalg.norm(np.array(new_pixel)-[u, v]) < 32
         assert http.get('/api/state').json()['task_success']
+
+
+def test_right_arm_push_retracts_then_returns_home_in_one_program(tmp_path, monkeypatch):
+    """Regression for the recorded 52 mm local withdrawal, on an isolated station only."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'skills'/'piperx-rua'))
+    import rua
+    import receipts
+    monkeypatch.setattr(receipts, 'DIRECTORY', tmp_path/'receipts')
+    with service(tmp_path/'episodes') as (http, _):
+        monkeypatch.setenv('PIPERX_PORT', str(http.base_url.port))
+        assert rua.call('reset', '--scene', 'push_target')['ok']
+        initial = rua.call('state')
+        fid = rua.call('look')['frame_id']
+        actions = [dict(type='gripper', action='set', opening_mm=1),
+                   rua.move_pose([-64, -143, 95], [0, 0, 0]),
+                   rua.move_pose([-64, -143, 16], [0, 0, 0]),
+                   rua.move_guarded([-61.6, -70.48, 24.6], [-65, 32, 16], retract_mm=52,
+                                    force_limit_n=8, max_speed_mps=.035, contact_radius_mm=44)]
+        plan = rua.plan(actions, arm='right')
+        before = rua.check_program(fid, plan)
+        assert before['ok'] and not before['executed'], before
+        preview = receipts.read(before['diagnostics_id'], 'preview')['result']
+        assert [s['stage'] for s in preview][-2:] == ['move_guarded', 'return_home']
+        batch = rua.Batch(fid, [plan])
+        report = batch.compare()
+        assert report['passed_indices'] == [0], report
+        result = batch.submit(0, authorized=True)
+        assert result['ok'] and result['contacts'][0]['released'], result
+        assert set(result['arm_finish']) == {'right'}
+        end = result['arm_finish']['right']
+        assert end['status'] == 'home_verified' and result['last_stage'] == 'return_home'
+        assert end['home_pos_err_mm'] <= 3 and end['home_rot_err_deg'] <= 2
+        np.testing.assert_allclose(end['xyz_mm'], initial['right']['xyz_mm'], atol=3.)
+        final = rua.call('state')
+        np.testing.assert_allclose(final['right']['xyz_mm'], end['xyz_mm'], atol=1.)
+        np.testing.assert_allclose(final['left']['xyz_mm'], initial['left']['xyz_mm'], atol=.1)
+        steps = receipts.read(result['diagnostics_id'], 'steps')['result']
+        assert [s['stage'] for s in steps] == ['set', 'move_pose', 'move_pose', 'move_guarded', 'return_home']
+        print('right TCP after push:', end)
+        assert http.get('/api/state').json()['task_success']

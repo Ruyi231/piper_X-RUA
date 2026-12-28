@@ -25,7 +25,7 @@ actions = [
     dict(type='gripper', action='open'),
     rua.move_pose(exit_xyz, exit_rpy),
 ]
-plan = rua.plan(actions, arm=arm, finish=finish)
+plan = rua.plan(actions, arm=arm, finish='home')
 ```
 
 PowerShell 等价字段（`$actions` 中的每个动作都使用当前测量值，`$carryMoves` 为 Agent 编写的完整搬运段）：
@@ -42,9 +42,9 @@ $actions = @(
   @{type='gripper'; action='open'},
   @{type='move_pose'; target_xyz_mm=$exit; target_rpy_deg=$exitRPY}
 )
-$plan = @{arm=$arm; actions=$actions; finish=$finish}
+$plan = @{arm=$arm; actions=$actions; finish='home'}
 ```
 
-**收尾也要规划**：显式指定 `finish`，不要依赖隐式回位。`hold` 保留末位（包括指定终姿或持物等待）；授权回位用 `finish='home'` 或显式 `return_home` 动作。另可选 `standby` 待机、`retreat` 上退。自行写收尾路径时用 `hold`，不再追加动作。未确认释放、失败或急停不补发回位，禁止用复位代替回位。
+**收尾也要规划**：完整任务默认 `finish='home'`，仅参与臂回标称 TCP，不重置夹爪。仅明确指定其他终态或有连续操作才按 [收尾规则](compare.md) 改变。持物等待和纯移动不附加回位。`standby` 是待机，`retreat` 是上退，均非 Home。未确认释放、失败或急停不补发回位，禁止用复位代替回位。
 
 按 [完整方案对比](compare.md) 做同帧整案几何预检。`check-program` 等价 `preview`，仅预览单条轨迹，不能代替整案比较。保持原臂、姿态、动作和 `finish`，获准后只执行通过的整案一次。失败按 [停止规则](recovery.md) 处理；成功后用新图核对物品和终态，接触或开度不能证明身份。

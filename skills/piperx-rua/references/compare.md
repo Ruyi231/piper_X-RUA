@@ -2,6 +2,12 @@
 
 普通抓放和复杂任务走同一入口。抓取复用 [分析](perception.md) 返回帧和几何；[空爪接触](contact.md) 用当帧实测表面。Agent 自写 [完整程序](trajectory.md)，包括收尾。只预检不执行时到选案为止。Python 与 CLI 二选一，不重复发包。
 
+## 收尾与验收
+
+- 完整抓放、交接、空爪接触默认 `finish='home'`，将所有参与臂的回程一起预检。若回程受阻，仅离线改案；不得为通过预检而删掉回程。纯移动或持物等待不追加。明确指定上退或待机时分别用 `retreat`、`standby`。
+- 完整任务仅用户明确要求留位时可写 `finish='hold', hold_reason='user_requested'`；确有已授权的后续连续操作时用 `hold_reason='continuation'`，末段仍规划回位。不得虚构理由。单案 CLI 对应 `--finish hold --hold-reason …`。理由仅客户端校验，不传 HTTP。
+- 按 `arm_finish[臂名].status` 逐臂报告：仅整案成功且 `home_verified` 可说“已归位”。`released` 只证实脱离接触，`local_retract` 是沿来路退开，`retreat` 是竖直上退，`standby` 是待机，`hold` 为保留末位。不得笼统说“已撤离”。缺反馈、超差或失败须说明未确认，不能补发。新图只验收物品，不替代 TCP 反馈。
+
 ## Python SDK
 
 仓库根目录先 `. .\env.ps1`，用 `.\.venv\Scripts\python.exe -B -X utf8`。同一 Python 进程保留候选、回执和 `batch`，不拼子进程或解析终端输出。
@@ -11,8 +17,8 @@ import sys
 sys.path.insert(0, 'skills/piperx-rua')
 import rua
 
-# actions、arm、finish 和 frame_id 均来自本轮规划；双臂也可逐动作给 arm。
-plan = rua.plan(actions, arm=arm, finish=finish)
+# 完整任务；双臂也可逐动作给 arm。
+plan = rua.plan(actions, arm=arm, finish='home')
 programs = [plan]  # 可并列其他手写整案，不拆分前后段
 rid = rua.new_id()  # 发包前保留；改案换新 ID
 batch = rua.Batch(frame_id, programs)
@@ -34,7 +40,7 @@ r = batch.compare(receipt_id=rid, repair_retreat=allow_detour)
 
 - Agent 从当前帧的可见支撑、对夹宽度、净空和末端目标反推方案。未指定部位时**没有部位偏好**，主动比较不同夹持点、方向、高度；[交接](bimanual.md) 时联合改变交出点、接手点、交接姿态，获准时也可换起手臂。不得按任务名、物品名预设动作或复制示例。
 - 固定用户指定的目标、部位、手臂、姿态、路径、交接方式和终态。只变更未限定的自由度；每组都写全获准的动作，不能把前后段拆成不同方案。证据只够一组就只验一组，不凑数。
-- `compare-programs --frame-id ID --programs JSON [--brief]`，`JSON` 可替换为 `-` 从标准输入读取。一次传 1–4 组，数组每项为 `{arm?, actions, finish?}`，与 `execute-program` 规则相同。组内默认 `arm` 为 `left` 或 `right`，逐动作可覆盖；省略默认臂时逐项必填。只在外层传一次帧 ID。各组从同一关节读数和 RGB-D 观测独立做整条路径的几何预检，不串接、不实动、不自动选案。
+- `compare-programs --frame-id ID --programs JSON [--brief]`，`JSON` 可替换为 `-` 从标准输入读取。一次传 1–4 组，数组每项为 `{arm?, actions, finish?, hold_reason?}`，与 `execute-program` 规则相同。组内默认 `arm` 为 `left` 或 `right`，逐动作可覆盖；省略默认臂时逐项必填。只在外层传一次帧 ID。各组从同一关节读数和 RGB-D 观测独立做整条路径的几何预检，不串接、不实动、不自动选案。
 
 `duplicate_of` 是整案重复，不算新尝试；`similar_pickup_to` 表示同臂起手位置差 ≤4 mm、姿态差 ≤5° 且夹宽差 ≤3 mm。同一夹姿失败时优先改变未限定的夹持部位或方向；若仅撤离段几何受阻，则保留此前缀。`reused_prefix_steps` 是离线检查点复用数，不是实动步数。
 
@@ -85,6 +91,7 @@ $checkedFrame = $null
 $armArgs = @()
 if ($selected.arm) { $armArgs = @('--arm', $selected.arm) }
 if ($selected.finish) { $armArgs += @('--finish', $selected.finish) }
+if ($selected.hold_reason) { $armArgs += @('--hold-reason', $selected.hold_reason) }
 $json = ConvertTo-Json -InputObject $selected.actions -Depth 12 -Compress
 $json | & $py $cli execute-program --brief --frame-id $id @armArgs --actions -
 ```

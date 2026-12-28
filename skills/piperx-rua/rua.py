@@ -57,9 +57,9 @@ def move_guarded(surface_xyz_mm, target_xyz_mm, *, retract_mm, force_limit_n, ar
                 **_fields(arm=arm, max_speed_mps=max_speed_mps, contact_radius_mm=contact_radius_mm))
 
 
-def plan(actions, *, arm=None, finish=None):
+def plan(actions, *, arm=None, finish=None, hold_reason=None):
     """Copy an agent-written program without adding moves or selecting an arm."""
-    return dict(actions=deepcopy(actions), **_fields(arm=arm, finish=finish))
+    return dict(actions=deepcopy(actions), **_fields(arm=arm, finish=finish, hold_reason=hold_reason))
 
 
 def _batch(command, frame_id, programs, repair_retreat, receipt_id):
@@ -82,15 +82,17 @@ def recover_comparison(receipt_id, frame_id, programs, *, repair_retreat=False):
     return _batch('recover-comparison', frame_id, programs, repair_retreat, receipt_id)
 
 
-def _program(command, frame_id, actions, *, arm=None, finish=None):
+def _program(command, frame_id, actions, *, arm=None, finish=None, hold_reason=None):
     options = [] if arm is None else ['--arm', arm]
     if finish is not None:
         options.extend(['--finish', finish])
+    if hold_reason is not None:
+        options.extend(['--hold-reason', hold_reason])
     return call(command, '--brief', '--frame-id', frame_id, '--actions', actions, *options)
 
 
-def preview(frame_id, actions, *, arm=None, finish=None):
-    return _program('preview', frame_id, actions, arm=arm, finish=finish)
+def preview(frame_id, actions, *, arm=None, finish=None, hold_reason=None):
+    return _program('preview', frame_id, actions, arm=arm, finish=finish, hold_reason=hold_reason)
 
 
 def check_program(frame_id, plan):
