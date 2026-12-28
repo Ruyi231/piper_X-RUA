@@ -15,6 +15,7 @@ from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
 from .kinematics import Kinematics, ObservedWorld
 from .task_finish import END_STAGES, expand, exit_paths
+from .contact_motion import TouchGate, stroke
 from .safety import reject
 
 
@@ -37,6 +38,7 @@ class Stage:
     min_opening: float | None = None
     receive_from: str | None = None
     protect: bool = False
+    surface: tuple | None = None
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
@@ -77,7 +79,13 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         opening = expected = None
         start = d.qpos[joints].copy()
         pads = carrying or name == 'close'
-        policy = robot.policy(arm, pads, protect)
+        surface = getattr(action, 'surface_xyz_mm', None)
+        if surface is not None:
+            if name not in robot.contact_modes:
+                return None, i, reject('当前工位未授权这种接触运动', 'UNSUPPORTED')
+            if holds:
+                return None, i, reject('有负载时禁止推按', 'BUSY')
+        policy = robot.policy(arm, pads or surface is not None, protect)
         minimum = getattr(action, 'min_opening_mm', None)
         if protect and carrying and isinstance(action, Grip) and name != 'open':
             return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
@@ -119,6 +127,12 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                     world = ObservedWorld.from_views(views)
                 routes = exit_paths(d, arm, name, home, world)
                 arc = True
+            elif surface is not None:
+                world = getattr(robot, 'world', None) or ObservedWorld.from_views(views)
+                try:
+                    points, guard = stroke(d, arm, action, world)
+                except perception.VisionError as exc:
+                    return None, i, reject(str(exc), exc.code)
             elif arc:
                 points = trajectory_planner.arc_waypoints(pose(d, arm)[0], leg.target_xyz_mm,
                                                           leg.target_rpy_deg, leg.clearance_mm)
@@ -155,7 +169,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
         prepared.append(Stage(arm, name, start, command, policy, expected, minimum,
-                              donor, protect))
+                              donor, protect, surface))
         if evidence is not None:
             evidence.save(i, d, holds, program, duration, prepared[-1])
     return prepared, None, None
@@ -194,7 +208,8 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
                                 phase='execution', stage=stage, arm=arm)
         policy = item.allowed
         if policy is None and item.protect:
-            policy = robot.live_policy(arm, arm in guarded or stage == 'close', any(side != arm for side in guarded))
+            policy = robot.live_policy(arm, arm in guarded or stage == 'close' or item.surface is not None,
+                                       any(side != arm for side in guarded))
         if command is None:
             status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹持', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
@@ -228,8 +243,13 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         elif np.max(abs(robot.joint_angles(arm)-start)) > .01:
             status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
         else:
+            touch = TouchGate(item.surface) if item.surface is not None else None
+            options = {'touch': touch} if touch else {}
             status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=policy,
-                                       required_holds=required)
+                                       required_holds=required, **options)
+            if touch:
+                timing['contact'] = dict(samples=touch.samples, peak_normal_n=round(touch.peak_n, 3),
+                                         released=not touch.touching)
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
@@ -338,8 +358,10 @@ def _compare(robot, req, cancel, views, refresh, result):
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
         if not physics:
             row.update(evidence.metrics)
-            row['runtime_checks'] = [getattr(a, 'receive_from', None) and 'transfer' or 'grasp'
-                                     for a in plan.actions if getattr(a, 'action', None) == 'close']
+            row['runtime_checks'] = [('transfer' if a.receive_from else 'grasp')
+                                     if getattr(a, 'action', None) == 'close' else 'contact'
+                                     for a in plan.actions if getattr(a, 'action', None) == 'close'
+                                     or a.type in ('push', 'press')]
         if req.repair_retreat and not verdict.ok:
             repair = search(plan, verdict, evidence, cancel, rehearse)
             if repair is not None:

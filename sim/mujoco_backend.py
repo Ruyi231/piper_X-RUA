@@ -11,12 +11,14 @@ from scipy.spatial.transform import Rotation
 
 from shared.feedback import CONTACT_N, JawReading
 from shared.objects import GSO_LAYOUTS
+from shared.scenes import SCENES
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
                             StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
 from . import perception, trajectory_planner
 from .camera_renderer import CameraRenderer, arm_depth_options, camera_views
 from .jaw_feedback import JawFeedback
+from .contact_motion import TouchGate
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
 from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
                      reject, separation_error, unsafe, workspace)
@@ -48,6 +50,7 @@ class _Motion:
     require_grasp: bool = False
     allowed: np.ndarray | None = None
     closure: JawFeedback | None = None
+    touch: TouchGate | None = None
     contact_body: int | None = None
     required_holds: tuple = ()
     load_interlocks: tuple = ()
@@ -186,12 +189,13 @@ class MuJoCoBimanualBackend(RobotBackend):
                                 allowed=self.live_policy(req.arm, req.arm in context.loaded,
                                                          bool(context.loaded - {req.arm})))
 
-    def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None, required_holds=()):
+    def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None, required_holds=(), touch=None):
         joints = arm_slice(self.model, arm)
         if plan.controls.shape[1] == 8:  # synchronized arm + both fingers
             joints = slice(joints.start, joints.stop+2)
         motion = _Motion(joints, plan.controls, cancel, arm, plan.goal,
-                         clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed, required_holds=required_holds)
+                         clamped=False, trajectory=True, require_grasp=require_grasp, allowed=allowed,
+                         required_holds=required_holds, touch=touch)
         if live is getattr(self, '_generation', None):
             with self._lock:
                 if live is not self._generation:
@@ -378,6 +382,12 @@ class MuJoCoBimanualBackend(RobotBackend):
         with self._lock:
             return self._generation
 
+    @property
+    def contact_modes(self):
+        # Advertise interaction capabilities, not object identities/coordinates.
+        kind = SCENES[self.scene]['kind']
+        return {'push': ('push',), 'slide': ('push',), 'press': ('press',)}.get(kind, ())
+
     def sample_joints(self):
         from .kinematics import JointSample
         with self._lock:
@@ -417,6 +427,9 @@ class MuJoCoBimanualBackend(RobotBackend):
         return self._contact_body(d, arm) is not None
 
     def _contact_body(self, d, arm):
+        # A press with both pads is not a confirmed payload.
+        if self.scene in STATIONS:
+            return None
         # Both jaws must touch the same body, not necessarily the same hull.
         p, q = self._pads[arm]
         touching = {p: set(), q: set()}
@@ -450,6 +463,9 @@ class MuJoCoBimanualBackend(RobotBackend):
             return self._finish(separation_error(np.linalg.norm(diff)))
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
+        if motion.touch is not None:
+            if error := motion.touch.sample(d, self._pads[motion.arm], self._targets):
+                return self._finish(error)
         if motion.required_holds:
             lost = (any(not hold.valid(self._jaw_reading(d, hold.arm)) for hold in motion.required_holds)
                     or any(self._contact_body(d, side) != body for side, body in motion.load_interlocks))
@@ -484,6 +500,9 @@ class MuJoCoBimanualBackend(RobotBackend):
         for arm, other in (('left', 'right'), ('right', 'left')):
             if error := unsafe(self.model, d, arm, d.site(arm+'_tcp').xpos, None,
                                d.site(other+'_tcp').xpos):
+                return self._finish(error)
+        if motion.touch is not None:
+            if error := motion.touch.outcome():
                 return self._finish(error)
         if motion.goal:
             arm = motion.arm

@@ -116,6 +116,7 @@ class Kinematics:
         sample = source.sample_joints()
         self.model, self.allowed = robot_model()
         self.home = sample.home
+        self.contact_modes = getattr(source, 'contact_modes', ())
         self.initial = mj.MjData(self.model)
         self.initial.qpos[:] = sample.positions
         mj.mj_fwdPosition(self.model, self.initial)

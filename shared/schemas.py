@@ -15,7 +15,7 @@ Code = Literal["OK", "INVALID_REQUEST", "LIMIT_CLAMPED", "STEP_LIMIT", "WORKSPAC
                "TABLE_COLLISION", "OBSTACLE_COLLISION", "JOINT_LIMIT", "IK_UNREACHABLE",
                "TRACKING_ERROR", "BUSY", "ESTOP_ACTIVE", "TRAJECTORY_LIMIT", "UNSUPPORTED", "STALE_FRAME",
                "EMPTY_SELECTION", "INSUFFICIENT_POINTS", "SEGMENTATION_FAILED", "GRIPPER_CLEARANCE", "INVALID_DESTINATION",
-               "NO_GRASP", "GRASP_FAILED", "GRASP_LOST", "RELEASE_FAILED", "SENSOR_ERROR", "PLACEMENT_UNCONFIRMED"]
+               "NO_GRASP", "GRASP_FAILED", "GRASP_LOST", "CONTACT_MISSED", "RELEASE_FAILED", "SENSOR_ERROR", "PLACEMENT_UNCONFIRMED"]
 Vec3 = tuple[float, float, float]
 
 
@@ -248,6 +248,14 @@ class Spline(Model):
     duration_s: Duration | None = None
 
 
+class ContactStroke(Model):
+    type: Literal['push', 'press']
+    arm: Arm | None = None
+    surface_xyz_mm: Coordinates
+    target_xyz_mm: Coordinates
+    max_speed_mps: float = Field(default=.045, strict=True, ge=.005, le=.08)
+
+
 class ProgramGrip(Grip):
     arm: Arm | None = None
     expected_width_mm: Width | None = None
@@ -275,7 +283,7 @@ class ProgramPlan(Model):
     # default once, before submission, for both comparison and execution.
     finish: Finish = 'hold'
     arm: Arm | None = None
-    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | ProgramGuard,
+    actions: list[Annotated[ProgramArc | ProgramLine | Spline | ContactStroke | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
     @model_validator(mode='after')

@@ -16,7 +16,7 @@ REQUESTS = {
     'move-traj': schemas.TrajectoryRequest, 'evaluate-grasp': schemas.EvaluateGraspRequest,
     'evaluate-grasps': schemas.EvaluateGraspsRequest, 'inspect-grasps': schemas.InspectGraspsRequest,
 }
-AXES = {'target_xyz_mm': 'XYZ', 'xyz_mm': 'XYZ', 'target_rpy_deg': 'RPY', 'rpy_deg': 'RPY'}
+AXES = {'surface_xyz_mm': 'XYZ', 'target_xyz_mm': 'XYZ', 'xyz_mm': 'XYZ', 'target_rpy_deg': 'RPY', 'rpy_deg': 'RPY'}
 SCALARS = {'clearance_mm', 'duration_s', 'max_speed_mps', 'opening_mm', 'expected_width_mm', 'min_opening_mm'}
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
 
@@ -75,6 +75,8 @@ def _task_end(program):
         arm = a.get('arm') or program.get('arm')
         if a['type'] in ('return_home', 'standby', 'retreat'):
             return  # explicit routing, no implicit suffix
+        if a['type'] in ('push', 'press'):
+            completed = True
         if a.get('action') == 'close':
             active.add(arm)
         elif a.get('action') == 'open' and arm in active:
