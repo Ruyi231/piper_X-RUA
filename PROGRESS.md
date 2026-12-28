@@ -1,6 +1,11 @@
 # 项目进度
 
 ## 当前阶段
+### 2026-12-28 · RUA 回执与空中交接避让
+- `be46eb7`、`08039c8`：修复 Windows 调用方按 GBK 解读 UTF-8 中文回执。管道输出 ASCII 转义 JSON，交互终端保留中文；[Python SDK](skills/piperx-rua/rua.py) 进程内复用相同校验与单次调用。CP936、PowerShell 5.1/7.7 均读回原四条碰撞，7 段技能示例语法通过。
+- `f43045b`：几何比较可预分配 `--receipt-id`；`recover-comparison` 按 ID、帧、方案顺序及选项只读恢复，不查询最新文件、不发 HTTP、不从存档执行。超时、过期、残缺和实动回执不可当作有效比较。
+- `f6f4563`：Agent 显式选接收臂待机与进场路线，`replan` 区分抓前、持物、接手冲突。隔离 GSO 左腕近拍回位后，复现原 4 案拒绝（2/1/1），同帧显式避让改案几何预检 2.111 s，17 步仿真验证同物交接、松爪和杯子入盒（`.tmp/sdk-isolated01.log`）。不改碰撞阈值，未操作用户现场。
+- 全量 pytest **369 通过，651.99 s**（`.tmp/rua-wire-all01.log`）；GSO 分拣/交接四路 640×480 分别 13.13/18.31 Hz，HTTP 轨迹急停含回复与状态查询 12.84 ms。未验证独显型号或真机。
 ### 2026-12-28 · RUA 几何预检与在线反馈
 - `c1126a2`、`4aa9e91`：`PIPERX_RUNTIME` 默认 sim；shadow 仅允许观测、几何预检和急停，拒绝运动、复位及物理诊断。面板、look 与预拍入口同步权限。real 无硬件驱动及独立保护，启动失败。技能入口双份 1793 B；权限、Hook 和回执 55 项通过。
 - `47e39ef`、`50ee71f`：机器人 FK、Mink、关节限位、桌面、跨臂与 RGB-D 可见表面为默认预检，程序不再强制复制动态场景做 PD 预演。`compare-programs --preflight physics` 仅仿真诊断。几何比较同批复用关节前缀，撤离绕行复用 13 步，执行重新校验；禁用现场快照和步进的隔离测试、比较与退避共 22 项通过。
@@ -89,7 +94,6 @@
 - `backend/streams.py`、`sim/camera_renderer.py`：原基准部分窗口不足，改为单 GL + 并行 JPEG、定时漂移补偿，仅腕部实时流略去阴影，所有拍照与主侧实时保留阴影。`tests.benchmark --skill` 4×640×480、5×2 s：积木自动抓放回位 8.45 s，每路均值 14.0–14.1 Hz、最低 13.5，峰值 298.1 MiB；GSO 杯把 12.72 s，14.5–14.6 Hz、最低 14.0，420.7 MiB。Python 服务 C 盘写入审计通过；未单独验证 MX350，不含外部大模型推理。
 
 ## 2026-12-24 · Robot-Use Agent
-
 - `sim/trajectory_planner.py`、`sim/mujoco_backend.py`：单段五次最小加加速度，多航点三次 Hermite 样条、S 形时间律和四元数 SLERP，弧线带竖直段及平滑转角。独立 MjData + Mink QP 预检整条路径，复核关节样条中点、指尖高度、真实接触和跨臂间距；失败返回航点索引、原因及残差，不下发部分路径。500 Hz 物理线程逐 tick 写 ctrl；预检不预测携带物未来运动，仍启用在线碰撞拦截。
 - `sim/perception.py`：同一快照输出 4×640×480 原图、可选 80 px 网格、真实 GL 视锥 K 和右手 T_world_cam（m）；头图负 fx 表示镜像。`frame_id` 绑定最近一次观测的延迟深度渲染，默认取 5×5 有效深度中值，反投影只使用深度和相机参数。照片默认在 `logs/observations/`；示例 `docs/cameras/rua_head_grid.png`。
 - `backend/app.py`、`shared/schemas.py`、`frontend/panel.js`、`frontend/panel.css`：5 个接口均接 Episode 和急停锁存。深度/RGB 与 MJPEG 共用 GL 线程，PNG 在另一线程保存。真实 Edge 验证外部轨迹百分比、按钮互斥、ESC 中断、人工解锁和原四场景。协议见 `contracts/api_contract.md`。
@@ -98,7 +102,6 @@
 - `tests/benchmark.py --rua`：Intel UHD，四路 640×480，10 s（5×2 s）窗口并发弧线、按需拍照和测深。单臂每路均值 12.5–12.6 Hz、最低 12.0 Hz、峰值 259.2 MiB；GSO 分拣均值 11.5–11.6 Hz、最低 10.0 Hz、峰值 386.2 MiB。服务 Python 写 C 盘审计均为 0，不覆盖系统/驱动。未在 MX350 实测。
 
 ## 2026-12-23 · GSO 家居分拣与实物交接
-
 - `scripts/fetch_gso_objects.py`：仅取 `kevinzakka/mujoco_scanned_objects@6ff8d275cebfd5b47e49685e3cfbe64b20e49a3c` 五个目录的 175 个源文件与 LICENSE，未克隆全库。`assets/objects/gso/PROVENANCE.json` 记录许可、变换和 SHA-256；`--offline` 校验重建通过。蓝绿马克杯、黄色可可粉罐、巧克力礼盒、橙色机器人、浅蓝碗（备用）Y 宽分别 63/37/49/43/74 mm，质量 80–115 g。
 - `sim/scene_builder.py`、`sim/mujoco_backend.py`、`sim/safety.py`、`sim/camera_renderer.py`：按场景懒编译并整体切换模型、状态和 IK，GL 线程切换渲染器。每件为自由刚体，保留原始 UV/PNG 与 32 个凸碰撞体；无碰撞视觉网格、condim=4、摩擦 1/.01/.002。按所有网格最低点留 2 mm，马克杯扫描底面校平 2.23° 后 1 s 静置达标。双指必须接触同一物体，可触及不同凸片。
 - `shared/objects.py`、`shared/schemas.py`、`backend/mock_backend.py`、`frontend/`：`/api/reset` 和面板支持全部四场景。`objects` 提供每件物品 ID、中文名、实时质心与释放状态。按语音目标分拣时须核对该 ID 的 `released_in_box`，不把任一物体入盒当作选对。契约与参考抓取坐标见 `contracts/api_contract.md`、`README.md`。
@@ -107,21 +110,18 @@
 - `python -m tests.benchmark --large --scene <场景 ID>`：Windows 11，OpenGL 查询为 Intel UHD；四路同时推流，各 5×2 s，叠加 80/40 mm 连续往返。分拣每路均值 12.6 Hz、窗口最低 12.0 Hz，51 次请求峰值 218.0 ms，峰值 361.9 MiB；交接每路均值 12.8 Hz、最低 12.5 Hz，52 次请求峰值 216.8 ms，峰值 290.8 MiB。推流运动 CPU 分别为 107.9% / 78.4%（单逻辑核 100%）。两轮测试服务 Python 写入 C 盘均 0 次，不含系统、浏览器和驱动。
 
 ## 2026-12-23 · 连续实时物理
-
 - `sim/mujoco_backend.py`：原实现请求内快算整段轨迹后才换快照，闲时停步。现由唯一物理线程按 perf_counter + sleep 限速，锁内每 2 ms 推进一步；动作只规划、提交 PD 控制轨迹并等到位/超时。FK 预检仅写私有副本，实时关节由 ctrl 驱动；状态与渲染在锁外使用独立快照，移除动作级 JPEG 缓存。急停/执行异常就地制动，不倒放场景；close 停止并回收线程。
 - `sim/scene_builder.py`、`assets/piper_x/mjcf/dual.xml`、`sim/safety.py`：保留 45 g 自由积木，原 mocap 收纳盒改为 218.85 g 自由刚体，6 mm 盒底、8 mm 壁，按几何积分惯量。允许盒体与桌面接触；入盒按动态盒体局部坐标判断。无焊接、物体绑定、运行时位姿搬运或自由关节阻尼。implicitfast、重力 -9.81、impratio=10、noslip_iterations=3；指垫 condim=4、摩擦 1.2/0.01/0.002。
 - `tests/test_sim.py`：只在测试初态将积木置于 250 mm，带倾角及水平初速，逐步采样。1.200 s 仿真对应 1.199 s 墙钟，前 180 ms 满足重力轨迹；192 ms 碰盒沿，峰值角速度 38.74 rad/s，反弹翻转后静止于盒底（中心 Z=25.995 mm）。另用真实夹持抬至 250 mm，松爪中 Z=227.89 mm，约 142 ms 返回时 Z=163.47 mm，不再操作仍继续落到桌面；侧视帧连续变化。
 - `tests/test_e2e.py` 验证 POST 等待阶段并发 GET 可见中间位姿；`tests/check_panel.py` 验证急停以外的预检拒绝允许既有伺服微小收敛。`tests/benchmark.py` 按墙钟运行 10 s，不再假设 60 ms 完成一次动作。`README.md`、`contracts/api_contract.md` 同步动作、超时及急停语义。
 
 ## 2026-12-23 · 同臂近邻碰撞与空中交接
-
 - 历史日志 `ebbe43c162ce4ae28ff8a36a71850119` 的 16 次 SELF_COLLISION 中，7 次是左腕 link4/link6，4 次是旧 90 mm 间距拦截，5 次是左指杆与右 link4 的跨臂碰撞，后者仍须拦截。
 - `sim/safety.py`、`sim/scene_builder.py`、`assets/piper_x/mjcf/dual.xml` 共用同臂近邻规则，每臂 21 对，按 body 覆盖两指 gripper_link1/2 的指垫、指杆。验证两臂 J5=85° 时 link4/link6 凸包重叠不再生成接触。未改关节、碰撞体或自由积木。
 - `sim/mujoco_backend.py`、`sim/safety.py`、`contracts/api_contract.md`：规划及逐物理步统一 TCP 下限 40 mm；39.99 mm 拒绝，40 mm 通过间距检查。跨臂和同臂非近邻几何仍独立拦截；同高并排夹爪的壳体碰撞由预检拒绝。
 - `tests/test_sim.py`：纯动作驱动左臂抓取上缘并提至中央，右臂全开、倾斜 60° 从 -Y 靠近后闭合。四指垫同时接触 40 mm 积木时 TCP 间距 48.371 mm，积木中心 (0.011, 0.176, 119.830) mm。左臂释放退开，右臂独立抬高 40 mm 再沿 -Y 搬运 80 mm。双臂各 50 次点击 IK 最大耗时左 7.58、右 9.05 ms。
 
 ## 2026-12-23 · IK 与限位排查
-
 - 修复前同一条带独立采样：两臂各 408/500，分别有 92 点失败，其中 81 点最终 J4 贴限。原 Y 已有 ±400 mm，原后端已有 ≤10 mm 子步；主因是底座布局、米和弧度混用同一 1e-6 收敛阈值、固定阻尼单初值、执行端把跟踪偏差误报 IK。另有 165 mm 一刀切间距、按满开估计指尖及所有安全拒绝误用 LIMIT_CLAMPED。
 - `sim/scene_builder.py`、`sim/workcell.py`、`assets/piper_x/mjcf/dual.xml`：底座由 (190, ±260, 0) 调为 (240, ±170, 150) mm，增加实体增高座，保持官方关节、臂长和任务物体位置。本轮 Mink 迁移未再改变场景或官方关节范围。
 - `sim/safety.py`、`sim/mujoco_backend.py`：保留两臂 Y ±400 mm，单轴跨界可执行时先钳位，成功才返回 LIMIT_CLAMPED。按当前夹爪开度与姿态投影指垫和指杆，距桌面留 1 mm。TCP 下限 40 mm，逐物理步另查真实接触；错位 141.42 mm 可通过，同高并排时夹爪壳体约 164 mm 已接触，仍拒绝。

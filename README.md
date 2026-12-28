@@ -60,6 +60,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 ### 按需加载与本地回执
 
 - [项目入口](AGENTS.md) 只负责分流和安全。开发再读 [开发约定](docs/development.md) 与进度；日常操作只读 [基础技能](skills/piperx-rua/SKILL.md)。同名 `.agents` 文件是技能发现副本，不重复读。仅专项任务进入 `skills/piperx-rua/references/`。桌面端需在新会话使用精简入口，旧对话历史不会被清除。
+- Python 编排从项目根目录按 [SDK 示例](skills/piperx-rua/references/compare.md) 导入 `rua`，直接收字典，不用临时 `subprocess`。终端保留 UTF-8，管道 JSON 转义非 ASCII 字符，GBK 和 UTF-8 调用方解析后得到相同中文。几何比较可事先指定 `--receipt-id`；绑定的存档额外记录本轮帧和请求参数，`recover-comparison` 只校验并读本地记录，不能作为执行指令。
 - `tidy-item`、`execute-program` 的 `--brief` 只改变 CLI 回执，不改变底层请求、运动权限或 HTTP 契约；不加仍返回完整字段。`executed=true` 表示进入执行，可能只是观察、避让或失败的尝试；`false` 表示未执行；`null` 或缺失表示不确定。实动请求失败即停，禁止为获取详情重发动作。`duration_s` 为服务端总耗时，不含模型读图、思考和工具启动。
 - `--brief`、评估、预览、近拍及本地预检错误将完整回执保存在项目 `logs/rua/<diagnostics_id>.json`，不保存用户提示或复制图片。需要排障时 `& $py $cli diagnostics $result.diagnostics_id --section steps`，按需选 `inspection`、`grasp`、`verification`、`issues` 或 `all`。查询只读文件，不连接服务，不触发拍照或运动。见[诊断说明](skills/piperx-rua/references/recovery.md)。
 
@@ -67,7 +68,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 自定义轨迹、双臂交接：`look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原案或修复案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
-交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预检通过的替代方案；按 [选案规程](skills/piperx-rua/references/compare.md) 替换指定动作。几何比较仅在同批复用已验证前缀，实动前仍从起点完整预检。
+[交接前](skills/piperx-rua/references/bimanual.md)先检查接收臂是否占道。Agent 可用 `rua.with_standby` 把自己选的避让动作加入候选；CLI 和 SDK 在交接前跨臂碰撞时附带 `replan` 建议，不自动移动，也不改变后端判定。交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预检通过的替代方案；按 [选案规程](skills/piperx-rua/references/compare.md) 替换指定动作。几何比较仅在同批复用已验证前缀，实动前仍从起点完整预检。
 
 **默认预检不是物理预演**。`check`、轨迹、快捷技能与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取或交接。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 `compare-programs --preflight physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
 
