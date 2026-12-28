@@ -1,4 +1,5 @@
 """In-process RUA client. No shell, implicit retries, plan selection or execution."""
+from copy import deepcopy
 import json
 from uuid import uuid4
 
@@ -18,6 +19,47 @@ def call(*args):
 
 def new_id():
     return uuid4().hex
+
+
+def _vector(value, size=3):
+    # Do not split a single numeric string into separate axes.
+    if not isinstance(value, (list, tuple)) or len(value) != size:
+        raise ValueError(f'expected a vector with {size} components')
+    return list(value)
+
+
+def inspect(frame_id, target_uv, *, scan='off', arm=None, suggest_grasps=False):
+    """Analyze the chosen pixel. Wrist motion is opt-in; suggestions are not actions."""
+    if not isinstance(suggest_grasps, bool):
+        raise TypeError('suggest_grasps must be boolean')
+    u, v = _vector(target_uv, 2)
+    options = [] if arm is None else ['--arm', arm]
+    if suggest_grasps:
+        options.append('--suggest-grasps')
+    return call('analyze-region', '--brief', '--frame-id', frame_id, '--target', u, v, '--scan', scan, *options)
+
+
+def _fields(**values):
+    return {k: v for k, v in values.items() if v is not None}
+
+
+def move_pose(target_xyz_mm, target_rpy_deg, *, arm=None, max_speed_mps=None, duration_s=None):
+    """Build a straight TCP move with explicit attitude, not an inferred grasp."""
+    return dict(type='move_pose', target_xyz_mm=_vector(target_xyz_mm), target_rpy_deg=_vector(target_rpy_deg),
+                **_fields(arm=arm, max_speed_mps=max_speed_mps, duration_s=duration_s))
+
+
+def move_guarded(surface_xyz_mm, target_xyz_mm, *, retract_mm, force_limit_n, arm=None,
+                 max_speed_mps=None, contact_radius_mm=None):
+    """Keep the preceding pose's orientation and jaw opening through contact and withdrawal."""
+    return dict(type='move_guarded', surface_xyz_mm=_vector(surface_xyz_mm), target_xyz_mm=_vector(target_xyz_mm),
+                retract_mm=retract_mm, force_limit_n=force_limit_n,
+                **_fields(arm=arm, max_speed_mps=max_speed_mps, contact_radius_mm=contact_radius_mm))
+
+
+def plan(actions, *, arm=None, finish=None):
+    """Copy an agent-written program without adding moves or selecting an arm."""
+    return dict(actions=deepcopy(actions), **_fields(arm=arm, finish=finish))
 
 
 def _batch(command, frame_id, programs, repair_retreat, receipt_id):
@@ -40,11 +82,55 @@ def recover_comparison(receipt_id, frame_id, programs, *, repair_retreat=False):
     return _batch('recover-comparison', frame_id, programs, repair_retreat, receipt_id)
 
 
-def preview(frame_id, actions, *, arm=None, finish=None):
+def _program(command, frame_id, actions, *, arm=None, finish=None):
     options = [] if arm is None else ['--arm', arm]
     if finish is not None:
         options.extend(['--finish', finish])
-    return call('preview', '--brief', '--frame-id', frame_id, '--actions', actions, *options)
+    return call(command, '--brief', '--frame-id', frame_id, '--actions', actions, *options)
+
+
+def preview(frame_id, actions, *, arm=None, finish=None):
+    return _program('preview', frame_id, actions, arm=arm, finish=finish)
+
+
+def check_program(frame_id, plan):
+    """Preview a single plan; this does not select it or enable submission."""
+    return preview(frame_id, **plan)
+
+
+class Batch:
+    """One live comparison and at most one explicit submission of an original plan."""
+
+    def __init__(self, frame_id, programs):
+        if not isinstance(programs, (list, tuple)):
+            raise TypeError('expected a sequence of plans')
+        self._frame_id = frame_id
+        self._programs = deepcopy(programs)
+        self._passed = None
+
+    def compare(self, *, repair_retreat=False, receipt_id=None):
+        if self._passed is not None:
+            raise RuntimeError('batch already compared')
+        self._passed = set()
+        report = compare(self._frame_id, self._programs, repair_retreat=repair_retreat, receipt_id=receipt_id)
+        rows = report.get('evaluations')
+        if (report.get('ok') is True and report.get('code') == 'OK' and not report.get('diagnostic_only')
+                and report.get('preflight') == 'geometry' and report.get('executed') is False
+                and isinstance(rows, list) and len(rows) == len(self._programs)
+                and all(isinstance(row, dict) and type(row.get('index')) is int and row['index'] == i
+                        for i, row in enumerate(rows))):
+            self._passed = {i for i, row in enumerate(rows) if row.get('ok') is True and row.get('code') == 'OK'
+                            and i in report.get('passed_indices', [])}
+        return report
+
+    def submit(self, index, *, authorized):
+        """The caller must check live authority and choose a passed original index."""
+        if authorized is not True:
+            raise PermissionError('explicit motion authorization required')
+        if type(index) is not int or not self._passed or index not in self._passed:
+            raise ValueError('expected an unsubmitted passing plan from this comparison')
+        self._passed.clear()  # Consume the whole batch before dispatch, including on timeout.
+        return _program('execute-program', self._frame_id, **self._programs[index])
 
 
 def evaluate_grasps(frame_id, arm, candidates):

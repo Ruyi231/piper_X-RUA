@@ -1,0 +1,160 @@
+"""Agent-side planning only: replace transport and isolate every local receipt."""
+import importlib
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+SKILL = Path(__file__).resolve().parents[1] / 'skills' / 'piperx-rua'
+
+
+@pytest.fixture
+def sdk(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(SKILL))
+    rua = importlib.import_module('rua')
+    monkeypatch.setattr(importlib.import_module('receipts'), 'DIRECTORY', tmp_path.resolve() / 'receipts')
+    send = Mock()
+    monkeypatch.setattr(rua.cli, 'send', send)
+    return rua, send
+
+
+def comparison(*rows):
+    return dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=list(rows))
+
+
+def test_same_handwritten_plan_from_preview_through_explicit_choice(sdk):
+    rua, send = sdk
+    rpy = [-28.5, 47, -116]
+    approach = rua.move_pose([12, -13, 89], rpy, max_speed_mps=.07)
+    assert approach == dict(type='move_pose', target_xyz_mm=[12, -13, 89], target_rpy_deg=rpy, max_speed_mps=.07)
+    other = rua.plan([approach], arm='left', finish='home')
+    plan = rua.plan([dict(type='gripper', action='set', opening_mm=31), approach,
+                     rua.move_pose([30, 20, 100], [12, 28, 51], arm='left')], arm='right', finish='hold')
+    batch = rua.Batch('frame', [other, plan])
+    send.assert_not_called()
+    send.return_value = dict(ok=True, code='OK', steps=[])
+    assert rua.check_program('frame', plan)['executed'] is False
+    with pytest.raises(ValueError):
+        batch.submit(1, authorized=True)  # a preview is not a comparison
+    send.return_value = comparison(dict(index=0, ok=True, code='OK'), dict(index=1, ok=True, code='OK'))
+    report = batch.compare()
+    assert report['passed_indices'] == [0, 1] and send.call_count == 2
+    preview, compared = [json.loads(c.args[2]) for c in send.call_args_list]
+    assert preview == dict(frame_id='frame', **plan)
+    assert compared == dict(frame_id='frame', programs=[other, plan])
+    # Editing the source cannot replace the checked program.
+    plan['actions'][1]['target_rpy_deg'][0] = 0
+    plan.update(arm='left', finish='standby')
+    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='left', stage='move_pose')])
+    assert batch.submit(1, authorized=True)['executed'] is True
+    assert json.loads(send.call_args.args[2]) == preview
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    assert [c.args[1] for c in send.call_args_list] == ['preview_trajectory', 'compare_programs', 'execute_program']
+
+
+@pytest.mark.parametrize('overrides', [dict(ok=False, code='STALE_FRAME'), dict(preflight='physics'),
+                                      dict(steps=[dict(arm='left', stage='move_pose')]), dict(evaluations=[]),
+                                      dict(evaluations=[dict(index=1, ok=True, code='OK')]),
+                                      dict(evaluations=[dict(index=0, ok=False, code='SELF_COLLISION',
+                                                             repair=dict(ok=True))])])
+def test_no_motion_from_failed_partial_or_repaired_comparison(sdk, overrides):
+    rua, send = sdk
+    plan = rua.plan([rua.move_pose([10, 11, 12], [25, 35, 45], arm='right')])
+    batch = rua.Batch('frame', [plan])
+    send.return_value = dict(comparison(dict(index=0, ok=True, code='OK')), **overrides)
+    report = batch.compare(repair_retreat=True)
+    # Editing the public receipt cannot promote a rejected original.
+    report.update(ok=True, passed_indices=[0], evaluations=[dict(index=0, ok=True, code='OK')])
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    with pytest.raises(RuntimeError):
+        batch.compare()
+    send.assert_called_once()
+
+
+def test_selection_requires_explicit_authority_and_timeout_consumes_batch(sdk):
+    rua, send = sdk
+    plan = rua.plan([rua.move_pose([21, 22, 23], [13, 14, 15], arm='right')])
+    batch = rua.Batch('f', [plan])
+    send.side_effect = [comparison(dict(index=0, ok=True, code='OK')), TimeoutError('unknown motion')]
+    batch.compare()
+    for bad in (None, False, 1, 'true'):
+        with pytest.raises(PermissionError):
+            batch.submit(0, authorized=bad)
+    for bad in (False, 0., -1, 1, None):
+        with pytest.raises(ValueError):
+            batch.submit(bad, authorized=True)
+    send.assert_called_once()
+    result = batch.submit(0, authorized=True)
+    assert not result['ok'] and result['executed'] is None and result['code'] == 'UNKNOWN'
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    assert [c.args[1] for c in send.call_args_list] == ['compare_programs', 'execute_program']
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **plan)
+
+
+def test_guarded_move_keeps_explicit_approach_and_no_implicit_finish(sdk):
+    rua, send = sdk
+    surface, end = [36, -15, 50], [44, -9, 39]
+    guard = rua.move_guarded(surface, end, retract_mm=8, force_limit_n=2.5, contact_radius_mm=13, max_speed_mps=.02)
+    assert guard == dict(type='move_guarded', surface_xyz_mm=surface, target_xyz_mm=end, retract_mm=8,
+                         force_limit_n=2.5, contact_radius_mm=13, max_speed_mps=.02)
+    minimal = rua.move_guarded(surface, end, retract_mm=2, force_limit_n=.5, arm='left')
+    assert minimal == dict(type='move_guarded', surface_xyz_mm=surface, target_xyz_mm=end,
+                           arm='left', retract_mm=2, force_limit_n=.5)
+    for bad in (None, '123', [1, 2]):
+        with pytest.raises(ValueError):
+            rua.move_pose(surface, bad)
+    send.assert_not_called()
+
+    plan = rua.plan([dict(type='gripper', action='set', opening_mm=22),
+                     rua.move_pose([27, -18, 59], [-19, -5, 58]), guard], arm='left')
+    batch = rua.Batch('f', [plan])
+    send.return_value = comparison(dict(index=0, ok=True, code='OK', runtime_checks=['contact']))
+    assert batch.compare()['passed_indices'] == [0]
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', programs=[plan])
+    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='left', stage='move_guarded')])
+    batch.submit(0, authorized=True)
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', **plan)
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize('bad', [dict(contact_radius_mm=4), dict(contact_radius_mm=48), dict(retract_mm=1),
+                                 dict(force_limit_n=.49), dict(force_limit_n=12.1), dict(max_speed_mps=.081)])
+def test_guarded_limits_are_not_clamped_or_sent(sdk, bad):
+    rua, send = sdk
+    options = dict(retract_mm=10, force_limit_n=2) | bad
+    move = rua.move_guarded([40, 10, 30], [45, 20, 25], **options)
+    batch = rua.Batch('frame', [rua.plan([move], arm='right')])
+    rejected = batch.compare()
+    assert rejected['code'] == 'INVALID_REQUEST' and rejected['sent'] is False
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    send.assert_not_called()
+
+
+def test_inspect_is_read_only_by_default_and_scan_needs_an_arm(sdk):
+    rua, send = sdk
+    send.return_value = dict(ok=True, code='OK', steps=[], inspection=dict(frame_id='f'), geometry=dict(count=10))
+    result = rua.inspect('f', [113, 92])
+    assert result['ok'] and result['executed'] is False
+    assert send.call_args.args[1] == 'analyze_region'
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', target_uv=[113, 92], scan='off')
+    assert rua.inspect('f', [113, 92], scan='auto')['sent'] is False
+    send.assert_called_once()
+
+
+def test_inspect_suggestions_are_opt_in_and_do_not_choose_a_grasp(sdk):
+    rua, send = sdk
+    suggestions = [dict(xyz_mm=[10, 20, 30], rpy_deg=[-19, -5, 58])]
+    send.return_value = dict(ok=True, code='OK', steps=[dict(stage='scan_return', arm='right')],
+                             inspection=dict(frame_id='returned'), geometry=dict(grasp_suggestions=suggestions))
+    result = rua.inspect('f', (12, 71), arm='right', scan='auto', suggest_grasps=True)
+    assert result['ok'] and result['executed'] is True and result['frame_id'] == 'returned'
+    assert result['geometry']['grasp_suggestions'] == suggestions
+    send.assert_called_once()
+    assert send.call_args.args[1] == 'analyze_region'
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', target_uv=[12, 71], scan='auto',
+                                                    arm='right', suggest_grasps=True)
