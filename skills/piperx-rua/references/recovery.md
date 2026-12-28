@@ -12,6 +12,7 @@
 
 - `measure` / `cloud` 只读固定视图，出错用 `diagnostics_id` 看原结果。`EMPTY_SELECTION` 表示 Z 筛选为空，不是传感故障；按 `raw_z_range_mm` 同帧调整或移除 `--z-range`。`INSUFFICIENT_POINTS` 表示局部点不足，先调 ROI 或步长；授权内且本轮尚未主动分析时，可按 [目标分析](perception.md) 补观测一次。只读或禁止近拍不得移动。`SENSOR_ERROR` 是传感故障，立即停止，不以补拍代替排障。
 - `analyze-region --scan auto|always` 可能实动。成功后只复用返回的 `frame_id` 和 `geometry`；原帧及返回帧都不再补拍。主动分析失败、已拍仍不足或运动状态未知就停，不换命令追拍。
+- `GRASP_FAILED` 看 `steps[].contact.outcome`：`empty` 空夹，`one_sided` 单侧受阻或未形成同物双指接触，`minimum_reached` 到显式下限，`overload` 持续过载。`jaw_mm` 是实测开度，`stop_mm:0` 是自由闭合指令，不是夹稳开度。接手失败绝不释放交出臂或重发。
 - 运动异常、碰撞风险或人要求停止：立即 `& $py $cli estop`。超时或断线不能假设已停，禁止重发动作；检查监控页和 `state`。人工确认前保持锁存。
 - 区分 `failure_phase/failed_stage/failed_arm` 与 `last_stage`：后者可能仅是成功的近拍回位。CLI 评估或预览的失败可读 `diagnostics <ID> --section obstruction`（批量用 `evaluations`）或 `collision`，查看干涉部件、夹爪坐标范围或涉事 TCP。
 - 仅 `evaluate-grasp(s)`、`preview`、`compare-programs`，且 `executed=false`、画面有效、空闲未急停、控制权明确时，允许以下改案（合计最多三轮）：

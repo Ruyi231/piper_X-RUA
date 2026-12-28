@@ -21,5 +21,5 @@
 
 先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。已有结果直接复用 `frame_id` 和 `geometry.bands`，不逐个高度试拍。
 
-- Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...,"expected_width_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。这只筛选夹姿；随后按 [完整方案对比](compare.md) 用 `compare-programs` 比较包含后续路径与接手的完整程序。
+- Agent 自选姿态：按图和测量提出 1–32 个同臂候选（不同高度、角度、预开度），以 `[{"xyz_mm":[...],"rpy_deg":[...],"opening_mm":...}]` 经 stdin 传 `evaluate-grasps --arm left --frame-id $id --candidates -`。`expected_width_mm` 仅为可选净空参考，默认省略。只看 `evaluations` 各项 `ok`；顶层 OK 不是抓取许可。按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整，勿缩小估宽绕过检查。这只筛选夹姿；随后按 [完整方案对比](compare.md) 用 `compare-programs` 比较包含后续路径与接手的完整程序。
 - `inspect-grasps` 仍是会移动的兼容命令，不作为分析后的补拍或失败回退。已获腕部证据时复用其返回帧，失败、取消或未知立即停，不重发。

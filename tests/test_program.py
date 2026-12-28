@@ -33,7 +33,7 @@ def spline(*points):
     return dict(type='move_spline', waypoints=[dict(xyz_mm=p) for p in points])
 
 
-@pytest.mark.parametrize('actions', [[], [dict(type='gripper', action='close')],
+@pytest.mark.parametrize('actions', [[], [dict(type='gripper', action='close', opening_mm=20)],
     [close(40), close(40)], [dict(close(40), until='timeout')], [spline([1, 2, float('nan')])],
     [dict(type='pick', object='mug')], [line([1, 2, 3], max_speed_mps=2)]])
 def test_program_validation(actions):
@@ -177,15 +177,16 @@ def test_program_cli_and_frame_lock(tmp_path):
         pick[2] /= 2
         width = measurement['span_mm'][1]
         grip = cli(http, 'evaluate-grasp', '--frame-id', frame, '--xyz', *pick, '--rpy', 0, 0, 0,
-                   '--opening', 70, '--width', width)
+                   '--opening', 70)
         assert grip['grasp']['visible_samples'] > 0 and not grip['steps']
+        assert grip['grasp']['width_source'] == 'rgbd'
         narrow = http.post('/api/evaluate_grasp', json=dict(frame_id=frame, xyz_mm=pick.tolist(),
                            rpy_deg=[0, 0, 0], opening_mm=width, expected_width_mm=width)).json()
         assert narrow['code'] == 'GRIPPER_CLEARANCE' and not narrow['steps']
         args = ['--frame-id', frame, '--arm', 'left', '--actions']
         actions = [dict(type='gripper', action='set', opening_mm=70),
                    spline((pick+[0, 0, 100]).tolist(), (pick+[0, 0, 60]).tolist()),
-                   line(pick.tolist(), target_rpy_deg=[0, 0, 0]), close(width),
+                   line(pick.tolist(), target_rpy_deg=[0, 0, 0]), dict(type='gripper', action='close'),
                    line((pick+[0, 0, 85]).tolist())]
         before = cli(http, 'state')['left']
         preview = cli(http, 'preview', *args, json.dumps(actions))

@@ -74,30 +74,33 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         opening = expected = None
         start = d.qpos[joints].copy()
         pads = carrying or name == 'close'
-        guard = robot.guard(arm, d if pads else None,
-                            getattr(action, 'expected_width_mm', width) if name == 'close' else None)
         policy = robot.policy(arm, pads, protect)
+        minimum = getattr(action, 'min_opening_mm', None)
+        if protect and carrying and isinstance(action, Grip) and name != 'open':
+            return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
+        if name == 'close':
+            expected = getattr(action, 'expected_width_mm', width)
+            gap = float((d.qpos[fingers][0]-d.qpos[fingers][1])*1000)
+            if protect and gap < max(minimum or 0., expected or 2.)+2:
+                return None, i, reject('预张开度不足', 'GRIPPER_CLEARANCE')
+            if strict and not donor:
+                xyz, rot = pose(d, arm)
+                try:
+                    program.grasp = perception.evaluate_grasp(views, xyz*1000, rot, gap, expected)
+                except perception.VisionError as exc:
+                    program.obstruction = getattr(exc, 'detail', None)
+                    return None, i, reject(str(exc), exc.code)
+                expected = program.grasp['width_mm']
+            holds.add(arm)
+        elif name == 'open':
+            holds.discard(arm)
+        # An airborne receiver has no valid target pixels in the pickup frame.
+        # Do not exempt other observed surfaces at the handoff point.
+        guard = robot.guard(arm, d if pads and not donor else None, expected)
         if isinstance(action, Grip):
             command = GripperRequest(arm=arm, action=action.action, opening_mm=action.opening_mm)
-            if protect:
-                if carrying and name != 'open':
-                    return None, i, reject('已有夹持，必须明确 open 释放', 'BUSY')
-                if strict and name == 'close' and not donor:
-                    xyz, rot = pose(d, arm)
-                    gap = float((d.qpos[fingers][0]-d.qpos[fingers][1])*1000)
-                    width = action.expected_width_mm
-                    try:
-                        program.grasp = perception.evaluate_grasp(views, xyz*1000, rot, gap, width)
-                    except perception.VisionError as exc:
-                        program.obstruction = getattr(exc, 'detail', None)
-                        return None, i, reject(str(exc), exc.code)
-            if name == 'close':
-                expected = getattr(action, 'expected_width_mm', width)
-                holds.add(arm)
-            elif name == 'open':
-                holds.discard(arm)
-            error = robot.sweep(d, command, fingers, other, expected, guard, cancel,
-                                getattr(action, 'min_opening_mm', None))
+            error = robot.sweep(d, command, fingers, other, expected, guard, cancel, minimum,
+                                unknown_load=bool(donor and expected is None))
             if error:
                 return None, i, error
         elif action.type == 'assert_grasp':
@@ -139,7 +142,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if opening is not None:
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
-        prepared.append(Stage(arm, name, start, command, policy, expected, getattr(action, 'min_opening_mm', None),
+        prepared.append(Stage(arm, name, start, command, policy, expected, minimum,
                               donor, protect))
         if evidence is not None:
             evidence.save(i, d, holds, program, duration, prepared[-1])

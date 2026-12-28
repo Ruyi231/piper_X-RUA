@@ -1,7 +1,7 @@
 # Piper X v1 — Phase 0 锁定
 
 以 `shared/schemas.py` 为字段定义。单进程 FastAPI 托管 `frontend/index.html` 和同目录静态资源，浏览器走同源 `/api`。无鉴权，仅限 127.0.0.1；非真机安全控制器。
-- 程序 `close` 在 `expected_width_mm` 之外可指定 `min_opening_mm`（2 mm 到预期宽度），只会收紧门槛。闭爪后及后续运动持续检查双指反馈和开度。接手方需额外获得独立同物确认，否则禁止交出臂松爪。模拟器提供同物安全联锁，不代表硬件具备该传感器。
+- 程序 `close` 默认按接触反馈夹持，不需要指定宽度。`expected_width_mm` 仅提示预张开和净空，不作为闭合目标、隐含下限或搬运基准。可选 `min_opening_mm` 是显式保护下限；两者均为 2–98 mm，同时给出时下限不得高于估宽。接手和交出臂松爪前均需独立同物确认。模拟器的接触体联锁不代表硬件具备该传感器。
 - 启动时 `PIPERX_RUNTIME=sim`（默认）或 `shadow`（只读，用当前驱动采集，尚无真机接入）。`state` 和 `look` 带 `runtime`、`motion_enabled`；影子模式允许传感、只读几何分析、预检、急停和日志，拒绝运动、复位、授权近拍，不能通过 `/mode` 切换。`real` 未完成驱动与硬件保护，拒绝启动。
 
 ## 坐标与边界
@@ -23,7 +23,7 @@ JSON 请求，非法字段/类型 422。GET `/api/state` → State：`online,con
 |路径|请求|
 |---|---|
 |`/api/step`|arm: left/right，mode: translate/rotate，axis: x/y/z，delta: 有符号数值|
-|`/api/gripper`|arm，action: open/close/set；仅 set 需要 opening_mm|
+|`/api/gripper`|arm，action: open/close/set；仅 set 需要 opening_mm；仿真 close 限速限力，空夹返回 GRASP_FAILED，单纯调开度用 set|
 |`/api/reset`|scene 可省略（当前场景），`single_pick_place`（默认）、`bimanual_handover`、`gso_semantic_sorting` 或 `gso_bimanual_handover`|
 |`/api/estop`|active: 布尔值，true 立即中断并锁存，false 显式解锁|
 |`/api/mode`|control_mode: manual/skydive，仅标记控制方|
@@ -64,7 +64,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 | 路由 | 输入与行为 |
 |---|---|
 | `/api/measure_geometry`、`/api/get_pointcloud` | `{frame_id,cam_id,roi:[[u0,v0],[u1,v1]],stride?:4,z_range_mm?:[low,high]}`。在冻结帧内按请求步长 1–64 采样（范围含端点），支持 640×480 全图。过滤无效深度和 Z 范围后，全部有效点计入 `valid_count,min_mm,max_mm,span_mm,median_mm`。`measure_geometry` 的 `count=valid_count`。`get_pointcloud` 的 `count` 是实际返回的 `uv,xyz_mm` 对数，最多 4096；超出时 `downsampled=true`，保留各轴极值并分层抽样。数组不写入 Episode。有有效深度但 Z 过滤为空时返回 `EMPTY_SELECTION` 和过滤前 `raw_valid_count,raw_z_range_mm`，允许同帧调整筛选；局部无深度为 `INSUFFICIENT_POINTS`，整帧无有效深度为 `SENSOR_ERROR`；参数非法返回 HTTP 422 `INVALID_REQUEST`、`detail`、`failed_index:null`、`steps:[]`，不消耗帧也不执行运动。 |
-| `/api/evaluate_grasp` | `{frame_id,arm?,xyz_mm,rpy_deg,opening_mm,expected_width_mm}`。建议明确指定 `arm`，省略时保留两臂作为障碍。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
+| `/api/evaluate_grasp` | `{frame_id,arm?,xyz_mm,rpy_deg,opening_mm,expected_width_mm?}`。建议明确指定 `arm`，省略时保留两臂作为障碍。仅检查指定夹姿的可见双视角对夹区域、开度和指垫/指杆/掌部净空，不做 IK，不生成替代姿态。`grasp.visible_y_span_mm` 是局部样本跨度，不是接触证明。 |
 | `/api/compare_programs` | POST `{frame_id,programs:[{arm?,actions}],repair_retreat?:false,preflight?:"geometry"}`。1–4 组，按同一初态独立比较，不实动、不选案、不消耗帧。`ok` 仅指比较完成；看 `evaluations[]` 的 `index,ok,code,message,preflight,duration_s,contacts`，失败可附 `failed_index,failed_stage,failed_arm,failed_waypoint_idx,collision,obstruction,grasp`。`duplicate_of` 指相同整案，`similar_pickup_to` 标记近似起手夹姿，`reused_prefix_steps` 为复用的已验证动作数。索引从 0 起。帧复核失败或急停时整批作废。 |
 | `/api/preview_trajectory` | 与执行程序相同的请求和整组离线检查，不下发、不消耗帧。`preview[]` 按动作列出 `stage`；运动段另含 `duration_s,max_pos_err_mm,max_rot_err_deg,path`，路径由实际关节控制序列前向运动学采样，每段至多 33 个 `{t_s,xyz_mm,rpy_deg}`。 |
 | `/api/execute_program` | `{frame_id,arm?:"left"或"right",actions:[...]}`。一次独占准入，自动重做预检，无需先调用预览。不会自动选臂、改道、回位或重发。 |
@@ -73,7 +73,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 程序 1–24 项，运动时间总计 ≤110 s。每项可传 `arm` 覆盖顶层默认臂；无默认时每项必填。只串行，`preview[].arm`、`steps[].arm` 为实际手臂，混合程序 `selected_arm=null`。
 
-- `geometry`：比较默认、预览和执行唯一预检方式。读取机器人关节与夹爪反馈，只用双臂与固定工装的独立 FK 模型，无可动物体或未来接触。检查 IK、关节、桌面、自碰撞以及头/侧和已绑定腕部深度的可见障碍。路径点和区间中点检查连杆、腕、掌、指杆和指垫包络，指垫允许局部预期接触；闭爪按测量宽度估计接触位置，继续校验机械硬限制。不推断被遮挡的表面，也不保证负载扫掠、抓稳或放置成功。`collision.kind=observed` 带部件与世界 `xyz_mm`。手动点动和独立夹爪仍用驱动自身安全检查。
+- `geometry`：比较默认、预览和执行唯一预检方式。读取机器人关节与夹爪反馈，只用双臂与固定工装的独立 FK 模型，无可动物体或未来接触。检查 IK、关节、桌面、自碰撞以及头/侧和已绑定腕部深度的可见障碍。路径点和区间中点检查连杆、腕、掌、指杆和指垫包络，指垫允许局部预期接触；首次拾取可用局部 RGB-D 估计指垫截面（`grasp.width_source=rgbd`，显式估宽为 `hint`），仍要求可见证据和净空。接手不挪用拾取处估宽；无提示时按预开外廓预检后续路线。闭合行程检查桌面和跨臂硬限制。不推断被遮挡的表面，也不保证负载扫掠、抓稳或放置成功。`collision.kind=observed` 带部件与世界 `xyz_mm`。手动点动和独立夹爪仍用驱动自身安全检查。
 - 几何比较返回 `contacts=[]`，`runtime_checks` 按闭爪顺序列出待实测的 `grasp`、`transfer`。`duration_s` 为已通过的运动段计划时长，不含夹爪和等待；`joint_travel_rad` 为六轴累计绝对行程，`min_joint_margin_deg` 为运动段采样最小关节余量（无运动为 null）。仅同批同起手臂相同动作前缀可复用关节预测和统计，不保存控制序列。预览、执行从头编译，不使用比较缓存。
 - `physics`：仅 `sim` 模式显式比较时可选，使用带物体的独立仿真副本、PD 和重力，`duration_s` 为已预演模拟时长。`contacts` 含预测的夹宽、指力、稳定性，交接含 `same_load`。同帧同初态可复用最多 64 个物理检查点。诊断不授权运动，也不能充当真机反馈。`preview_trajectory` 和 `execute_program` 均不接受 `preflight` 参数。
 
@@ -82,7 +82,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 允许：
 
 - `move_linear` / `move_arc`：`{type,target_xyz_mm,target_rpy_deg?,clearance_mm?}`，仅弧线支持 `clearance_mm`（默认 80）。`move_spline`：`{type,waypoints:[{xyz_mm,rpy_deg?},...]}`，每段 1–64 个航点，整组样条最多 128 个航点。三种运动均支持 `duration_s`（期望最短时长）和 `max_speed_mps`（默认 0.25，最大 0.5）；姿态省略时保持前一姿态。速度连续经过同一样条的内部点，独立动作边界等待伺服稳定。
-- `{type:"gripper",action:"set",opening_mm}` 或 `action:"open"`（不带开度）。`{type:"gripper",action:"close",expected_width_mm,min_opening_mm?,until?:"stable_contact"}` 每帧至多一次独立拾取（另可显式接手一次）；宽度 2–98 mm，预张开度至少多 2 mm。闭爪始终要求稳定双指接触同一物体连续 20 ms 并核对实际宽度；`GRASP_FAILED` 不继续，转运时失夹 `GRASP_LOST`。已有负载时仅 `open` 可释放。可选 `{type:"assert_grasp"}` 及 `{type:"return_home"}`。
+- `{type:"gripper",action:"set",opening_mm}` 或 `action:"open"`（不带开度）。`{type:"gripper",action:"close",expected_width_mm?,min_opening_mm?,until?:"stable_contact"}` 每帧至多一次独立拾取（另可显式接手一次）；预张开度至少比估宽和显式下限多 2 mm。闭爪始终要求稳定双指接触同一物体连续 20 ms 并核对实际宽度；`GRASP_FAILED` 不继续，转运时失夹 `GRASP_LOST`。已有负载时仅 `open` 可释放。可选 `{type:"assert_grasp"}` 及 `{type:"return_home"}`。
 - 执行前核对两路固定相机深度和头图外观，预检后再核对一次。帧被替换、已消耗或场景明显变化返回 `STALE_FRAME`，绝不平移 Agent 航点。开始执行即消耗该帧。单臂和双臂预检均用独立 FK 副本，按预计夹宽检测机械臂接触，不预测负载后续动力学；运行中按实测接触保护。旧 `sequence` 不是该安全协议的替代。
 - 返回 `selected_arm,planning_ms,step_ms,steps,failed_index,failed_waypoint_idx,grasp,preview` 等。失败索引从 0 起；空 `steps` 表示尚未执行，非空可能已运动。`ok` 仅指程序完成，`verification` 不自动填充，语义验收由 Agent 新拍照完成。急停、忙碌、Episode、阶段状态同技能接口。
 
@@ -92,9 +92,9 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 - `scan` 仅适用于 `tidy_item`。`off`（兼容默认）不额外移动，`auto` 允许按需扫描，`always` 请求扫描。无效帧、明显无效像素、已有负载或观察预检失败不会开始扫描。`auto` 根据头图毫米/像素、目标跨度、可见面积、盒沿、指定部位与离线几何判断；只有几何证据不足才升级为一次观察，不在实动失败后重试。自动选臂时可由一臂观察、另一臂抓取；显式指定臂则观察、抓放均限该臂。
 - 两个提交点：先离线检查空臂完整往返（含碰撞、关节与 IK），执行 `inspect` ×2、`scan_return`，回到观察前 TCP；再检查固定视角变化、融合有效视角并离线检查抓放。`fusion` 仅为状态阶段。只融合本次请求内同一目标的可见深度，不补全未知体积、不使用物体位姿。视角不一致或证据不足时可在仅完成观察后终止，`steps` 不能忽略。发生观察运动后原帧不可重用，急停时不保证回位。
 - `inspection` 可空；启用时含 `mode,reason`，`sufficient` 为无额外运动的快速路径。`uncertain_width` 表示指垫高度处缺少双侧证据、宽度或中心与整体估计不符；`shank_clearance` 表示闭合时上部轮廓可能侵入指杆。扫描时逐步填充 `arm`（观察臂）、`motion_s`（计划观察运动时长）、`views[]:{camera,origin_mm,range_mm,points?,target_points?}`、`baseline_mm,voxel_mm,local_voxels,target_voxels,candidates`。`range_mm` 到原选点；点数按每路有效深度像素计，体素数已去重；候选数为 IK 之前。`planning_ms` 不含已执行的运动耗时，`step_ms` 含整个请求与验收。`failed_index` 若有则从 0 起，包含观察阶段。
-- 带估宽的技能闭爪（包括 `scan:off`）：规划和闭爪前都在副本上按每指 ≤0.25 mm 扫掠至同物双指接触，并检查找正余量；无接触 `GRASP_FAILED`，指杆碰撞 `OBSTACLE_COLLISION`。执行时按接触逐步预紧；两指各受力 >0.25 N、低速稳定 20 ms 且实测开度合格才能转运。手动 `/api/gripper` 无估宽，仍按指定开度控制。
-- 进入反馈闭爪后，`steps[].contact` 含视觉估宽 `expected_mm`、预检自由行程下限 `stop_mm`（非实测 `steps[].jaw_mm`）、最后采样的同物双指接触 `bilateral`、指垫法向力 `pad_normal_n:[指1,指2]`、指杆合计法向力 `shank_normal_n` 及闭爪全程 `peak_normal_n,peak_penetration_mm`。预检拒绝时可无此字段。
-- `tidy_item` 新增 `selected_arm`、`verification:{confirmed,reason,head_path,...}`（未执行或未采集为 null），`steps[].arm` 标明实际执行臂。`park`、`restore` 是避让与恢复，`approach` 同步两指调宽和连续接近，`verify` 仅为状态阶段。轨迹累计不超过 110 秒。双指接触同物体且开度 ≥1.2 mm、与视觉估计偏差 ≤min(12 mm,45% 估计宽度) 才允许搬运。`PLACEMENT_UNCONFIRMED` 表示释放后原目标未明显移走、落点未观察到相符新增物品或遮挡，`SENSOR_ERROR` 可能表示动作完成但验收采集失败。两者均不可重发。`ok:true` 要求动作和视觉复核通过，仍须查看 `head_path` 复核容器内位置；不以仿真任务标签为证据。
+- 技能与独立夹爪共用闭合控制。单侧接触时以低力缓慢预紧，允许物体被动找正，不移动腕部或重发。两指夹同物、每指 >0.25 N、低速稳定至少 20 ms 即结束闭合，不等空行程走完。空夹、单侧持续受阻、受力异常或超时停止，指杆碰撞 `OBSTACLE_COLLISION`。`open/set` 仍按开度控制。
+- 技能 `steps[].contact`：`expected_mm?` 仅作参考；`stop_mm` 是命令下限（默认 0），`steps[].jaw_mm` 才是实测开度。`alignment` 表示曾低力找正，`stable_ms` 为连续稳定时间。`outcome` 可为 `stable_contact`、`empty`、`one_sided`、`minimum_reached`、`below_minimum`、`unstable`、`unconfirmed`、`overload`、`invalid_feedback`、`timeout`；中途被打断时可能仅记录阶段。另有 `bilateral`、`pad_normal_n`、`shank_normal_n`、`peak_normal_n`、`peak_penetration_mm`。以动作 `ok/code` 和交接 `same_load` 为准，指尖法向力不等同于执行器力。
+- `tidy_item` 新增 `selected_arm`、`verification:{confirmed,reason,head_path,...}`（未执行或未采集为 null），`steps[].arm` 标明实际执行臂。`park`、`restore` 是避让与恢复，`approach` 同步两指调宽和连续接近，`verify` 仅为状态阶段。轨迹累计不超过 110 秒。搬运要持续有稳定同物接触，开度 ≥1.2 mm，较夹稳时实测开度漂移不得超过 min(12 mm,45% 夹稳开度)。`PLACEMENT_UNCONFIRMED` 表示释放后原目标未明显移走、落点未观察到相符新增物品或遮挡，`SENSOR_ERROR` 可能表示动作完成但验收采集失败。两者均不可重发。`ok:true` 要求动作和视觉复核通过，仍须查看 `head_path` 复核容器内位置；不以仿真任务标签为证据。
 
 - 像素模式保留最新照片的原始 RGB 与同步深度快照。目标点在不超过 3 px、按焦距和深度估算横向不超过 6 mm 范围内配准；中心深度差须 ≤5 mm，联合检查局部深度、外观与上下文。落点参考像素不跟随移动。执行前复查，未启用扫描的像素任务仅在尚未运动、耗时未超过 4 秒且仍能与原图匹配时允许一次离线重算。持续变化、歧义或失效 ID 拒绝执行；不会重新发送已执行的动作。
 - `destination_uv` 是可见支撑面的参考点，不是精确释放中心。在同一连通面、距离参考点 ≤45 mm 内寻找整个负载可容纳的最近可见空位，估计张爪最低高度。`grasp` 增补 `target_uv`、`protruding_load`、`release_min_mm`，有落点时返回 `destination_uv`、`destination_xyz_mm`、`destination_shift_mm`，旧像素流程执行前复查时返回 `replans`。验收以实际选点为准；突出负载还单独比对上部颜色和高度。标志是几何推断，并不证明内容物身份或姿态。
@@ -105,7 +105,7 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 - 以上接口共用 `SkillResponse`：`ok,code,message,step_ms,planning_ms,grasp,failed_index,steps` 及原动作诊断字段。`grasp` 含 `part,xyz_mm,rpy_deg,approach,width_mm,opening_mm,score,support_mm,rim_mm`，分数仅供同次排序。后两项为头/侧深度估计的源支撑面与附近盒沿世界高度（未识别盒沿时等于支撑面），取出时可自动增加抬升净空。`verification.source_support_mm` 为复核所用的原支撑面高度。`step_ms` 包含感知、预检和运动，`planning_ms` 不含首次 GL 采集，包含执行前复查和可能的离线重算；`steps` 为实际执行的 `{stage,code,elapsed_ms,gap_ms,jaw_mm?}`（gap_ms 为上一步返回到下一步调度的间隔，夹爪步骤另含实测开度），`failed_index` 为零基动作序号或 null。`GET /api/state` 额外提供 `skill:{arm,stage,index,count}|null`，预检时 count=0。整组单次准入、一次 Episode 记录，忙时 `BUSY`；沿用急停锁存、HTTP 断线不撤销、Mock `UNSUPPORTED` 及参数非法 422。
 - 私有 MjData 按动作顺序预检夹爪扫掠、轨迹和安全限制，缓存通过的关节控制序列，执行时核对起点。预检不是完整负载动力学预测。双指必须接触同一抓取物，检查失败 `GRASP_FAILED`、携带中连续约 20 ms 失去双指接触 `GRASP_LOST`、张开仍夹持 `RELEASE_FAILED`。失败或急停跳过余下动作，不回滚或重发。除 `tidy_item` 自动生成验收图外，抓放成功仅表示动作完成，需复拍确认放置结果。
 ### Agent 批量抓姿评估
-- `POST /api/evaluate_grasps`：`{arm,frame_id,candidates:[{xyz_mm,rpy_deg,opening_mm,expected_width_mm}]}`，1–32 个同臂候选，同帧只反投影一次，不运动、不消费帧。顶层 `ok` 仅表示完成评估；看 `evaluations[].index/ok/code`，成功有 `grasp`，失败可带 `obstruction`（部件、样本数、世界中心、TCP 坐标包围范围或最小预开度）。单姿评估和程序预检也提供干涉详情。本检查不代替 IK 或全路径预检。
+- `POST /api/evaluate_grasps`：`{arm,frame_id,candidates:[{xyz_mm,rpy_deg,opening_mm,expected_width_mm?}]}`，1–32 个同臂候选，同帧只反投影一次，不运动、不消费帧。顶层 `ok` 仅表示完成评估；看 `evaluations[].index/ok/code`，成功有 `grasp`，失败可带 `obstruction`（部件、样本数、世界中心、TCP 坐标包围范围或最小预开度）。单姿评估和程序预检也提供干涉详情。本检查不代替 IK 或全路径预检。
 - `compare_programs` 可显式设 `repair_retreat:true`（默认关闭，严格布尔）。仅计划明确接手并 `open` 后（物理诊断还要求预测稳定同物夹持），交出臂连续撤离中的非定时 `move_linear` 因实际几何或 TCP 碰撞失败时，最多搜索 20 条局部样条；同臂、同终点、同终姿与限速。仅完整后缀通过才有 `evaluations[i].repair.{ok:true,action_index,replacement,exit_direction,contacts,duration_s,attempts,reused_prefix_steps}`，否则无替换动作。原行 `ok` 和失败信息不变。`collision.clearance_mm` 为失败点几何间隙（`kind=geometry`，法向 `normal_0_to_1` 从部件 0 指向 1）或 TCP 安全余量（`kind=tcp`）。CLI 摘要分开列出 `passed_indices` 与 `repaired_indices`。Agent 选用修复时只替换该索引，整体按普通 `execute_program` 重新预检；执行和预览不接受修复开关、不使用预演缓存。
 - `POST /api/analyze_region`：`{frame_id,target_uv:[u,v],scan?:"off"|"auto"|"always",arm?:"left"|"right"|"auto"}`。默认 `off` 仅读固定头/侧 RGB-D；`auto` 在采样稀疏、遮挡或分割证据不足时近拍，`always` 强制近拍。后两者必须显式指定获准观察臂（仅两臂均获准才用 `auto`），否则 422。一次空臂往返先预检，持物、急停、忙碌、帧失效或重复近拍拒绝。观察不夹取、不选方案。返回 `inspection.reason,head_mm_per_px,views,frame_id` 和 `geometry`（世界 mm：锚点、支撑面、外缘、可见高度、包围范围、每 10 mm 截面、覆盖质量、最多 512 个可见样本；非物体真值）。`steps` 记录实际动作；无运动沿用原帧，运动后旧帧失效，仅复核通过才返回绑定腕部证据的新令牌。后续评估/比较/预演/执行使用返回令牌；`measure/cloud` 仍按原图测量。仅在腕部复核后深度一致但目标标签与障碍冲突时，返回 `geometry.scope=visible_patch`：锚点 25 mm 半径的实测点，`instance_confirmed=false,low_evidence=true,bands=[]`，不推断物体边界、高度或夹宽。保留障碍参与后续评估；两次腕部各需至少 20 个有效局部样本。深度矛盾仍拒绝。`low_evidence` 时不能据此确认可抓。Episode 不存 `points_mm`。
 - `POST /api/inspect_grasps`：参数同批量评估，另加 `target_uv`。这是运动指令，明确授权指定空臂双视点近拍后回位，无夹取。检查前后场景，返回 `inspection.frame_id` 作为原注册照片的新令牌；旧 ID 失效。仅新 ID 的评估及程序预检叠加腕部证据，换图/复位/提交执行即丢弃。该帧不可再次近拍。

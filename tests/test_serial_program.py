@@ -55,10 +55,10 @@ def test_rejected_later_step_and_preview_do_not_move():
 def test_cli_serial_airborne_receive_then_release(tmp_path):
     left, right = 'left', 'right'
     up, tilted = [0, 0, 90], [0, -60, 90]
-    actions = [line(left, 220, 120, up), line(left, 220, 40), grip(left, 'close', expected_width_mm=40),
+    actions = [line(left, 220, 120, up), line(left, 220, 40), grip(left, 'close'),
                line(left, 220, 140), line(left, 20, 140), line(right, -200, 120, up),
                line(right, -120, 120), line(right, -120, 120, tilted), line(right, -24, 120),
-               grip(right, 'close', expected_width_mm=40, receive_from=left), grip(left, 'open'),
+               grip(right, 'close', receive_from=left), grip(left, 'open'),
                line(left, 120, 140), line(right, -24, 160), line(right, -224, 160),
                line(right, -224, 95), grip(right, 'open'), line(right, -224, 160)]
     with service(tmp_path/'episodes') as (http, _):

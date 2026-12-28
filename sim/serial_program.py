@@ -31,7 +31,7 @@ class _Rollout(MuJoCoBimanualBackend):
     def policy(self, arm, pads, protect):
         return self.program_contacts(arm, pads)
 
-    def sweep(self, d, command, fingers, other, expected, guard, cancel, minimum=None):
+    def sweep(self, d, command, fingers, other, expected, guard, cancel, minimum=None, *, unknown_load=False):
         # The diagnostic steps one action at a time; only its PD loop can
         # determine where a movable load stops the fingers.
         if command.action == 'close':
@@ -130,8 +130,7 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
             other = 'right' if arm == 'left' else 'left'
             evidence.start_pose = (tcp*1000, rot, pose(origin, other)[0]*1000)
         steps, _, error = _prepare(sim, origin, arm, [action], cancel, protect=True, views=views,
-                                   width=action.expected_width_mm if donor else None,
-                                   program=None if donor else result, predicted_holds=holds)
+                                   program=result, predicted_holds=holds)
         if error:
             return None, index, error
         step = steps[0]

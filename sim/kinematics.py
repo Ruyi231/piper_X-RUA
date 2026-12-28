@@ -148,11 +148,9 @@ class Kinematics:
             contact = (tcp.xpos.copy(), axes, np.array([.015+lift_x, width/2000+.003, .025]))
         return self.world.guard(self.model, arm, contact)
 
-    def sweep(self, d, req, fingers, other, expected, guard, cancel, minimum=None):
+    def sweep(self, d, req, fingers, other, expected, guard, cancel, minimum=None, *, unknown_load=False):
         start = d.qpos[fingers].copy()
         gap = (minimum or 0.) if req.action == 'close' else req.target_mm
-        if expected is not None and (start[0]-start[1])*1000 < expected+2:
-            return reject('预张开度不足', 'GRIPPER_CLEARANCE')
         target = np.array([gap, -gap])/2000
         count = max(10, int(np.ceil(max(abs(target-start))/.001)))
         for q in np.linspace(start, target, count+1)[1:]:
@@ -171,9 +169,10 @@ class Kinematics:
             # stops the real servo. Keep checking hard IK/table/self limits.
             if guard and (expected is None or (q[0]-q[1])*1000 >= expected) and (error := guard(d)):
                 return error
-        if expected is not None:
-            # Nominal encoder prediction, not evidence of contact.
-            d.qpos[fingers] = np.array([expected, -expected])/2000
+        if expected is not None or unknown_load:
+            # Without a receiver estimate, retain the open outer envelope
+            # for transport, not the implausible empty-stroke endpoint.
+            d.qpos[fingers] = start if unknown_load else np.array([expected, -expected])/2000
             mj.mj_fwdPosition(self.model, d)
             # The encoder target need not coincide with a uniform sweep sample.
             if guard:

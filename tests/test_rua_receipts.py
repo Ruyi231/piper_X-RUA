@@ -56,7 +56,7 @@ def test_single_dispatch_and_offline_detail(client, monkeypatch):
         return dict(ok=True, code='OK', selected_arm='left', steps=[dict(stage='close', arm='left')])
 
     monkeypatch.setattr(cli, 'send', send)
-    actions = [dict(type='gripper', action='close', expected_width_mm=40)]
+    actions = [dict(type='gripper', action='close')]
     args = ['cli', 'execute-program', '--arm', 'left', '--frame-id', 'f', '--actions', json.dumps(actions)]
     monkeypatch.setattr(sys, 'argv', args + ['--brief'])
     brief = cli.request()
@@ -182,7 +182,7 @@ def test_reject_invalid_coordinates_without_http(client, monkeypatch, bad):
 @pytest.mark.parametrize('raw', ['[]', '[', '[{"type":"return_home","type":"assert_grasp"}]',
                                  '[{"type":"move_linear","target_xyz_mm":[1,2,3],"max_speed_mps":"0.8"}]',
                                  '[{"type":"gripper","action":"close","expected_width_mm":"40","receive_from":"right"}]',
-                                 '[{"type":"gripper","action":"close"}]'])
+                                 '[{"type":"gripper","action":"close","min_opening_mm":0}]'])
 def test_entire_program_validated_before_sending(client, monkeypatch, raw):
     cli, _ = client
     monkeypatch.setattr(sys, 'argv', ['cli', 'execute-program', '--arm', 'left', '--frame-id', 'f', '--actions', raw])

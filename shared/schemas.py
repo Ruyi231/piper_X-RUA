@@ -195,7 +195,7 @@ class GraspPose(Model):
     xyz_mm: Coordinates
     rpy_deg: Coordinates
     opening_mm: float = Field(strict=True, gt=2, le=100)
-    expected_width_mm: Width
+    expected_width_mm: Width | None = None
 
 
 class EvaluateGraspRequest(GraspPose):
@@ -243,9 +243,8 @@ class ProgramGrip(Grip):
     @model_validator(mode='after')
     def check_contact(self):
         if self.action == 'close':
-            if self.expected_width_mm is None:
-                raise ValueError('close requires measured expected_width_mm')
-            if self.min_opening_mm is not None and self.min_opening_mm > self.expected_width_mm:
+            if (self.min_opening_mm is not None and self.expected_width_mm is not None and
+                    self.min_opening_mm > self.expected_width_mm):
                 raise ValueError('min_opening_mm exceeds expected_width_mm')
         elif any(v is not None for v in (self.expected_width_mm, self.until, self.receive_from, self.min_opening_mm)):
             raise ValueError('Only close accepts contact parameters')

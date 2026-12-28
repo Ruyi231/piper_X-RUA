@@ -12,10 +12,10 @@
 & $py $cli measure --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 2
 & $py $cli cloud --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 1 --z-range $low $high
 & $py $cli pixel2world --frame-id $id --cam head_overview --u $du --v $dv
-& $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening --width $width
+& $py $cli evaluate-grasp --arm $arm --frame-id $id --xyz $x $y $z --rpy $roll $pitch $yaw --opening $opening
 ```
 
-`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 的对夹跨度估计 `$width`（`expected_width_mm`）；可为 `close` 指定不高于实测宽度的 `min_opening_mm` 额外拦截空夹，不能替代双指稳定接触，留出预张开量 `$opening`。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
+`evaluate-grasp` 只评估可见几何，不选姿态或保证可达。始终传与后续程序一致的 `--arm`。不传时保守保留双臂点云，悬在目标上方的手指也会被计为障碍物。`failed_index=null`、`steps=[]` 对单独评估属正常，不表示 IK 已失败。不要为了通过检查指定错误手臂。根据局部 ±Y 截面留出预张开量 `$opening`。省略 `--width` 和 `expected_width_mm` 时自动从可见深度估计净空，不需要预测夹稳开度。确有保护下限才传 `min_opening_mm`，不要用估宽代替。零角度竖直向下；非零角度需按旋转后的指垫（TCP 上下各约 10 mm）、指杆、掌部计算净空。用测量值构造每个三元数组：`$pre` 在 `$pick` 沿接近方向的反向约 60 mm 或更高；`$lift` 必须让负载底部也越过容器；`$via` 为绕障点，`$above` 为落点上方，`$release` 为留出负载底部间隙的释放 TCP。不要把表面 Z 直接当 TCP 高度。以下仅说明字段结构，禁止复制示例作为方案。PowerShell 5.1 用数值数组，不拼接 JSON、不把未知值强转为 0。CLI 在发包前校验整组动作；位置、姿态、开度、速度等数值字段可兼容 `"-120"` 这样的 JSON 数字字符串，不接受单位、空串或缺失轴。
 
 ```powershell
 # 数值来自当前帧的测量和规划；含算术的单个分量加括号。
@@ -25,7 +25,7 @@ $actions = @(
   @{type='gripper'; action='set'; opening_mm=$opening},
   @{type='move_arc'; target_xyz_mm=$pre; target_rpy_deg=$rpy; clearance_mm=25},
   @{type='move_linear'; target_xyz_mm=$pick; target_rpy_deg=$rpy; max_speed_mps=0.10},
-  @{type='gripper'; action='close'; until='stable_contact'; expected_width_mm=$width},
+  @{type='gripper'; action='close'},
   @{type='move_linear'; target_xyz_mm=$lift; max_speed_mps=0.12},
   @{type='move_spline'; waypoints=@(@{xyz_mm=$via}, @{xyz_mm=$above})},
   @{type='move_linear'; target_xyz_mm=$release},
@@ -36,4 +36,4 @@ $actions = @(
 
 将每套动作独立装入 `@{arm=$arm; actions=$actions}`。按 [完整方案对比](compare.md) 用 `compare-programs` 逐组检查；`preview` 可另看单条轨迹，不替代整组比较。保留同帧原方案，仅获实动授权后选择通过组原样 `execute-program` 一次。
 
-默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪必须传实测宽度，失夹即停。连续转弯使用同一个 `move_spline`。
+默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪只发一次，底层限力找正并等待稳定接触，空夹或失夹即停。连续转弯使用同一个 `move_spline`。

@@ -12,6 +12,7 @@ from sim.motion_program import Stage, _execute
 def test_minimum_gap_is_an_additional_constraint():
     close = dict(type='gripper', action='close', expected_width_mm=40)
     ProgramGrip(**close, min_opening_mm=38)
+    ProgramGrip(type='gripper', action='close', min_opening_mm=18)
     with pytest.raises(ValidationError):
         ProgramGrip(**close, min_opening_mm=42)
     with pytest.raises(ValidationError):

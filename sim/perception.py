@@ -315,15 +315,25 @@ def _depth_speck(views, index, point):
             np.isfinite(patch).all() and np.all(patch > xyz[2]+.01))
 
 
-def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm, *, cloud=None):
+def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, *, cloud=None):
     """Check the visible closing corridor, not an inferred connected component."""
-    if opening_mm < expected_width_mm+2:
-        raise ClearanceError('预张开度不足，至少保留 2 mm 余量', part='opening',
-                             minimum_opening_mm=expected_width_mm+2)
     points, excluded = grasp_cloud(views) if cloud is None else cloud
     nearby = np.flatnonzero((np.abs(points-xyz_mm) < 160).all(axis=1))
     x, y, z = ((points[nearby]-xyz_mm) @ rotation.as_matrix()).T
     a, b = np.abs(x), np.abs(y)
+    # This estimate only sizes the optical and nominal FK envelopes. Local
+    # +/-Y are symmetric about the proposed TCP, not about the sample mean.
+    inferred = expected_width_mm is None
+    if inferred:
+        corridor = (a <= 12) & (b < opening_mm/2) & (z >= -10) & (z <= 55)
+        band = corridor & (z <= 10)
+        section = b[band if band.sum() >= 6 else corridor]
+        if len(section) < 6:
+            raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
+        expected_width_mm = max(2., 2*float(np.percentile(section, 98)))
+    if opening_mm < expected_width_mm+2:
+        raise ClearanceError('预张开度不足，至少保留 2 mm 余量', part='opening',
+                             minimum_opening_mm=expected_width_mm+2)
     outer, inner = opening_mm/2, expected_width_mm/2
     pad = (a < 13) & (abs(z) < 11) & (b > outer-1) & (b < outer+9)
     shank = (a < 20) & (z > 10) & (z < 67) & (b > inner+1) & (b < outer+23)
@@ -343,6 +353,7 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm, *, cl
     if inside.sum() < 6:
         raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
     return dict(xyz_mm=list(xyz_mm), rpy_deg=rotation.as_euler('xyz', degrees=True).tolist(),
-                width_mm=expected_width_mm, opening_mm=opening_mm, visible_samples=int(inside.sum()),
+                width_mm=expected_width_mm, width_source='rgbd' if inferred else 'hint',
+                opening_mm=opening_mm, visible_samples=int(inside.sum()),
                 excluded_arm_samples=excluded,
                 visible_y_span_mm=float(np.ptp(y[inside])))

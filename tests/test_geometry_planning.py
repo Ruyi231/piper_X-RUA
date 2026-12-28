@@ -21,7 +21,7 @@ def test_geometry_has_no_access_to_rollouts_or_sim_snapshot(monkeypatch):
         fid = meta['frame_id']
         views = robot.skill_views(fid, program=True, moving_arms=('left',))
         actions = [grip('left', 'set', opening_mm=70), line('left', 100, 20),
-                   grip('left', 'close', expected_width_mm=40), line('left', 100, 130)]
+                   grip('left', 'close'), line('left', 100, 130)]
         request = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions)])
         before = robot._live.qpos.copy()
         def forbidden(*args, **kwargs):

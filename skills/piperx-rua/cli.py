@@ -74,7 +74,7 @@ def request(argv=None):
     evaluate.add_argument('--xyz', dest='xyz_mm', type=float, nargs=3, required=True)
     evaluate.add_argument('--rpy', dest='rpy_deg', type=float, nargs=3, required=True)
     evaluate.add_argument('--opening', dest='opening_mm', type=float, required=True)
-    evaluate.add_argument('--width', dest='expected_width_mm', type=float, required=True)
+    evaluate.add_argument('--width', dest='expected_width_mm', type=float, help='optional clearance estimate (mm)')
     for name in ('preview', 'execute-program'):
         program = commands.add_parser(name)
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
