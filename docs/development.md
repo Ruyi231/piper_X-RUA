@@ -23,6 +23,13 @@
 - `shared/feedback.py` 的 `force_n` 表示可选的整体夹持力，`pad_normal_n` 为可选的独立指垫反馈。无独立夹持证据时置 `bilateral=None`，不能把电流、开度不变或堵转当作双指接触。交接还需独立同物判定。`sim/mujoco_backend.py` 中的接触体联锁只属于仿真驱动。真机要另接关节与夹爪采集、轨迹跟踪、失联停机、硬件急停和负载确认；缺信号不得松开交出臂。`shadow` 不能代替这些验收。
 - 验证使用 `tests/live.py` 隔离端口或 `OfflineRobot`。优先跑 `tests/test_runtime.py`、`tests/test_geometry_planning.py`、`tests/test_feedback_gate.py`、`tests/test_analyze_region.py`。四路流与测试套件错开测量：`python -m tests.benchmark --program --scene gso_semantic_sorting`，再将 `--program` 换为 `--scan`。
 
+## 场景、触碰与收尾
+
+- 新场景先登记 `shared/schemas.py` 的 `Scene` 与 `shared/scenes.py` 的公开说明。`shared/objects.py` 维护入盒布局及初始位，`sim/task_stations.py` 构造被动机构并逐物理步评分。`sim/task_state.py` 只供面板和日志使用，程序规划不得调用评分器或读取目标真值。旧名称入口隔离在 `sim/legacy_targets.py`，新任务不用名称查坐标。
+- `shared/rua_input.py` 在 CLI/SDK 提交前决定完整任务的默认收尾，原始 HTTP 程序省略则不追加。`sim/task_finish.py` 的建议位置不是运动许可，收尾与主程序同批编译、预检、跟踪，不能在 `finally`、急停或负载状态未知时发回位。自动让路还要考虑搬运路径；指定手臂的任务不能调用对侧让路。
+- Agent 从 RGB-D 选择推按表面与路径。`sim/contact_motion.py` 的 `stroke` 检查可见表面和几何，`TouchGate` 仅在驱动端核对物理接触、法向力和脱离。接触权限按工位能力、动作和指垫收窄，不可放宽普通动作或指杆、手掌的碰撞策略。真实设备仍需可校准的触觉、力限、权限及独立保护。
+- 回归：`tests/test_task_finish.py`、`tests/test_stations.py`、`tests/test_task_state.py`、`tests/test_contact_tasks.py`。独占测量用 `python -m tests.benchmark_tasks --images .tmp/task-views`，跑同一隔离服务上的四个新任务，每个 9 个 2 秒窗口；推按负载测试使用固定测试夹具，图像选点按键由独立 CLI 测试验证。
+
 ## 会话约定
 
 开始开发或项目查阅前读取根目录的 `PROGRESS.md`（如存在）；完成实质里程碑后更新现有进度文件；只读任务仅查阅。每个阶段结束时由主代理核对验证结果，保持进度文件不超过 150 行。

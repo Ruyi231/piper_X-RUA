@@ -151,7 +151,7 @@ if ($result.ok -and $result.confirmed) { $result.image }  # 仍须打开图片�
 
 ## 任务场景
 
-右侧「切换任务场景」按下表循环并复位。顶部显示当前任务，右侧「物品」列出可抓取物。也可 POST `/api/reset`，例如 `{"scene":"gso_semantic_sorting"}`。第一次加载扫描模型会编译 MJCF，之后复用；不联网。
+点击**顶部场景名称**可直接选择全部八种任务。右侧「切换任务场景」保留原四场景快捷循环。切换会复位，清除上次的物理状态和进度；不要用切场景作为机械臂回位。`GET /api/scenes` 或 RUA `scenes` 只查目录；`POST /api/reset` 接受场景 ID。首次加载在本地编译 MJCF。
 
 |徽章|scene|任务|
 |---|---|---|
@@ -159,10 +159,16 @@ if ($result.ok -and $result.confirmed) { $result.image }  # 仍须打开图片�
 |双臂交接|`bimanual_handover`|通过中央桌面中转积木|
 |[家居分拣](docs/cameras/gso_semantic_sorting.jpg)|`gso_semantic_sorting`|从黄色可可粉罐、蓝绿马克杯、橙色机器人中选一件放到右盒|
 |[实物交接](docs/cameras/gso_bimanual_handover.jpg)|`gso_bimanual_handover`|左臂夹起巧克力礼盒，中央放下并退开，右臂接手入盒；抓持高度 30 mm|
+|桌面换位分拣|`gso_relayout`|青色小碗和巧克力礼盒在中央偏右，选一件放入左侧木盒|
+|推盘入圈|`push_target`|沿桌面推动自由圆盘，整盘进入绿圈后停稳 180 ms；抬起后放进去不计分|
+|滑轨拨动|`rail_slider`|沿导轨推动黄色滑块，在绿色端点 4 mm 内停稳 180 ms|
+|顺序按键|`button_sequence`|蓝键按下、弹回，再按橙键、弹回；错序或重叠须先全部松开|
 
-示例指令：「把橙色机器人放进右侧盒子，另外两件保持原位。」外部控制方可查 `/api/state` 的 `objects`，核对 `orange_figure` 的 `released_in_box`；顶层 `task_success` 只表示有物品成功入盒，不判断语音意图。面板本身不采集语音。
+[查看新增场景的仿真主相机截图](docs/cameras/task_stations.jpg) · [推按操作说明](skills/piperx-rua/references/contact.md)
 
-分拣复位后可用右臂竖直抓取。实测闭爪 TCP 参考坐标（世界系 mm）：机器人 `(20, -35, 50)`、马克杯 `(-105, 65, 30)`、可可罐 `(0, 200, 60)`。抓罐前先把左臂沿 +Y 移至约 390 mm 让路。先在高处横移对准，再下降；闭爪后先抬升，越过盒沿再放。礼盒交接时双臂都在 Z≈30 mm 闭爪，避免在 20 mm 处由指杆压住包装边缘。
+- **操作**：抓放由 Agent 在当帧选物体与落点；推按用 `pixel2world` 测顶面和目标，经 `compare-programs` 检查后将接近、`push` 或 `press` 和脱离编成一次请求。推按不使用抓取分割或 `close`。场景布置只用于建模与验收，不是给技能的目标坐标表。旧名称入口保留兼容；不适合未知物体。
+- **收尾**：RUA CLI/SDK 完整抓放、交接释放和推按默认返回参与臂的标称 TCP 位姿，不复位物体或重置开度。`--finish standby` 在工作区外侧选待机位；`retreat` 只竖直上退 90 mm；`hold` 保留末位。纯移动、持物等待、显式收尾和原始 HTTP 动作列表不隐式追加回位。所有返回路径先预检，失败、急停或未确认释放时不强行回位。
+- **验收**：面板显示场景目标和进度。入盒只证明有物品释放入盒，不能证明选对了物品或发生过交接；推按按机构状态计分。Agent 以图像和动作回执复核，不能靠动作成功推断任务达成。`/api/state` 的物体真值与得分仅用于模拟器监控和测试，RUA `state` 不输出它们。
 
 ## 人工鼠标验收：单臂抓放
 
@@ -204,6 +210,7 @@ python -m tests.check_panel   # MuJoCo：全屏与半屏，仅点击可见控件
 python -m tests.benchmark     # 4 路各 5 个 2 秒窗口，期间 20 次动作
 python -m tests.benchmark --continuous  # 10 秒连续动作，上一条完成后再发下一条
 python -m tests.benchmark --large       # 四路并发下 80/40 mm 大步往返
+python -m tests.benchmark_tasks  # 新增四个场景，隔离服务、四路流、真实接触任务与回位
 python -m tests.benchmark --large --scene gso_semantic_sorting
 python -m tests.benchmark --large --scene gso_bimanual_handover
 python -m tests.benchmark --tidy --scene gso_semantic_sorting  # 黄罐一次请求，四路推流
