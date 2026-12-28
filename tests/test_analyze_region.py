@@ -1,4 +1,5 @@
 """RGB-D only, real offscreen views and PD control on isolated fixtures."""
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import perf_counter, sleep
@@ -84,6 +85,16 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
                    '--scan', 'auto', '--arm', 'auto', '--brief')
         assert near['executed'] is False and near['inspection']['reason'] == 'sufficient'
         assert near['frame_id'] == fid and near['geometry']['bands']
+        assert 'grasp_suggestions' not in near['geometry']
+        assert http.post(url, json=dict(request, suggest_grasps='true')).status_code == 422
+        suggested = cli(http, 'analyze-region', '--frame-id', fid, '--target', 253, 255,
+                        '--suggest-grasps', '--brief')
+        assert suggested['frame_id'] == fid and suggested['executed'] is False
+        rows = suggested['geometry']['grasp_suggestions']
+        assert 1 < len(rows) <= 8 and not suggested.get('grasp')
+        assert all(set(r) == {'xyz_mm', 'rpy_deg', 'opening_mm', 'expected_width_mm'} for r in rows)
+        checked = cli(http, 'evaluate-grasps', '--frame-id', fid, '--arm', 'left', '--candidates', json.dumps(rows))
+        assert not checked['steps'] and any(row['ok'] for row in checked['evaluations'])
         evidence = cli(http, 'diagnostics', near['diagnostics_id'], '--section', 'geometry')['result']
         assert 'points_mm' not in near['geometry'] and 0 < len(evidence['points_mm']) <= 512
         forced = dict(request, scan='always', arm='left')
@@ -146,8 +157,9 @@ def test_ambiguous_segmentation_preserves_patch_not_grasp(monkeypatch):
             return replace(original, obstacles=np.vstack([original.obstacles, original.points]))
 
         monkeypatch.setattr(perception, 'segment', ambiguous)
-        result = analyze(robot, fid, (253, 255), arm='left', scan='always')
+        result = analyze(robot, fid, (253, 255), arm='left', scan='always', suggest_grasps=True)
         assert result.ok and result.grasp is None, result
+        assert result.geometry['grasp_suggestions'] == []
         assert result.geometry['scope'] == 'visible_patch' and result.geometry['low_evidence']
         assert not result.geometry['instance_confirmed'] and not result.geometry['bands']
         assert all(v['patch_points'] >= 20 for v in result.inspection['views'][2:])

@@ -120,6 +120,13 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
         raise VisionError('固定视角无法分离目标', 'INSUFFICIENT_POINTS')
     if cancel.is_set():
         raise InterruptedError
+    if req.suggest_grasps:
+        from .grasp_suggestions import suggest
+        # Never fall back to the coarse segment after an ambiguous wrist scan.
+        segment = fused.segment if fused else (None if survey.reason else survey.segment)
+        geometry['grasp_suggestions'] = suggest(segment, geometry)
+        if cancel.is_set():
+            raise InterruptedError
     report['frame_id'] = robot.bind_inspection(req.frame_id, fused.wrist_points) if fused else req.frame_id
     result.geometry = geometry
     return result

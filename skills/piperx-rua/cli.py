@@ -50,6 +50,8 @@ def request(argv=None):
             sub.add_argument('--opening', dest='opening_mm', type=float)
     analyze = commands.add_parser('analyze-region', help='measure local geometry; optional wrist motion')
     analyze.add_argument('--frame-id', required=True)
+    analyze.add_argument('--suggest-grasps', action='store_true', default=None,
+                         help='include optional geometric poses; never choose a pose or move for suggestions')
     analyze.add_argument('--target', dest='target_uv', type=int, nargs=2, required=True, metavar=('U', 'V'))
     analyze.add_argument('--scan', choices=['off', 'auto', 'always'], default='off',
                          help='off: fixed views only (default); auto/always authorize wrist motion')

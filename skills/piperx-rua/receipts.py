@@ -63,7 +63,7 @@ def _analysis_summary(result, brief):
     geometry = result.get('geometry')
     if geometry:
         fields = ('scope', 'instance_confirmed', 'reason', 'radius_mm', 'count', 'anchor_mm', 'support_mm', 'rim_mm', 'min_mm', 'max_mm', 'span_mm',
-                  'median_mm', 'height_mm', 'low_evidence')
+                  'median_mm', 'height_mm', 'low_evidence', 'grasp_suggestions')
         brief['geometry'] = {k: geometry[k] for k in fields if k in geometry}
         section = ('z_range_mm', 'count', 'span_mm', 'median_mm')
         brief['geometry']['bands'] = [{k: band[k] for k in section if k in band}

@@ -181,6 +181,7 @@ Width = Annotated[float, Field(strict=True, ge=2, le=98)]
 class AnalyzeRegionRequest(Model):
     frame_id: FrameId
     target_uv: Pixel
+    suggest_grasps: StrictBool = False
     scan: Literal['off', 'auto', 'always'] = 'off'
     arm: Literal['auto', 'left', 'right'] | None = None
 
