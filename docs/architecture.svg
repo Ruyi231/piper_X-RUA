@@ -1,206 +1,474 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 686" width="1220" height="686" data-generator="fireworks-tech-graph" data-schema-version="1" data-text-metrics="heuristic-v1" data-style-id="1" data-visual-theme="Flat Icon" data-diagram-type="architecture" data-motion-scene="" data-semantic-profile="generic" data-semantic-valid="true" data-quality-profile="showcase" data-max-bends-per-edge="2" data-max-total-bends="8" data-max-route-stretch="1.35" data-max-bridged-crossings="0" data-min-node-gap="40.0" data-min-container-gutter="20.0" data-min-label-clearance="4.0" data-min-segment-length="16.0">
-  <defs>
-    <marker id="arrowA" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#7c3aed"/>
-    </marker>
-    <marker id="arrowB" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#10b981"/>
-    </marker>
-    <marker id="arrowC" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#2563eb"/>
-    </marker>
-    <marker id="arrowE" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/>
-    </marker>
-    <marker id="arrowF" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#7c3aed"/>
-    </marker>
-    <marker id="arrowG" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/>
-    </marker>
-    <marker id="arrowH" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-      <polygon points="0 0, 10 3.5, 0 7" fill="#6b7280"/>
-    </marker>
-    <filter id="shadowSoft" x="-20%" y="-20%" width="140%" height="160%">
-      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.12"/>
-    </filter>
-    <filter id="shadowGlass" x="-20%" y="-20%" width="140%" height="160%">
-      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#020617" flood-opacity="0.28"/>
-    </filter>
-    <style>
-    text { font-family: 'Helvetica Neue', Helvetica, Arial, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Microsoft JhengHei', 'SimHei', sans-serif; }
-    .title { font-size: 30px; font-weight: 700; fill: #111827; }
-    .subtitle { font-size: 14px; font-weight: 500; fill: #6b7280; }
-    .section { font-size: 13px; font-weight: 700; fill: #2563eb; letter-spacing: 1.4px; }
-    .section-sub { font-size: 12px; font-weight: 500; fill: #64748b; }
-    .node-title { font-weight: 700; fill: #111827; }
-    .node-sub { font-weight: 500; fill: #6b7280; }
-    .node-type { font-size: 12px; font-weight: 700; fill: #64748b; letter-spacing: 0.08em; }
-    .arrow-label { font-size: 12px; font-weight: 600; fill: #6b7280; }
-    .legend { font-size: 12px; font-weight: 500; fill: #6b7280; }
-    .footnote { font-size: 12px; font-weight: 500; fill: #64748b; }
-    .metric-label { font-size: 8.5px; font-weight: 700; fill: #64748b; text-transform: uppercase; }
-    .metric-value { font-size: 9.5px; font-weight: 700; fill: #111827; }
-    </style>
-  </defs>
-  <rect data-graph-role="background" width="1220.0" height="686.0" fill="#ffffff"/>
-  <text x="610.0" y="56" text-anchor="middle" class="title">Piper X 双臂仿真架构与控制流程</text>
-  <text x="610.0" y="82" text-anchor="middle" class="subtitle">手动指令直达仿真后端，视觉任务先规划再执行。两条路径共用急停和动作互斥锁。</text>
-  <g id="layer-0" data-graph-role="container" data-container-id="layer-0" data-semantic-role="boundary" data-graph-bounds="24,98,1196,234">
-  <rect data-graph-role="container" x="24.0" y="98.0" width="1172.0" height="136.0" rx="16.0" fill="none" stroke="#dbe5f1" stroke-width="1.4" stroke-dasharray="6 5"/>
-  <text x="42.0" y="122.0" class="section">仿真反馈</text>
-    <rect id="layer-0-header" data-graph-role="reserved" data-reserved-kind="container-header" x="32" y="104" width="82" height="30" fill="none" stroke="none"/>
-  </g>
-  <g id="layer-1" data-graph-role="container" data-container-id="layer-1" data-semantic-role="boundary" data-graph-bounds="24,274,1196,410">
-  <rect data-graph-role="container" x="24.0" y="274.0" width="1172.0" height="136.0" rx="16.0" fill="none" stroke="#dbe5f1" stroke-width="1.4" stroke-dasharray="6 5"/>
-  <text x="42.0" y="298.0" class="section">控制服务</text>
-    <rect id="layer-1-header" data-graph-role="reserved" data-reserved-kind="container-header" x="32" y="280" width="82" height="30" fill="none" stroke="none"/>
-  </g>
-  <g id="layer-2" data-graph-role="container" data-container-id="layer-2" data-semantic-role="boundary" data-graph-bounds="24,450,1196,586">
-  <rect data-graph-role="container" x="24.0" y="450.0" width="1172.0" height="136.0" rx="16.0" fill="none" stroke="#dbe5f1" stroke-width="1.4" stroke-dasharray="6 5"/>
-  <text x="42.0" y="474.0" class="section">视觉任务</text>
-    <rect id="layer-2-header" data-graph-role="reserved" data-reserved-kind="container-header" x="32" y="456" width="82" height="30" fill="none" stroke="none"/>
-  </g>
-  <path id="sim-streams" data-graph-role="edge" data-edge-id="sim-streams" data-source="sim" data-target="streams" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 660,174 L 560,174" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
-  <path id="streams-web" data-graph-role="edge" data-edge-id="streams-web" data-source="streams" data-target="web" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 354,174 L 254,174" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
-  <path id="sim-verify" data-graph-role="edge" data-edge-id="sim-verify" data-source="sim" data-target="verify" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 866,174 L 966,174" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
-  <path id="web-api" data-graph-role="edge" data-edge-id="web-api" data-source="web" data-target="api" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 151,212 L 151,312" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
-  <path id="agent-api" data-graph-role="edge" data-edge-id="agent-api" data-source="agent" data-target="api" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 151,488 L 151,388" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
-  <path id="api-controller" data-graph-role="edge" data-edge-id="api-controller" data-source="api" data-target="controller" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 254,350 L 354,350" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
-  <path id="controller-backend" data-graph-role="edge" data-edge-id="controller-backend" data-source="controller" data-target="backend" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 560,350 L 660,350" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
-  <path id="backend-sim" data-graph-role="edge" data-edge-id="backend-sim" data-source="backend" data-target="sim" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 763,312 L 763,212" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)"/>
-  <path id="controller-vision" data-graph-role="edge" data-edge-id="controller-vision" data-source="controller" data-target="vision" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 457,388 L 457,488" fill="none" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
-  <path id="vision-agent" data-graph-role="edge" data-edge-id="vision-agent" data-source="vision" data-target="agent" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 354,526 L 254,526" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
-  <path id="vision-skills" data-graph-role="edge" data-edge-id="vision-skills" data-source="vision" data-target="skills" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 560,526 L 660,526" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
-  <path id="skills-plan" data-graph-role="edge" data-edge-id="skills-plan" data-source="skills" data-target="plan" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 866,526 L 966,526" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)"/>
-  <path id="plan-guard" data-graph-role="edge" data-edge-id="plan-guard" data-source="plan" data-target="guard" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 1069,488 L 1069,388" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)"/>
-  <path id="guard-backend" data-graph-role="edge" data-edge-id="guard-backend" data-source="guard" data-target="backend" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 966,350 L 866,350" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)"/>
-  <g id="node-web" data-graph-role="node" data-node-id="web" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="48,136,254,212">
-  <rect x="48.0" y="136.0" width="206.0" height="76.0" rx="10.0" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="Web 控制面板" data-text-max-width="182.0" x="151.0" y="174.0" text-anchor="middle" class="node-title" font-size="18">Web 控制面板</text>
-  <text data-text-role="subtitle" data-full-text="点动、夹爪控制与急停" data-text-max-width="182.0" x="151.0" y="196.0" text-anchor="middle" class="node-sub" font-size="12">点动、夹爪控制与急停</text>
-  </g>
-  <g id="node-streams" data-graph-role="node" data-node-id="streams" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="354,136,560,212">
-  <rect x="354.0" y="136.0" width="206.0" height="76.0" rx="10.0" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="四路 MJPEG 视频" data-text-max-width="182.0" x="457.0" y="174.0" text-anchor="middle" class="node-title" font-size="18">四路 MJPEG 视频</text>
-  <text data-text-role="subtitle" data-full-text="头部、侧面、左右腕部" data-text-max-width="182.0" x="457.0" y="196.0" text-anchor="middle" class="node-sub" font-size="12">头部、侧面、左右腕部</text>
-  </g>
-  <g id="node-sim" data-graph-role="node" data-node-id="sim" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="660,136,866,212">
-  <rect x="660.0" y="136.0" width="206.0" height="76.0" rx="10.0" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="MuJoCo 双臂仿真" data-text-max-width="182.0" x="763.0" y="174.0" text-anchor="middle" class="node-title" font-size="18">MuJoCo 双臂仿真</text>
-  <text data-text-role="subtitle" data-full-text="物理步进与夹爪接触反馈" data-text-max-width="182.0" x="763.0" y="196.0" text-anchor="middle" class="node-sub" font-size="12">物理步进与夹爪接触反馈</text>
-  </g>
-  <g id="node-verify" data-graph-role="node" data-node-id="verify" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="966,136,1172,212">
-  <rect x="966.0" y="136.0" width="206.0" height="76.0" rx="10.0" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="单件放置验收" data-text-max-width="182.0" x="1069.0" y="174.0" text-anchor="middle" class="node-title" font-size="18">单件放置验收</text>
-  <text data-text-role="subtitle" data-full-text="对比抓放前后的 RGB-D 图像" data-text-max-width="182.0" x="1069.0" y="196.0" text-anchor="middle" class="node-sub" font-size="12">对比抓放前后的 RGB-D 图像</text>
-  </g>
-  <g id="node-api" data-graph-role="node" data-node-id="api" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="48,312,254,388">
-  <rect x="48.0" y="312.0" width="206.0" height="76.0" rx="10.0" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="FastAPI 本地服务" data-text-max-width="182.0" x="151.0" y="350.0" text-anchor="middle" class="node-title" font-size="18">FastAPI 本地服务</text>
-  <text data-text-role="subtitle" data-full-text="HTTP 接口与请求校验" data-text-max-width="182.0" x="151.0" y="372.0" text-anchor="middle" class="node-sub" font-size="12">HTTP 接口与请求校验</text>
-  </g>
-  <g id="node-controller" data-graph-role="node" data-node-id="controller" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="354,312,560,388">
-  <rect x="354.0" y="312.0" width="206.0" height="76.0" rx="10.0" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="Controller 动作调度" data-text-max-width="182.0" x="457.0" y="350.0" text-anchor="middle" class="node-title" font-size="17.48">Controller 动作调度</text>
-  <text data-text-role="subtitle" data-full-text="忙时拒绝，急停时取消动作" data-text-max-width="182.0" x="457.0" y="372.0" text-anchor="middle" class="node-sub" font-size="12">忙时拒绝，急停时取消动作</text>
-  </g>
-  <g id="node-backend" data-graph-role="node" data-node-id="backend" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="660,312,866,388">
-  <rect x="660.0" y="312.0" width="206.0" height="76.0" rx="10.0" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="RobotBackend 接口" data-text-max-width="182.0" x="763.0" y="350.0" text-anchor="middle" class="node-title" font-size="18">RobotBackend 接口</text>
-  <text data-text-role="subtitle" data-full-text="步进、夹爪与轨迹控制" data-text-max-width="182.0" x="763.0" y="372.0" text-anchor="middle" class="node-sub" font-size="12">步进、夹爪与轨迹控制</text>
-  </g>
-  <g id="node-guard" data-graph-role="node" data-node-id="guard" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="966,312,1172,388">
-  <rect x="966.0" y="312.0" width="206.0" height="76.0" rx="10.0" fill="#fff7ed" stroke="#f97316" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="执行前复核" data-text-max-width="182.0" x="1069.0" y="350.0" text-anchor="middle" class="node-title" font-size="18">执行前复核</text>
-  <text data-text-role="subtitle" data-full-text="检查场景变化与帧有效性" data-text-max-width="182.0" x="1069.0" y="372.0" text-anchor="middle" class="node-sub" font-size="12">检查场景变化与帧有效性</text>
-  </g>
-  <g id="node-agent" data-graph-role="node" data-node-id="agent" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="48,488,254,564">
-  <rect x="48.0" y="488.0" width="206.0" height="76.0" rx="10.0" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="Codex · RUA" data-text-max-width="182.0" x="151.0" y="526.0" text-anchor="middle" class="node-title" font-size="18">Codex · RUA</text>
-  <text data-text-role="subtitle" data-full-text="通过 piperx-rua CLI 发起任务" data-text-max-width="182.0" x="151.0" y="548.0" text-anchor="middle" class="node-sub" font-size="11.95">通过 piperx-rua CLI 发起任务</text>
-  </g>
-  <g id="node-vision" data-graph-role="node" data-node-id="vision" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="354,488,560,564">
-  <rect x="354.0" y="488.0" width="206.0" height="76.0" rx="10.0" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="RGB-D 视觉感知" data-text-max-width="182.0" x="457.0" y="526.0" text-anchor="middle" class="node-title" font-size="18">RGB-D 视觉感知</text>
-  <text data-text-role="subtitle" data-full-text="头侧深度融合，按授权近拍" data-text-max-width="182.0" x="457.0" y="548.0" text-anchor="middle" class="node-sub" font-size="12">头侧深度融合，按授权近拍</text>
-  </g>
-  <g id="node-skills" data-graph-role="node" data-node-id="skills" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="660,488,866,564">
-  <rect x="660.0" y="488.0" width="206.0" height="76.0" rx="10.0" fill="#fff7ed" stroke="#f97316" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="抓放与动作编排" data-text-max-width="182.0" x="763.0" y="526.0" text-anchor="middle" class="node-title" font-size="18">抓放与动作编排</text>
-  <text data-text-role="subtitle" data-full-text="单件抓放或双臂交接程序" data-text-max-width="182.0" x="763.0" y="548.0" text-anchor="middle" class="node-sub" font-size="12">单件抓放或双臂交接程序</text>
-  </g>
-  <g id="node-plan" data-graph-role="node" data-node-id="plan" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="966,488,1172,564">
-  <rect x="966.0" y="488.0" width="206.0" height="76.0" rx="10.0" fill="#fff7ed" stroke="#f97316" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="轨迹规划与预检" data-text-max-width="182.0" x="1069.0" y="526.0" text-anchor="middle" class="node-title" font-size="18">轨迹规划与预检</text>
-  <text data-text-role="subtitle" data-full-text="逆运动学、碰撞检查与预演" data-text-max-width="182.0" x="1069.0" y="548.0" text-anchor="middle" class="node-sub" font-size="12">逆运动学、碰撞检查与预演</text>
-  </g>
-  <g id="sim-streams-label" data-graph-role="label" data-owner="sim-streams" data-graph-bounds="579,143,641,163">
-  <rect x="579.0" y="143.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="610.0" y="157.0" text-anchor="middle" class="arrow-label">按需渲染</text>
-  </g>
-  <g id="streams-web-label" data-graph-role="label" data-owner="streams-web" data-graph-bounds="279,143,329,163">
-  <rect x="279.0" y="143.0" width="50.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="304.0" y="157.0" text-anchor="middle" class="arrow-label">最新帧</text>
-  </g>
-  <g id="sim-verify-label" data-graph-role="label" data-owner="sim-verify" data-graph-bounds="879,143,953,163">
-  <rect x="879.0" y="143.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="916.0" y="157.0" text-anchor="middle" class="arrow-label">释放后复拍</text>
-  </g>
-  <g id="web-api-label" data-graph-role="label" data-owner="web-api" data-graph-bounds="86,248,148,268">
-  <rect x="86.0" y="248.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="117.0" y="262.0" text-anchor="middle" class="arrow-label">手动指令</text>
-  </g>
-  <g id="agent-api-label" data-graph-role="label" data-owner="agent-api" data-graph-bounds="74,424,148,444">
-  <rect x="74.0" y="424.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="111.0" y="438.0" text-anchor="middle" class="arrow-label">观察或抓放</text>
-  </g>
-  <g id="api-controller-label" data-graph-role="label" data-owner="api-controller" data-graph-bounds="273,319,335,339">
-  <rect x="273.0" y="319.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="304.0" y="333.0" text-anchor="middle" class="arrow-label">请求分发</text>
-  </g>
-  <g id="controller-backend-label" data-graph-role="label" data-owner="controller-backend" data-graph-bounds="573,319,647,339">
-  <rect x="573.0" y="319.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="610.0" y="333.0" text-anchor="middle" class="arrow-label">点动或夹爪</text>
-  </g>
-  <g id="backend-sim-label" data-graph-role="label" data-owner="backend-sim" data-graph-bounds="698,248,760,268">
-  <rect x="698.0" y="248.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="729.0" y="262.0" text-anchor="middle" class="arrow-label">控制指令</text>
-  </g>
-  <g id="controller-vision-label" data-graph-role="label" data-owner="controller-vision" data-graph-bounds="380,424,454,444">
-  <rect x="380.0" y="424.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="417.0" y="438.0" text-anchor="middle" class="arrow-label">观察或规划</text>
-  </g>
-  <g id="vision-agent-label" data-graph-role="label" data-owner="vision-agent" data-graph-bounds="267,495,341,515">
-  <rect x="267.0" y="495.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="304.0" y="509.0" text-anchor="middle" class="arrow-label">图像与帧号</text>
-  </g>
-  <g id="vision-skills-label" data-graph-role="label" data-owner="vision-skills" data-graph-bounds="579,495,641,515">
-  <rect x="579.0" y="495.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="610.0" y="509.0" text-anchor="middle" class="arrow-label">目标几何</text>
-  </g>
-  <g id="skills-plan-label" data-graph-role="label" data-owner="skills-plan" data-graph-bounds="885,495,947,515">
-  <rect x="885.0" y="495.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="916.0" y="509.0" text-anchor="middle" class="arrow-label">动作序列</text>
-  </g>
-  <g id="plan-guard-label" data-graph-role="label" data-owner="plan-guard" data-graph-bounds="992,424,1066,444">
-  <rect x="992.0" y="424.0" width="74.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="1029.0" y="438.0" text-anchor="middle" class="arrow-label">仅执行请求</text>
-  </g>
-  <g id="guard-backend-label" data-graph-role="label" data-owner="guard-backend" data-graph-bounds="885,319,947,339">
-  <rect x="885.0" y="319.0" width="62.0" height="20" rx="6" fill="#ffffff" opacity="0.94"/>
-  <text x="916.0" y="333.0" text-anchor="middle" class="arrow-label">复核通过</text>
-  </g>
-  <g id="legend" data-graph-role="legend">
-    <rect id="legend-zone" data-graph-role="reserved" data-reserved-kind="legend" x="38" y="596" width="410" height="46" rx="10" fill="none" stroke="none"/>
-    <line data-graph-role="decoration" x1="48.0" y1="610.0" x2="78.0" y2="610.0" stroke="#7c3aed" stroke-width="2.4" marker-end="url(#arrowA)"/>
-    <text data-graph-role="decoration" x="88.0" y="614.0" class="legend">请求与调度</text>
-    <line data-graph-role="decoration" x1="176.0" y1="610.0" x2="206.0" y2="610.0" stroke="#2563eb" stroke-width="2.4" marker-end="url(#arrowC)"/>
-    <text data-graph-role="decoration" x="216.0" y="614.0" class="legend">规划与执行</text>
-    <line data-graph-role="decoration" x1="304.0" y1="610.0" x2="334.0" y2="610.0" stroke="#10b981" stroke-width="2.4" marker-end="url(#arrowB)"/>
-    <text data-graph-role="decoration" x="344.0" y="614.0" class="legend">图像与感知数据</text>
-  </g>
-  <g id="footer" data-graph-role="reserved" data-graph-bounds="48,650,482,666">
-  <text x="48.0" y="662.0" class="footnote">compare-programs 仅离线预演，不驱动双臂。执行结果由服务返回，轮次记录保存在 logs/episodes/。</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1800" height="1120" viewBox="0 0 1800 1120" role="img" aria-labelledby="title desc" data-generator="fireworks-tech-graph" data-style-id="3" data-visual-theme="Blueprint" data-diagram-type="architecture" data-quality-profile="showcase">
+<title id="title">Piper X 双臂仿真控制架构</title>
+<desc id="desc">Web 面板与 Codex 的 RUA 技能共用 FastAPI。手动点动和夹爪指令经过准入后调用后端；视觉抓放经感知、编排、轨迹求解和预检，执行请求复核后由 MuJoCo 驱动。工作台示意图标出四路相机。底栏说明急停、放置验收、结果回执和日志。</desc>
+<style>text{font-family:'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif}.mono{font-family:Consolas,'Courier New','Microsoft YaHei',monospace}path,polyline{stroke-linejoin:round;stroke-linecap:round}</style>
+<defs>
+<pattern id="minor" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" stroke="#183452" stroke-width="1" fill="none"/></pattern>
+<pattern id="major" width="140" height="140" patternUnits="userSpaceOnUse"><path d="M140 0H0V140" stroke="#254766" stroke-width="1.2" fill="none"/></pattern>
+<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#459ac0" stroke-width="1" opacity=".5"/></pattern>
+<radialGradient id="field"><stop stop-color="#123759"/><stop offset="1" stop-color="#0a1628"/></radialGradient>
+<linearGradient id="surface" x2="0" y2="1"><stop stop-color="#102944"/><stop offset="1" stop-color="#0c1e34"/></linearGradient>
+<linearGradient id="metal"><stop stop-color="#102c48"/><stop offset=".18" stop-color="#276187"/><stop offset=".32" stop-color="#4386aa"/><stop offset=".54" stop-color="#235176"/><stop offset=".84" stop-color="#122e4c"/><stop offset="1" stop-color="#0e1d34"/></linearGradient>
+<linearGradient id="beam" x2="0" y2="1"><stop stop-color="#538eb2"/><stop offset=".18" stop-color="#275678"/><stop offset=".66" stop-color="#173855"/><stop offset="1" stop-color="#0a1e38"/></linearGradient>
+<linearGradient id="cone" x2="0" y2="1"><stop stop-color="#42ebd1" stop-opacity=".22"/><stop offset="1" stop-color="#42ebd1" stop-opacity=".025"/></linearGradient>
+<radialGradient id="glass"><stop stop-color="#dbfff9"/><stop offset=".24" stop-color="#56ffd7"/><stop offset=".55" stop-color="#088c91"/><stop offset=".7" stop-color="#0d374d"/><stop offset="1" stop-color="#06213a"/></radialGradient>
+<marker id="arr52dcff" orient="auto" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5"><path d="M0 0L7 3.5 0 7 1.7 3.5Z" fill="#52dcff"/></marker>
+<marker id="arr4deac4" orient="auto" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5"><path d="M0 0L7 3.5 0 7 1.7 3.5Z" fill="#4deac4"/></marker>
+<marker id="arrffaf56" orient="auto" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5"><path d="M0 0L7 3.5 0 7 1.7 3.5Z" fill="#ffaf56"/></marker>
+<g id="ico-gate"><path d="M4 9H36V19H4ZM4 25H36V35H4ZM10 14H12M18 14H30M10 30H12M18 30H30" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-scan"><path d="M4 14V5H13 M27 5H36V14 M36 26V35H27 M13 35H4V26 M10 20A10 10 0 1 0 30 20A10 10 0 1 0 10 20 M16 20A4 4 0 1 0 24 20A4 4 0 1 0 16 20" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-grip"><path d="M15 3H25V12H15ZM5 12H35V18H5ZM8 18V28L13 33V24M32 18V28L27 33V24M17 28H23V36H17Z" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-spline"><path d="M4 28H12V36H4ZM28 4H36V12H28ZM8 28C8 9 32 31 32 12M5 7H11M8 4V10M28 32H34M31 29V35" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-shield"><path d="M20 3L35 9V19Q34 30 20 37Q6 30 5 19V9ZM13 19L18 24 28 14" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-screen"><path d="M2 5H38V29H2ZM20 29V35M11 35H29M7 10H18V16H7ZM22 10H33V16H22ZM7 20H18V24H7ZM22 20H33V24H22Z" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-cli"><path d="M2 5H38V35H2ZM2 12H38M9 19L14 24 9 29M20 29H30" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-cog"><path d="M20 4L34 12V28L20 36 6 28V12ZM6 12L20 20 34 12M20 20V36M13 8L27 16" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-physics"><path d="M3 33H37M6 32L10 25 15 28 22 15 28 22 36 9M11 8A5 5 0 1 0 11 18A5 5 0 1 0 11 8" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-stop"><path d="M13 3H27L37 13V27L27 37H13L3 27V13ZM13 13H27V27H13Z" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-verify"><path d="M4 15L20 7 36 15 20 23ZM4 15V30L20 38 36 30V15M20 23V38M14 9L18 13 26 3" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-result"><path d="M4 4H36V30H19L10 37V30H4ZM12 17L18 23 29 12" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<g id="ico-log"><path d="M7 3H26L34 11V37H7ZM26 3V12H34M13 17H27M13 23H27M13 29H22" fill="none" stroke="currentColor" stroke-width="2.3"/></g>
+<!-- Reusable mechanical details. Dimensions in this illustration are schematic. -->
+<g id="joint" stroke="#b4e6ff" stroke-width="1.65">
+ <circle r="33" fill="url(#metal)"/><circle r="28" fill="#0b2038"/><circle r="22" stroke="#63b6de" fill="url(#beam)"/>
+ <path d="M-17 0A17 17 0 0 1 13 -11" fill="none" stroke="#8edaff"/>
+ <circle r="9" fill="#102942" stroke="#609dbe"/><circle r="5" fill="#295977" stroke="#8bd2ed"/>
+ <path d="M-5 -25H5 M-5 25H5 M25 -5V5 M-25 -5V5" stroke="#4b86a6" stroke-width="2.5"/>
+ <path d="M-22 -22L-20 -20M22 -22L20 -20M-22 22L-20 20M22 22L20 20" stroke-width="3"/>
+</g>
+<g id="pedestal" stroke="#94d4f0" stroke-width="1.6">
+ <ellipse cx="0" cy="1" rx="60" ry="15" fill="#07192b" stroke="#315777"/>
+ <path d="M-49 -9V0A49 12 0 0 0 49 0V-9" fill="url(#metal)"/><ellipse cy="-9" rx="49" ry="12" fill="#214768"/>
+ <path d="M-40 -10V-79H40V-10Q40 0 0 0T-40 -10Z" fill="url(#metal)"/>
+ <path d="M-40 -22Q-40 -12 0 -12T40 -22M-40 -70Q-40 -60 0 -60T40 -70" fill="none" stroke="#5794b8"/>
+ <path d="M-35 -69V-21M32 -69V-21" stroke="#4f82a4"/>
+ <ellipse cy="-79" rx="40" ry="10" fill="#142f49"/>
+ <path d="M-33 -110V-81C-33 -70 33 -70 33 -81V-110Z" fill="url(#metal)"/>
+ <path d="M-33 -94C-33 -83 33 -83 33 -94V-88C33 -77 -33 -77 -33 -88Z" fill="currentColor" stroke="none"/>
+ <path d="M-30 -104V-133Q-30 -153 0 -153T30 -133V-104Z" fill="url(#beam)"/>
+ <path d="M-30 -104Q0 -96 30 -104M-20 -48H20M-20 -42H20M-20 -36H20" fill="none" stroke="#9ddaf2"/>
+</g>
+<g id="optic" stroke="#73f8dc" stroke-width="1.4">
+ <path d="M-26 -9L-20 -15H23L28 -9V8L24 12H-24Z" fill="#14616a"/>
+ <rect x="-27" y="-9" width="52" height="23" rx="5" fill="#081e30"/>
+ <circle cx="-13" cy="2" r="8" fill="url(#glass)"/><circle cx="10" cy="2" r="5" fill="url(#glass)"/>
+ <path d="M18 -3V5" stroke-width="2"/>
+</g>
+<g id="hand" stroke="#a7e0ff" stroke-width="1.65">
+ <path d="M-21 0H21V37Q0 43 -21 37Z" fill="url(#metal)"/>
+ <path d="M-21 22Q0 27 21 22V29Q0 34 -21 29Z" fill="currentColor" stroke="none"/>
+ <path d="M-27 37Q0 44 27 37L36 44H-36Z" fill="#264766"/>
+ <rect x="-38" y="44" width="76" height="15" rx="3" fill="url(#beam)"/>
+ <path d="M-36 59H-21V71L-17 78V95H-24L-35 74ZM36 59H21V71L17 78V95H24L35 74Z" fill="url(#metal)"/>
+ <path d="M-17 79V94M17 79V94M-27 51H27" stroke="#ddfaff" stroke-width="2.8"/>
+ <path d="M37 43V25H21V43Z" fill="#143e58"/>
+ <use xlink:href="#optic" transform="translate(34 33) scale(.58)"/>
+</g>
+</defs>
+<g data-graph-role="background">
+<rect x="0" y="0" width="1800" height="1120" rx="0" fill="url(#field)" stroke="none"/>
+<rect width="1800" height="1120" fill="url(#minor)" opacity=".56"/><rect width="1800" height="1120" fill="url(#major)" opacity=".48"/>
+<rect x="26" y="26" width="1748" height="1068" rx="0" fill="none" stroke="#315877"/>
+<path d="M26 52V26h26" fill="none" stroke="#52dcff" stroke-width="2" />
+<path d="M26 1068V1094h26" fill="none" stroke="#52dcff" stroke-width="2" />
+<path d="M1774 52V26h-26" fill="none" stroke="#52dcff" stroke-width="2" />
+<path d="M1774 1068V1094h-26" fill="none" stroke="#52dcff" stroke-width="2" />
+<path d="M70 26v8M70 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M98 26v4M98 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M126 26v4M126 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M154 26v4M154 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M182 26v4M182 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M210 26v8M210 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M238 26v4M238 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M266 26v4M266 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M294 26v4M294 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M322 26v4M322 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M350 26v8M350 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M378 26v4M378 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M406 26v4M406 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M434 26v4M434 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M462 26v4M462 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M490 26v8M490 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M518 26v4M518 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M546 26v4M546 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M574 26v4M574 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M602 26v4M602 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M630 26v8M630 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M658 26v4M658 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M686 26v4M686 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M714 26v4M714 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M742 26v4M742 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M770 26v8M770 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M798 26v4M798 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M826 26v4M826 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M854 26v4M854 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M882 26v4M882 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M910 26v8M910 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M938 26v4M938 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M966 26v4M966 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M994 26v4M994 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1022 26v4M1022 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1050 26v8M1050 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1078 26v4M1078 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1106 26v4M1106 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1134 26v4M1134 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1162 26v4M1162 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1190 26v8M1190 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1218 26v4M1218 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1246 26v4M1246 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1274 26v4M1274 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1302 26v4M1302 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1330 26v8M1330 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1358 26v4M1358 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1386 26v4M1386 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1414 26v4M1414 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1442 26v4M1442 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1470 26v8M1470 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1498 26v4M1498 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1526 26v4M1526 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1554 26v4M1554 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1582 26v4M1582 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1610 26v8M1610 1094v-8" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1638 26v4M1638 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1666 26v4M1666 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1694 26v4M1694 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+<path d="M1722 26v4M1722 1094v-4" fill="none" stroke="#285374" stroke-width="1" />
+</g>
+<g id="heading">
+<text x="64" y="94" font-size="50" font-weight="750" fill="#52dcff" text-anchor="start" letter-spacing="2">PIPER X</text>
+<path d="M286 55V101" fill="none" stroke="#396982" stroke-width="2" />
+<text x="314" y="93" font-size="40" font-weight="700" fill="#effaff" text-anchor="start" letter-spacing="2">双臂仿真控制架构</text>
+</g>
+<g id="legend" data-graph-role="legend">
+<path d="M1170 80h45" fill="none" stroke="#52dcff" stroke-width="2.6" marker-end="url(#arr52dcff)"/>
+<text x="1230" y="87" font-size="19" font-weight="500" fill="#effaff" text-anchor="start" letter-spacing="0">控制指令</text>
+<path d="M1370 80h45" fill="none" stroke="#4deac4" stroke-width="2.6" marker-end="url(#arr4deac4)" stroke-dasharray="7 5"/>
+<text x="1430" y="87" font-size="19" font-weight="500" fill="#effaff" text-anchor="start" letter-spacing="0">感知与反馈</text>
+<path d="M1595 80h45" fill="none" stroke="#ffaf56" stroke-width="2.6" marker-end="url(#arrffaf56)"/>
+<text x="1655" y="87" font-size="19" font-weight="500" fill="#effaff" text-anchor="start" letter-spacing="0">安全约束</text>
+</g>
+
+<g id="api" data-graph-role="node" data-node-id="api" data-graph-bounds="64,144,352,286">
+<path d="M64 144h270l18 18v124H64Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M64 168v-24h24 M328 286h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="86" y="175" font-size="16" font-weight="600" fill="#52dcff" text-anchor="start" letter-spacing="1" class="mono">01   /   CONTROLLER</text>
+<use xlink:href="#ico-gate" transform="translate(85 190) scale(0.88)" color="#52dcff"/>
+<text x="133" y="218" font-size="26" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">FastAPI 调度</text>
+<text x="86" y="260" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">校验请求，忙时拒绝新动作</text>
+</g>
+
+<g id="vision" data-graph-role="node" data-node-id="vision" data-graph-bounds="410,144,698,286">
+<path d="M410 144h270l18 18v124H410Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M410 168v-24h24 M674 286h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="432" y="175" font-size="16" font-weight="600" fill="#52dcff" text-anchor="start" letter-spacing="1" class="mono">02   /   RGB-D</text>
+<use xlink:href="#ico-scan" transform="translate(431 190) scale(0.88)" color="#52dcff"/>
+<text x="479" y="218" font-size="26" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">多视角感知</text>
+<text x="432" y="260" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">头侧观测，按授权近拍</text>
+</g>
+<path id="api-to-vision" data-graph-role="edge" data-source="api" data-target="vision" d="M352 211H409" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+
+<g id="skills" data-graph-role="node" data-node-id="skills" data-graph-bounds="756,144,1044,286">
+<path d="M756 144h270l18 18v124H756Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M756 168v-24h24 M1020 286h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="778" y="175" font-size="16" font-weight="600" fill="#52dcff" text-anchor="start" letter-spacing="1" class="mono">03   /   RUA</text>
+<use xlink:href="#ico-grip" transform="translate(777 190) scale(0.88)" color="#52dcff"/>
+<text x="825" y="218" font-size="26" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">抓放与交接</text>
+<text x="778" y="260" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">选择抓姿，编排双臂动作</text>
+</g>
+<path id="vision-to-skills" data-graph-role="edge" data-source="vision" data-target="skills" d="M698 211H755" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+
+<g id="path" data-graph-role="node" data-node-id="path" data-graph-bounds="1102,144,1390,286">
+<path d="M1102 144h270l18 18v124H1102Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M1102 168v-24h24 M1366 286h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="1124" y="175" font-size="16" font-weight="600" fill="#52dcff" text-anchor="start" letter-spacing="1" class="mono">04   /   MINK IK</text>
+<use xlink:href="#ico-spline" transform="translate(1123 190) scale(0.88)" color="#52dcff"/>
+<text x="1171" y="218" font-size="26" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">轨迹求解</text>
+<text x="1124" y="260" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">逆运动学与速度规划</text>
+</g>
+<path id="skills-to-path" data-graph-role="edge" data-source="skills" data-target="path" d="M1044 211H1101" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+
+<g id="preflight" data-graph-role="node" data-node-id="preflight" data-graph-bounds="1448,144,1736,286">
+<path d="M1448 144h270l18 18v124H1448Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M1448 168v-24h24 M1712 286h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="1470" y="175" font-size="16" font-weight="600" fill="#ffaf56" text-anchor="start" letter-spacing="1" class="mono">05   /   PREFLIGHT</text>
+<use xlink:href="#ico-shield" transform="translate(1469 190) scale(0.88)" color="#ffaf56"/>
+<text x="1517" y="218" font-size="26" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">安全预检</text>
+<text x="1470" y="260" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">碰撞检查与物理预演</text>
+</g>
+<path id="path-to-preflight" data-graph-role="edge" data-source="path" data-target="preflight" d="M1390 211H1447" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+<path id="clients-to-api" data-graph-role="edge" data-source="clients" data-target="api" d="M153 416V287" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+<g data-graph-role="label" data-owner="clients-to-api" data-graph-bounds="79.0,339,137.0,360">
+<text x="108" y="356" font-size="17" font-weight="600" fill="#52dcff" text-anchor="middle" letter-spacing="0">HTTP</text>
+</g>
+<path id="api-to-runtime" data-graph-role="edge" data-source="api" data-target="runtime" d="M280 286V352H1504V415" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+<g data-graph-role="label" data-owner="api-to-runtime" data-graph-bounds="809.0,319,975.0,340">
+<text x="892" y="336" font-size="17" font-weight="600" fill="#52dcff" text-anchor="middle" letter-spacing="0">手动点动与夹爪控制</text>
+</g>
+<path id="preflight-to-runtime" data-graph-role="edge" data-source="preflight" data-target="runtime" d="M1676 286V415" stroke="#ffaf56" stroke-width="2.6" fill="none" marker-end="url(#arrffaf56)"/>
+<g data-graph-role="label" data-owner="preflight-to-runtime" data-graph-bounds="1544.0,327,1640.0,348">
+<text x="1592" y="344" font-size="17" font-weight="600" fill="#ffaf56" text-anchor="middle" letter-spacing="0">执行前复核</text>
+</g>
+<g data-graph-role="label" data-owner="preflight-to-runtime" data-graph-bounds="1536.0,352,1648.0,373">
+<text x="1592" y="369" font-size="17" font-weight="600" fill="#ffaf56" text-anchor="middle" letter-spacing="0">仅预演不下发</text>
+</g>
+
+<g id="clients" data-graph-role="node" data-node-id="clients" data-graph-bounds="64,416,386,884">
+<path d="M64 416h304l18 18v450H64Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M64 440v-24h24 M362 884h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="90" y="463" font-size="27" font-weight="700" fill="#effaff" text-anchor="start" letter-spacing="0">操作入口</text>
+<text x="359" y="461" font-size="16" font-weight="600" fill="#52dcff" text-anchor="end" letter-spacing="1.5" class="mono">CLIENTS</text>
+<path d="M65 486H385" fill="none" stroke="#285374" stroke-width="1.5" />
+<use xlink:href="#ico-screen" transform="translate(89 513) scale(1)" color="#52dcff"/>
+<text x="145" y="543" font-size="24" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">Web 控制面板</text>
+<text x="90" y="590" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">手动点动、开合夹爪与急停</text>
+<text x="90" y="625" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">按需推流，只保留最新帧</text>
+<text x="90" y="659" font-size="18" font-weight="550" fill="#4deac4" text-anchor="start" letter-spacing="0.7" class="mono">MJPEG   640 × 480</text>
+<path d="M90 688H360" fill="none" stroke="#285374" stroke-width="1.4" />
+<use xlink:href="#ico-cli" transform="translate(89 716) scale(1)" color="#52dcff"/>
+<text x="145" y="746" font-size="24" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">Codex 智能体</text>
+<text x="90" y="792" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">通过 RUA 技能观察和规划</text>
+<text x="90" y="827" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">按帧号提交抓放或交接任务</text>
+<text x="90" y="860" font-size="18" font-weight="500" fill="#52dcff" text-anchor="start" letter-spacing="0.5" class="mono">piperx-rua CLI</text>
+</g>
+
+<g id="runtime" data-graph-role="node" data-node-id="runtime" data-graph-bounds="1414,416,1736,884">
+<path d="M1414 416h304l18 18v450H1414Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M1414 440v-24h24 M1712 884h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<text x="1440" y="463" font-size="27" font-weight="700" fill="#effaff" text-anchor="start" letter-spacing="0">仿真后端</text>
+<text x="1709" y="461" font-size="16" font-weight="600" fill="#52dcff" text-anchor="end" letter-spacing="1.5" class="mono">RUNTIME</text>
+<path d="M1415 486H1735" fill="none" stroke="#285374" stroke-width="1.5" />
+<use xlink:href="#ico-cog" transform="translate(1439 514) scale(1)" color="#52dcff"/>
+<text x="1494" y="543" font-size="24" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">RobotBackend</text>
+<text x="1440" y="590" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">统一接收位姿与夹爪指令</text>
+<text x="1440" y="625" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">将接口单位换算为仿真单位</text>
+<text x="1440" y="659" font-size="18" font-weight="550" fill="#52dcff" text-anchor="start" letter-spacing="0" class="mono">mm / deg  →  m / rad</text>
+<path d="M1440 688H1710" fill="none" stroke="#285374" stroke-width="1.4" />
+<use xlink:href="#ico-physics" transform="translate(1439 716) scale(1)" color="#52dcff"/>
+<text x="1494" y="746" font-size="23" font-weight="650" fill="#effaff" text-anchor="start" letter-spacing="0">MuJoCo 物理引擎</text>
+<text x="1440" y="792" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">逐步更新双臂姿态与接触力</text>
+<text x="1440" y="827" font-size="19" font-weight="400" fill="#b1cde1" text-anchor="start" letter-spacing="0">监测碰撞、滑脱与跟踪误差</text>
+<text x="1440" y="860" font-size="18" font-weight="550" fill="#4deac4" text-anchor="start" letter-spacing="0.5" class="mono">2 ms / 物理步</text>
+</g>
+<path id="runtime-to-workcell" data-graph-role="edge" data-source="runtime" data-target="workcell" d="M1414 571H1287" stroke="#52dcff" stroke-width="2.6" fill="none" marker-end="url(#arr52dcff)"/>
+<g data-graph-role="label" data-owner="runtime-to-workcell" data-graph-bounds="1312.0,536,1388.0,557">
+<text x="1350" y="553" font-size="17" font-weight="600" fill="#52dcff" text-anchor="middle" letter-spacing="0">关节控制</text>
+</g>
+<path id="workcell-to-runtime" data-graph-role="edge" data-source="workcell" data-target="runtime" d="M1286 756H1413" stroke="#4deac4" stroke-width="2.6" fill="none" marker-end="url(#arr4deac4)" stroke-dasharray="8 6"/>
+<g data-graph-role="label" data-owner="workcell-to-runtime" data-graph-bounds="1312.0,721,1388.0,742">
+<text x="1350" y="738" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">接触反馈</text>
+</g>
+<path id="workcell-to-clients" data-graph-role="edge" data-source="workcell" data-target="clients" d="M514 571H387" stroke="#4deac4" stroke-width="2.6" fill="none" marker-end="url(#arr4deac4)" stroke-dasharray="8 6"/>
+<g data-graph-role="label" data-owner="workcell-to-clients" data-graph-bounds="412.0,536,488.0,557">
+<text x="450" y="553" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">四路视频</text>
+</g>
+<path id="workcell-to-clients-frame" data-graph-role="edge" data-source="workcell" data-target="clients" d="M514 756H387" stroke="#4deac4" stroke-width="2.6" fill="none" marker-end="url(#arr4deac4)" stroke-dasharray="8 6"/>
+<g data-graph-role="label" data-owner="workcell-to-clients-frame" data-graph-bounds="402.0,721,498.0,742">
+<text x="450" y="738" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">图像与帧号</text>
+</g>
+<!-- Frontal schematic: bases at Y = ±170 mm. Head, table side, two wrist optics. -->
+
+<g id="workcell" data-graph-role="node" data-node-id="workcell" data-graph-bounds="514,392,1286,896">
+<path d="M542 400H514v28" fill="none" stroke="#5294b5" stroke-width="2" />
+<path d="M542 884H514v-28" fill="none" stroke="#5294b5" stroke-width="2" />
+<path d="M514 445h10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 473h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 501h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 529h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 557h10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 585h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 613h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 641h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 669h10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 697h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 725h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 753h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 781h10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 809h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M514 837h5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1258 400H1286v28" fill="none" stroke="#5294b5" stroke-width="2" />
+<path d="M1258 884H1286v-28" fill="none" stroke="#5294b5" stroke-width="2" />
+<path d="M1286 445h-10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 473h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 501h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 529h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 557h-10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 585h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 613h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 641h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 669h-10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 697h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 725h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 753h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 781h-10" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 809h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<path d="M1286 837h-5" fill="none" stroke="#396386" stroke-width="1.45" />
+<circle cx="900" cy="650" r="202" fill="none" stroke="#426387" stroke-dasharray="4 10" opacity=".72"/>
+<circle cx="900" cy="650" r="244" fill="none" stroke="#426387" stroke-dasharray="4 10" opacity=".72"/>
+<path d="M900 399V850 M545 650H1255" fill="none" stroke="#3b6b88" stroke-width="1" stroke-dasharray="16 5 3 5"/>
+<path d="M535 846V866L1265 866V846Z" fill="url(#beam)" stroke="#79b0cd" stroke-width="1.6" />
+<path d="M535 850H1265M535 861H1265" fill="none" stroke="#3f799b" stroke-width="1.2" />
+<path d="M635 714H1165L1265 846H535Z" fill="#0d2a45" stroke="#83cbea" stroke-width="1.8" />
+<path d="M661.5 715L571.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M688.0 715L608.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M714.5 715L644.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M741.0 715L681.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M767.5 715L717.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M794.0 715L754.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M820.5 715L790.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M847.0 715L827.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M873.5 715L863.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M900.0 715L900.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M926.5 715L936.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M953.0 715L973.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M979.5 715L1009.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1006.0 715L1046.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1032.5 715L1082.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1059.0 715L1119.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1085.5 715L1155.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1112.0 715L1192.0 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M1138.5 715L1228.5 845" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M628.2 723H1171.8" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M620.6 733H1179.4" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M612.3 744H1187.7" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M603.2 756H1196.8" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M592.6 770H1207.4" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M581.2 785H1218.8" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M567.6 803H1232.4" fill="none" stroke="#255372" stroke-width="1" />
+<path d="M552.4 823H1247.6" fill="none" stroke="#255372" stroke-width="1" />
+<circle cx="552" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="639" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="726" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="813" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="900" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="987" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="1074" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="1161" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<circle cx="1248" cy="856" r="2.6" stroke="#83cbea" stroke-width="1" fill="#0a1628"/>
+<path d="M540 845H1260" fill="none" stroke="#a6d7ef" stroke-width="2" />
+<path d="M855 728L866 710H934L945 728Z" fill="#123756" stroke="#598aac" stroke-width="1.6" />
+<rect x="886" y="461" width="28" height="257" rx="0" fill="#0d243e" stroke="#5b93b4"/>
+<rect x="890" y="461" width="5" height="257" rx="0" fill="#215076" stroke="#396e8f"/>
+<rect x="905" y="461" width="5" height="257" rx="0" fill="#215076" stroke="#396e8f"/>
+<path d="M882 466H918V490H882Z" fill="url(#beam)" stroke="#7eabc0" stroke-width="1.4" />
+<path d="M900 448L692 800H1110Z" fill="url(#cone)" stroke="none" stroke-width="0" />
+<path d="M692 800L900 448 1110 800" fill="none" stroke="#3ea9aa" stroke-width="1.3" stroke-dasharray="7 6"/>
+<ellipse cx="900" cy="796" rx="210" ry="32" fill="#41eaca" fill-opacity=".035" stroke="#308682" stroke-dasharray="6 6"/>
+<use xlink:href="#optic" transform="translate(900 447) scale(1.47)" color="#52dcff"/>
+<path d="M940 444L965 420H992" fill="none" stroke="#4deac4" stroke-width="1.45" />
+<text x="1000" y="426" font-size="18" font-weight="600" fill="#4deac4" text-anchor="start" letter-spacing="0">头部相机</text>
+<path d="M945 763L1064 763 1095 813H950Z" fill="#091e34" stroke="#4e93b0" stroke-width="1" />
+<path d="M939 747H1052L1081 792H948Z" fill="#12405d" stroke="#7dd6f1" stroke-width="1.7" />
+<path d="M946 752H1048L1072 787H953Z" fill="#091f36" stroke="#82cbe0" stroke-width="1.25" />
+<path d="M952 775H1059L1068 786H955Z" fill="url(#hatch)" stroke="#49809c" stroke-width="1" />
+<path d="M948 792H1081V815H948Z" fill="url(#beam)" stroke="#93dcf5" stroke-width="1.8" />
+<path d="M939 747V772L948 815V792Z" fill="#193e5a" stroke="#93dcf5" stroke-width="1.5" />
+<path d="M991 798H1036V805H991Z" fill="#0a1628" stroke="#89b7ce" stroke-width="1.25" />
+<path d="M792 809L804 793H864L850 809Z" fill="#091c32" stroke="none" stroke-width="0" />
+<path d="M794 762L810 750H846L831 762Z" fill="#ffc16e" stroke="#ffdd9a" stroke-width="1.7" />
+<path d="M794 762H831V802H794Z" fill="#f38937" stroke="#ffd492" stroke-width="1.6" />
+<path d="M831 762L846 750V789L831 802Z" fill="#b45829" stroke="#ffc481" stroke-width="1.7" />
+<path d="M802 768H823M801 774H814" fill="none" stroke="#ffbb7c" stroke-width="1.5" />
+<path d="M573 703L845 742 846 815Z" fill="url(#cone)" stroke="none" stroke-width="0" />
+<path d="M808 746L573 703 814 809" fill="none" stroke="#369686" stroke-width="1.5" stroke-dasharray="5 6"/>
+<path d="M555 778L588 778 597 786H549ZM570 711H578V779H570Z" fill="url(#metal)" stroke="#6da2bb" stroke-width="1.25" />
+<g transform="rotate(13 575 700)">
+<use xlink:href="#optic" transform="translate(575 700) scale(0.85)" color="#52dcff"/>
+</g>
+<text x="538" y="657" font-size="18" font-weight="600" fill="#4deac4" text-anchor="start" letter-spacing="0">侧面相机</text>
+<path d="M547 665H564L575 685" fill="none" stroke="#4deac4" stroke-width="1.4" />
+<g id="left-arm">
+<use xlink:href="#pedestal" transform="translate(716 759) scale(1)" color="#48b3ff"/>
+<g transform="translate(716 632) rotate(-116.88)">
+<path d="M0 -25.0H130.4L161.4 -19.0V19.0L130.4 25.0H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -20.0H135.4M28 20.0H136.4" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H127.4L121.4 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H111.4" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -24.0V-20.0M36 24.0V20.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M125.4 -24.0V-20.0M125.4 24.0V20.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<g transform="translate(643 488) rotate(27.33)">
+<path d="M0 -20.5H136.7L167.7 -14.5V14.5L136.7 20.5H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -15.5H141.7M28 15.5H142.7" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H133.7L127.69999999999999 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H117.69999999999999" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -19.5V-15.5M36 19.5V15.5" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M131.7 -19.5V-15.5M131.7 19.5V15.5" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<g transform="translate(792 565) rotate(74.55)">
+<path d="M0 -17.0H47.8L78.8 -11.0V11.0L47.8 17.0H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -12.0H52.8M28 12.0H53.8" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H44.8L38.8 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H28.799999999999997" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -16.0V-12.0M36 16.0V12.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M42.8 -16.0V-12.0M42.8 16.0V12.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<use xlink:href="#joint" transform="translate(716 632) scale(1.06)" color="#52dcff"/>
+<use xlink:href="#joint" transform="translate(643 488) scale(0.97)" color="#52dcff"/>
+<use xlink:href="#joint" transform="translate(792 565) scale(0.79)" color="#52dcff"/>
+<use xlink:href="#hand" transform="translate(813 641) scale(1)" color="#48b3ff"/>
+<use xlink:href="#joint" transform="translate(813 641) scale(0.65)" color="#52dcff"/>
+</g>
+<g id="right-arm">
+<use xlink:href="#pedestal" transform="translate(1084 759) scale(1)" color="#38e0af"/>
+<g transform="translate(1084 632) rotate(-65.93)">
+<path d="M0 -25.0H133.3L164.3 -19.0V19.0L133.3 25.0H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -20.0H138.3M28 20.0H139.3" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H130.3L124.30000000000001 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H114.30000000000001" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -24.0V-20.0M36 24.0V20.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M128.3 -24.0V-20.0M128.3 24.0V20.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<g transform="translate(1151 482) rotate(159.49)">
+<path d="M0 -20.5H117.4L148.4 -14.5V14.5L117.4 20.5H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -15.5H122.4M28 15.5H123.4" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H114.4L108.4 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H98.4" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -19.5V-15.5M36 19.5V15.5" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M112.4 -19.5V-15.5M112.4 19.5V15.5" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<g transform="translate(1012 534) rotate(108.43)">
+<path d="M0 -17.0H38.599999999999994L69.6 -11.0V11.0L38.599999999999994 17.0H0Z" fill="url(#beam)" stroke="#b4e6ff" stroke-width="2" />
+<path d="M23 -12.0H43.599999999999994M28 12.0H44.599999999999994" fill="none" stroke="#6eb8da" stroke-width="1.45" />
+<path d="M35 -6H35.599999999999994L29.599999999999994 6H41Z" fill="#102b46" stroke="#7cb6d4" stroke-width="1.2" />
+<path d="M47 0H19.599999999999994" fill="none" stroke="#4786ac" stroke-width="2" />
+<path d="M36 -16.0V-12.0M36 16.0V12.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+<path d="M33.599999999999994 -16.0V-12.0M33.599999999999994 16.0V12.0" fill="none" stroke="#d3f6ff" stroke-width="1.5" />
+</g>
+<use xlink:href="#joint" transform="translate(1084 632) scale(1.06)" color="#52dcff"/>
+<use xlink:href="#joint" transform="translate(1151 482) scale(0.97)" color="#52dcff"/>
+<use xlink:href="#joint" transform="translate(1012 534) scale(0.79)" color="#52dcff"/>
+<g transform="translate(1980 0) scale(-1 1)">
+<use xlink:href="#hand" transform="translate(990 600) scale(1)" color="#38e0af"/>
+<use xlink:href="#joint" transform="translate(990 600) scale(0.65)" color="#52dcff"/>
+</g>
+</g>
+<path d="M851 682L865 689H876" fill="none" stroke="#4deac4" stroke-width="1.45" />
+<text x="870" y="708" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">左腕</text>
+<path d="M951 641L937 654H926" fill="none" stroke="#4deac4" stroke-width="1.45" />
+<text x="942" y="676" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">右腕</text>
+</g>
+<path id="runtime-to-outcome" data-graph-role="edge" data-source="runtime" data-target="outcome" d="M1575 884V949" stroke="#4deac4" stroke-width="2.6" fill="none" marker-end="url(#arr4deac4)" stroke-dasharray="8 6"/>
+<g data-graph-role="label" data-owner="runtime-to-outcome" data-graph-bounds="1602.0,906,1680.0,927">
+<text x="1641" y="923" font-size="17" font-weight="600" fill="#4deac4" text-anchor="middle" letter-spacing="0">动作结果</text>
+</g>
+
+<g id="outcome" data-graph-role="node" data-node-id="outcome" data-graph-bounds="64,950,1736,1064">
+<path d="M64 950h1654l18 18v96H64Z" fill="url(#surface)" stroke="#346383" stroke-width="1.25" />
+<path d="M64 974v-24h24 M1712 1064h24v-24" fill="none" stroke="#52dcff" stroke-width="2" />
+<use xlink:href="#ico-stop" transform="translate(92 987) scale(1)" color="#ffaf56"/>
+<text x="152" y="998" font-size="23" font-weight="650" fill="#ffaf56" text-anchor="start" letter-spacing="0">急停优先</text>
+<text x="152" y="1035" font-size="19" font-weight="450" fill="#effaff" text-anchor="start" letter-spacing="0">取消当前动作并锁定控制</text>
+<path d="M482 974V1040" fill="none" stroke="#2f5674" stroke-width="1.3" />
+<use xlink:href="#ico-verify" transform="translate(510 987) scale(1)" color="#4deac4"/>
+<text x="570" y="998" font-size="23" font-weight="650" fill="#4deac4" text-anchor="start" letter-spacing="0">单件放置验收</text>
+<text x="570" y="1035" font-size="19" font-weight="450" fill="#effaff" text-anchor="start" letter-spacing="0">比对抓放前后的 RGB-D 图像</text>
+<path d="M900 974V1040" fill="none" stroke="#2f5674" stroke-width="1.3" />
+<use xlink:href="#ico-result" transform="translate(928 987) scale(1)" color="#4deac4"/>
+<text x="988" y="998" font-size="23" font-weight="650" fill="#4deac4" text-anchor="start" letter-spacing="0">执行回执</text>
+<text x="988" y="1035" font-size="19" font-weight="450" fill="#effaff" text-anchor="start" letter-spacing="0">返回动作结果与失败阶段</text>
+<path d="M1318 974V1040" fill="none" stroke="#2f5674" stroke-width="1.3" />
+<use xlink:href="#ico-log" transform="translate(1346 987) scale(1)" color="#4deac4"/>
+<text x="1406" y="998" font-size="23" font-weight="650" fill="#4deac4" text-anchor="start" letter-spacing="0">轮次记录</text>
+<text x="1406" y="1035" font-size="19" font-weight="450" fill="#effaff" text-anchor="start" letter-spacing="0" class="mono">logs/episodes/</text>
+</g>
 </svg>
