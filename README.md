@@ -2,6 +2,8 @@
 
 本机 Windows 11 仿真服务。使用官方 Piper X 模型，MuJoCo 执行物理步进，FastAPI 在同一端口提供四路 MJPEG 和静态网页。仅绑定回环地址，不连接真机。`Skydive 式 Agent` 用于记录控制方，不会自动启动外部应用或执行动作。
 
+[架构流程图](docs/architecture.svg) · [高清 PNG](docs/architecture.png) · [Fireworks 可编辑源文件](docs/architecture.json)
+
 ## 启动
 
 ```powershell

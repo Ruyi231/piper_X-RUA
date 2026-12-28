@@ -1,6 +1,7 @@
 # 项目进度
 
 ## 当前阶段
+- [架构流程图](docs/architecture.svg)：手动控制、RUA 视觉任务、预检与仿真反馈。Fireworks 1.2.0 校验通过（12 个节点、14 条连线），已核对 PNG 中文及箭头，未启动仿真。
 - 2026-12-25 · `b44ffc2` `compare-programs --repair-retreat`：仅同物接稳且交出臂已松爪后的非定时直线撤离，离线搜索样条，保留终点/终姿/限速，修复案与被拒原案分列。重构同部件同索引碰撞测试（非原始计划）：第 14 步左指杆与右掌冲突，复用前 13 步，2.253 s 验证绕行与全部后续动作，18 步入盒，48 s 四路均值 14.21–14.23 Hz，最低 2 s 窗口 13 Hz（`.tmp/rua-retreat-bench02.log`）。未动现场服务，非指定显卡验证。首轮 337 项过，冷启动 look 4.50 s 超时 1 项（`.tmp/rua-retreat-all01.log`）。CLI `look` 单次等待从 4 s 调至 8 s，不自动重试，Hook/运动/急停未改；全量复测 **338 通过，615.13 s**（`.tmp/rua-retreat-all02.log`）。
 - 2026-12-25 · `552cc7e`、`6111d66` 比较预演缓存通过的状态而非执行指令，按帧、起始状态、动作前缀与起手臂隔离；重复整案去重，近似夹姿标记。15 项通过（`.tmp/prefix02.log`），改末段复用 16 步，执行仍全程复检。实测静止时求解器热启动值仍有数值抖动，缓存匹配剔除时钟与热启动猜值，检查接触对、物理状态与控制输入；独立服务跨请求复用 13 步（`.tmp/rua-retreat-bench02.log`）。
 - 2026-12-25 · `analyze-region` / `/api/analyze_region`：双臂和自定义规划共用头侧分析，默认只读。授权 `--scan auto --arm …` 后证据不足才单次双视点近拍，回位复核并换帧绑定腕部证据。Agent 决定夹姿与计划，普通 `tidy-item` 不叠加扫描。全量 335 通过，628.79 s（`.tmp/rua-survey-all01.log`）。更新需重启，未动现场服务。
@@ -18,7 +19,6 @@
 - `tests/test_grasp_feedback.py`：斜姿截面、真实指杆碰撞及空夹拒绝、隔离 HTTP/CLI 原像素复测。自动双视点、一次闭爪，开度 36.02 mm，指垫 9.574/9.415 N，指杆 0 N，目标独立释放入盒；请求 15.346 s（含近拍、不含 Agent 时间）。
 
 ## 2026-12-25 · 渐进式入口与主动感知
-
 - `5bd8123`：`AGENTS.md`、技能和按需参考分层，开发资料见 `docs/development.md`。`launch.py` 仅预附网格；`prefetch.py` 开发时跳过。`--brief` 文档和 `diagnostics` 在 `skills/piperx-rua/`，诊断文件仅保存在本地 `logs/rua/`。
 - `shared/schemas.py`、`backend/app.py`、`skills/piperx-rua/` 和项目技能副本：授权单件抓放一次 `tidy-item --scan auto`；`off`（省略时兼容默认）或 `always` 可选。`look`、`observe`、`preview` 不运动。显式手臂约束全程，指定把手不换部位。`frontend/panel.js` 显示观察、回位、融合阶段。接口见 `contracts/api_contract.md`。
 - `sim/active_perception.py`、`sim/camera_renderer.py`、`sim/mujoco_backend.py`：按分辨率、几何证据和任务部位决定是否近拍。观察臂从实时手眼外参规划两个视点，先预检完整往返，在 PD 到位后采深度，不从物体真值读取位姿。回位后检查头侧变化；`steps` 保留已经执行的观察，失败不重发。

@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "mode": "architecture",
+  "template_type": "architecture",
+  "style": 1,
+  "quality_profile": "showcase",
+  "text_policy": "strict",
+  "width": 1220,
+  "height": 686,
+  "title": "Piper X 双臂仿真架构与控制流程",
+  "subtitle": "手动指令直达仿真后端，视觉任务先规划再执行。两条路径共用急停和动作互斥锁。",
+  "containers": [
+    {
+      "id": "layer-0",
+      "x": 24,
+      "y": 98,
+      "width": 1172,
+      "height": 136,
+      "label": "仿真反馈"
+    },
+    {
+      "id": "layer-1",
+      "x": 24,
+      "y": 274,
+      "width": 1172,
+      "height": 136,
+      "label": "控制服务"
+    },
+    {
+      "id": "layer-2",
+      "x": 24,
+      "y": 450,
+      "width": 1172,
+      "height": 136,
+      "label": "视觉任务"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "web",
+      "kind": "rect",
+      "x": 48,
+      "y": 136,
+      "width": 206,
+      "height": 76,
+      "label": "Web 控制面板",
+      "sublabel": "点动、夹爪控制与急停",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "streams",
+      "kind": "rect",
+      "x": 354,
+      "y": 136,
+      "width": 206,
+      "height": 76,
+      "label": "四路 MJPEG 视频",
+      "sublabel": "头部、侧面、左右腕部",
+      "fill": "#ecfdf5",
+      "stroke": "#10b981",
+      "flat": true
+    },
+    {
+      "id": "sim",
+      "kind": "rect",
+      "x": 660,
+      "y": 136,
+      "width": 206,
+      "height": 76,
+      "label": "MuJoCo 双臂仿真",
+      "sublabel": "物理步进与夹爪接触反馈",
+      "fill": "#eff6ff",
+      "stroke": "#2563eb",
+      "flat": true
+    },
+    {
+      "id": "verify",
+      "kind": "rect",
+      "x": 966,
+      "y": 136,
+      "width": 206,
+      "height": 76,
+      "label": "单件放置验收",
+      "sublabel": "对比抓放前后的 RGB-D 图像",
+      "fill": "#ecfdf5",
+      "stroke": "#10b981",
+      "flat": true
+    },
+    {
+      "id": "api",
+      "kind": "rect",
+      "x": 48,
+      "y": 312,
+      "width": 206,
+      "height": 76,
+      "label": "FastAPI 本地服务",
+      "sublabel": "HTTP 接口与请求校验",
+      "fill": "#f5f3ff",
+      "stroke": "#8b5cf6",
+      "flat": true
+    },
+    {
+      "id": "controller",
+      "kind": "rect",
+      "x": 354,
+      "y": 312,
+      "width": 206,
+      "height": 76,
+      "label": "Controller 动作调度",
+      "sublabel": "忙时拒绝，急停时取消动作",
+      "fill": "#f5f3ff",
+      "stroke": "#8b5cf6",
+      "flat": true
+    },
+    {
+      "id": "backend",
+      "kind": "rect",
+      "x": 660,
+      "y": 312,
+      "width": 206,
+      "height": 76,
+      "label": "RobotBackend 接口",
+      "sublabel": "步进、夹爪与轨迹控制",
+      "fill": "#eff6ff",
+      "stroke": "#2563eb",
+      "flat": true
+    },
+    {
+      "id": "guard",
+      "kind": "rect",
+      "x": 966,
+      "y": 312,
+      "width": 206,
+      "height": 76,
+      "label": "执行前复核",
+      "sublabel": "检查场景变化与帧有效性",
+      "fill": "#fff7ed",
+      "stroke": "#f97316",
+      "flat": true
+    },
+    {
+      "id": "agent",
+      "kind": "rect",
+      "x": 48,
+      "y": 488,
+      "width": 206,
+      "height": 76,
+      "label": "Codex · RUA",
+      "sublabel": "通过 piperx-rua CLI 发起任务",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "vision",
+      "kind": "rect",
+      "x": 354,
+      "y": 488,
+      "width": 206,
+      "height": 76,
+      "label": "RGB-D 视觉感知",
+      "sublabel": "头侧深度融合，按授权近拍",
+      "fill": "#ecfdf5",
+      "stroke": "#10b981",
+      "flat": true
+    },
+    {
+      "id": "skills",
+      "kind": "rect",
+      "x": 660,
+      "y": 488,
+      "width": 206,
+      "height": 76,
+      "label": "抓放与动作编排",
+      "sublabel": "单件抓放或双臂交接程序",
+      "fill": "#fff7ed",
+      "stroke": "#f97316",
+      "flat": true
+    },
+    {
+      "id": "plan",
+      "kind": "rect",
+      "x": 966,
+      "y": 488,
+      "width": 206,
+      "height": 76,
+      "label": "轨迹规划与预检",
+      "sublabel": "逆运动学、碰撞检查与预演",
+      "fill": "#fff7ed",
+      "stroke": "#f97316",
+      "flat": true
+    }
+  ],
+  "arrows": [
+    {
+      "id": "sim-streams",
+      "source": "sim",
+      "target": "streams",
+      "source_port": "left",
+      "target_port": "right",
+      "flow": "write",
+      "label": "按需渲染"
+    },
+    {
+      "id": "streams-web",
+      "source": "streams",
+      "target": "web",
+      "source_port": "left",
+      "target_port": "right",
+      "flow": "write",
+      "label": "最新帧"
+    },
+    {
+      "id": "sim-verify",
+      "source": "sim",
+      "target": "verify",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": "write",
+      "label": "释放后复拍"
+    },
+    {
+      "id": "web-api",
+      "source": "web",
+      "target": "api",
+      "source_port": "bottom",
+      "target_port": "top",
+      "flow": "control",
+      "label": "手动指令"
+    },
+    {
+      "id": "agent-api",
+      "source": "agent",
+      "target": "api",
+      "source_port": "top",
+      "target_port": "bottom",
+      "flow": "control",
+      "label": "观察或抓放"
+    },
+    {
+      "id": "api-controller",
+      "source": "api",
+      "target": "controller",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": "control",
+      "label": "请求分发"
+    },
+    {
+      "id": "controller-backend",
+      "source": "controller",
+      "target": "backend",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": "control",
+      "label": "点动或夹爪"
+    },
+    {
+      "id": "backend-sim",
+      "source": "backend",
+      "target": "sim",
+      "source_port": "top",
+      "target_port": "bottom",
+      "flow": "read",
+      "label": "控制指令"
+    },
+    {
+      "id": "controller-vision",
+      "source": "controller",
+      "target": "vision",
+      "source_port": "bottom",
+      "target_port": "top",
+      "flow": "control",
+      "label": "观察或规划"
+    },
+    {
+      "id": "vision-agent",
+      "source": "vision",
+      "target": "agent",
+      "source_port": "left",
+      "target_port": "right",
+      "flow": "write",
+      "label": "图像与帧号"
+    },
+    {
+      "id": "vision-skills",
+      "source": "vision",
+      "target": "skills",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": "write",
+      "label": "目标几何"
+    },
+    {
+      "id": "skills-plan",
+      "source": "skills",
+      "target": "plan",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": "read",
+      "label": "动作序列"
+    },
+    {
+      "id": "plan-guard",
+      "source": "plan",
+      "target": "guard",
+      "source_port": "top",
+      "target_port": "bottom",
+      "flow": "read",
+      "label": "仅执行请求"
+    },
+    {
+      "id": "guard-backend",
+      "source": "guard",
+      "target": "backend",
+      "source_port": "left",
+      "target_port": "right",
+      "flow": "read",
+      "label": "复核通过"
+    }
+  ],
+  "legend_orientation": "horizontal",
+  "legend_x": 48,
+  "legend_y": 610,
+  "legend_locked": true,
+  "legend": [
+    {
+      "flow": "control",
+      "label": "请求与调度"
+    },
+    {
+      "flow": "read",
+      "label": "规划与执行"
+    },
+    {
+      "flow": "write",
+      "label": "图像与感知数据"
+    }
+  ],
+  "footer": "compare-programs 仅离线预演，不驱动双臂。执行结果由服务返回，轮次记录保存在 logs/episodes/。",
+  "footer_x": 48,
+  "footer_y": 662
+}
