@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
 
+from shared.scenes import SCENES
 from tests.live import service
 
 
@@ -19,12 +20,13 @@ def layouts(page):
             const errors = [];
             const box = e => e.getBoundingClientRect();
             const all = s => [...document.querySelectorAll(s)];
-            for (const el of all('body, main, aside, header, footer, button, figcaption, .reading, #result, .line, .slider, .block')) {
+            for (const el of all('body, main, aside, header, footer, button, figcaption, .reading, #result, .line, .slider, .block, .scene, .task')) {
                 if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
                     errors.push([el.id || el.className || el.tagName, el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
             }
-            for (const el of all('button, input')) {
+            for (const el of all('button, input, select')) {
                 const r = box(el);
+                if (el.tagName === 'SELECT' && r.height < 36) errors.push('scene picker size');
                 if (el.tagName === 'BUTTON' && (r.height < 36 || !el.innerText.trim())) errors.push(el.innerText + ' size');
                 if (!el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) errors.push(el.innerText + ' covered');
             }
@@ -54,6 +56,7 @@ def run():
             page.wait_for_function("document.querySelectorAll('figure.live').length===4 && +document.querySelector('#fps').innerText > 0")
             layouts(page)
             interactions(page, client)
+            scene_tasks(page, client)
             assert not failures, failures
         finally:
             browser.close()
@@ -165,7 +168,7 @@ def interactions(page, client):
 
     def unlock():
         page.wait_for_selector('body.stopped #estop:enabled')
-        assert page.is_disabled(down) and page.is_disabled('#jaw')
+        assert page.is_disabled(down) and page.is_disabled('#jaw') and page.is_disabled('#sceneSelect')
         assert read('#estop span') == '解除急停'
         result = send('#estop', 'estop', {'active': False})
         assert not result['estop'] and page.is_enabled(down)
@@ -177,7 +180,7 @@ def interactions(page, client):
     page.on('request', lambda req: posts.append(req.post_data_json) if req.url.endswith('/api/step') else None)
     with page.expect_response('**/api/step') as step_reply:
         click(down)
-        assert page.is_disabled(down) and '执行中' in read('#result')
+        assert page.is_disabled(down) and page.is_disabled('#sceneSelect') and '执行中' in read('#result')
         page.evaluate("document.querySelector('#move button').click()")
         send('Escape', 'estop', {'active': True})
     assert step_reply.value.json()['code'] == 'ESTOP_ACTIVE' and len(posts) == 1
@@ -193,6 +196,84 @@ def interactions(page, client):
     assert not missing, missing
     assert page.locator('button').count() == 28
     print('External telemetry and', page.locator('button').count(), 'buttons PASS', flush=True)
+
+
+def scene_tasks(page, client):
+    """Drive the disposable mock externally; the page must display polled task truth."""
+    picker = page.locator('#sceneSelect')
+    assert client.get('/api/scenes').json() == SCENES
+    options = picker.evaluate('s => Array.from(s.options, o => [o.value, o.label])')
+    assert options == [[k, v['title']] for k, v in SCENES.items()]
+
+    def choose(scene):
+        with page.expect_response('**/api/reset') as reply:
+            picker.select_option(value=scene)
+        assert reply.value.request.post_data_json == {'scene': scene}
+        state = reply.value.json()['state']
+        assert state['scene'] == scene and not state['task_success'] and state['task_progress'] == 0
+        page.get_by_text(SCENES[scene]['title'], exact=True).wait_for()
+        assert page.inner_text('#taskGoal') == SCENES[scene]['goal']
+        assert page.inner_text('#objects') == '、'.join(o['name'] for o in state['objects'])
+        assert page.inner_text('#taskPercent') == '0%'
+
+    def move(arm, *commands):
+        for command in commands:
+            if command in ('open', 'close'):
+                route, body = 'gripper', dict(arm=arm, action=command)
+            else:
+                route, body = 'step', dict(arm=arm, mode='translate', axis=command[0], delta=int(command[1:]))
+            reply = client.post('/api/' + route, json=body).raise_for_status().json()
+            assert reply['ok'], reply
+        return reply['state']
+
+    def completed(expected):
+        page.wait_for_selector('.task.complete')
+        assert page.inner_text('#taskPercent') == '100%'
+        assert expected in page.inner_text('#result')
+        assert ('已入盒' in page.inner_text('#result')) == ('已入盒' in expected)
+
+    page.set_viewport_size({'width': 640, 'height': 720})
+    choose('button_sequence')
+    move('left', 'x-40', 'y-100', 'z-80')
+    move('right', 'x-40', 'y100', 'z-80')
+    assert move('left', 'z-80', 'z80')['task_progress'] == 0  # orange first
+    move('right', 'z-80')
+    move('left', 'z-80')
+    move('right', 'z80')
+    assert move('left', 'z80')['task_progress'] == 0  # overlapping presses
+    for i, (arm, step) in enumerate([('right', 'z-80'), ('right', 'z80'), ('left', 'z-80')], 1):
+        state = move(arm, step)
+        assert state['task_progress'] == i/4 and not state['task_success']
+        page.wait_for_function("p => document.querySelector('#taskProgress').value === p", arg=i/4)
+        assert page.inner_text('#taskPercent') == f'{i*25}%' and not page.locator('.task.complete').count()
+    move('left', 'z80')
+    completed('依次按下并弹回')
+
+    choose('push_target')
+    state = move('right', 'x-65', 'z-100', 'z-80', 'y100')
+    assert 0 < state['task_progress'] < 1 and state['object_mm'] is None
+    assert not move('right', 'y100', 'y20')['task_success']  # still settling
+    completed('圆盘')
+    assert not move('right', 'y80')['task_success']
+    page.wait_for_selector('.task.complete', state='detached')
+
+    page.set_viewport_size({'width': 1536, 'height': 864})
+    choose('rail_slider')
+    state = move('left', 'x80', 'y-100', 'z-80', 'z-80', 'x-80')
+    assert 0 < state['task_progress'] < 1 and not state['in_box']
+    move('left', 'x-80')
+    completed('滑块')
+
+    choose('gso_relayout')
+    state = move('left', 'x-40', 'y-100', 'y-100', 'z-100', 'z-80', 'close', 'z80', 'y100', 'y100', 'z-80')
+    assert state['in_box'] and not state['task_success']
+    state = move('left', 'open')
+    item, = [o for o in state['objects'] if o['released_in_box']]
+    completed(item['name'] + '已入盒')
+    page.click('#switch')
+    page.get_by_text('单臂抓放', exact=True).wait_for()
+    assert picker.input_value() == 'single_pick_place'
+    print('Scene picker, goals, task progress and completion feedback PASS', flush=True)
 
 
 if __name__ == '__main__':

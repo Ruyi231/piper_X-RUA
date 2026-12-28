@@ -1,15 +1,71 @@
 """Deterministic UI driver. No simulator or graphics context required."""
 from datetime import datetime
 from io import BytesIO
+from math import dist, hypot, sqrt
 from threading import Event, Lock
+from time import monotonic
 
 from PIL import Image, ImageDraw, ImageFont
 
-from shared.objects import GSO_LAYOUTS
+from shared.objects import GSO_BINS, GSO_LAYOUTS
 from shared.schemas import (
     ActionResult, ArmState, Camera, CameraView, GripperRequest, RobotBackend, RobotState,
     Scene, StepRequest, TaskObject,
 )
+
+
+# Millimetre fixtures for the UI. No simulator, scene meshes or physics imports.
+PUCK_START, PUCK_GOAL = (-65, -75, 12), (-65, 75)
+PUCK_RADIUS, RING_RADIUS = 32, 50
+RAIL_START, RAIL_END = 25, -103
+STATIONS = {
+    'push_target': [('puck', '珊瑚红圆盘', PUCK_START)],
+    'rail_slider': [('slider', '黄色滑块', (RAIL_START, 70, 33))],
+    'button_sequence': [('button_blue', '蓝色按钮', (-45, -83, 40)),
+                        ('button_orange', '橙色按钮', (-45, 83, 40))],
+}
+
+
+def _items(scene):
+    if scene in STATIONS:
+        return [TaskObject(id=k, name=name, xyz_mm=p) for k, name, p in STATIONS[scene]]
+    if scene in GSO_LAYOUTS:
+        return [TaskObject(id=k, name=name, xyz_mm=(1000*x, 1000*y, 25))
+                for k, (name, x, y) in GSO_LAYOUTS[scene].items()]
+    y = 180 if scene == 'single_pick_place' else 100
+    return [TaskObject(id='cube', name='橙色积木', xyz_mm=(60, y, 20))]
+
+
+def _bin(scene):
+    x, y = GSO_BINS.get(scene, (0, -.1 if scene == 'single_pick_place' else -.2))
+    return x * 1000, y * 1000
+
+
+def _draw_table(draw, state):
+    # Use the same affine projection as the head camera's TCP and axis overlay.
+    def bounds(x, y, rx, ry):
+        u, v = 320 - y * .5, 220 - x * .27
+        return u - ry * .5, v - rx * .27, u + ry * .5, v + rx * .27
+
+    green = '#5fe0a4'
+    if state.scene == 'push_target':
+        draw.ellipse(bounds(*PUCK_GOAL, RING_RADIUS, RING_RADIUS), outline=green, width=3)
+    elif state.scene == 'rail_slider':
+        draw.rectangle(bounds(-39, 70, 86, 39), fill='#344561', outline='#aabdd1')
+        draw.rectangle(bounds(RAIL_END, 70, 22, 39), fill=green)
+    elif state.scene not in STATIONS:
+        draw.rectangle(bounds(*_bin(state.scene), 75, 75), fill='#614b37', outline='#efcf9f', width=3)
+    colors = {'puck': '#f65249', 'slider': '#ffc431', 'button_blue': '#287eff',
+              'button_orange': '#ff8821', 'blue_mug': '#43caca', 'teal_bowl': '#48c1da',
+              'chocolates': '#ab6448', 'cocoa': '#ffc431'}
+    for item in state.objects:
+        x, y, z = item.xyz_mm
+        color = colors.get(item.id, '#ff8821')
+        if item.id == 'slider':
+            draw.rectangle(bounds(x, y, 22, 31), fill=color)
+        else:
+            r = 24 if item.id.startswith('button_') and z <= 32 else 32
+            draw.ellipse(bounds(x, y, r, r), fill=color, outline='white')
 
 
 class MockRobotBackend(RobotBackend):
@@ -20,20 +76,23 @@ class MockRobotBackend(RobotBackend):
 
     def state(self) -> RobotState:
         with self._lock:
-            return self._state.model_copy(deep=True)
+            snapshot = self._state.model_copy(deep=True)
+            if self._settled_since is not None and monotonic() - self._settled_since >= .18:
+                snapshot.task_success = True
+                snapshot.task_progress = 1.
+            return snapshot
 
     def reset(self, scene: Scene) -> ActionResult:
         with self._lock:
-            items = [TaskObject(id=k, name=name, xyz_mm=(1000*x, 1000*y, 25))
-                     for k, (name, x, y) in GSO_LAYOUTS.get(scene, {}).items()]
-            if not items:
-                y = 180 if scene == 'single_pick_place' else 100
-                items = [TaskObject(id='cube', name='橙色积木', xyz_mm=(60, y, 20))]
+            items = _items(scene)
+            self._settled_since = None
+            self._phase = 0
+            self._held = {}
             self._state = RobotState(
                 left=ArmState(xyz_mm=(0, 180, 200), rpy_deg=(0, 0, 0), jaw_mm=100),
                 right=ArmState(xyz_mm=(0, -180, 200), rpy_deg=(0, 0, 0), jaw_mm=100),
                 objects=items,
-                object_mm=items[0].xyz_mm,
+                object_mm=None if scene in STATIONS else items[0].xyz_mm,
                 scene=scene,
                 camera_views={
                     "head_overview": CameraView(right=(0, -.5, 0), down=(-.27, 0, 0)),
@@ -42,6 +101,85 @@ class MockRobotBackend(RobotBackend):
             )
         return ActionResult()
 
+    def _push(self, before, after):
+        # The mock uses a point tool. Only a low, approaching horizontal step
+        # transfers its remaining travel after contact; retracting never pulls.
+        state = self._state
+        slider = state.scene == 'rail_slider'
+        axis = 0 if before[0] != after[0] else 1
+        delta = after[axis] - before[axis]
+        if not delta or (slider and axis != 0):
+            return
+        pos = list(state.objects[0].xyz_mm)
+        offset = abs(after[1-axis] - pos[1-axis])
+        if abs(after[2] - pos[2]) > (15 if slider else 12) or offset > (31 if slider else PUCK_RADIUS):
+            return
+        reach = 22 if slider else sqrt(PUCK_RADIUS**2 - offset**2)
+        sign = 1 if delta > 0 else -1
+        gap = (pos[axis] - before[axis]) * sign
+        if not 0 < gap < reach + abs(delta):
+            return
+        pos[axis] += sign * (abs(delta) - max(0, gap - reach))
+        if slider:
+            pos[0] = min(RAIL_START, max(RAIL_END, pos[0]))
+            distance = pos[0] - RAIL_END
+            travel, tolerance = RAIL_START - RAIL_END, 4
+        else:
+            distance = dist(pos[:2], PUCK_GOAL)
+            travel, tolerance = dist(PUCK_START[:2], PUCK_GOAL), RING_RADIUS - PUCK_RADIUS
+        if tuple(pos) != state.objects[0].xyz_mm:
+            state.objects[0].xyz_mm = tuple(pos)
+            state.task_progress = max(0., min(.99, 1 - distance / travel))
+            self._settled_since = monotonic() if distance <= tolerance else None
+
+    def _buttons(self):
+        state = self._state
+        depths = []
+        for button in state.objects:
+            x, y, _ = button.xyz_mm
+            height = min((z for u, v, z in (state.left.xyz_mm, state.right.xyz_mm)
+                          if hypot(u-x, v-y) <= 31), default=48)
+            depth = min(12., max(0., 48 - height))
+            button.xyz_mm = (x, y, 40 - depth)
+            depths.append(depth)
+        # Require four distinct edges. After an invalid press both caps must rise.
+        if self._phase == -1:
+            if max(depths) <= 1.5:
+                self._phase = 0
+        elif self._phase < 4:
+            active, other = depths if self._phase < 2 else reversed(depths)
+            if other >= 8 or (active >= 8 and other > 1.5):
+                self._phase = -1
+            elif (active <= 1.5 if self._phase % 2 else active >= 8):
+                self._phase += 1
+        state.task_progress = max(0, self._phase) / 4
+        state.task_success = self._phase == 4
+
+    def _place(self, arm, previous_jaw):
+        state = self._state
+        pose = getattr(state, arm)
+        if previous_jaw > 40 >= pose.jaw_mm:
+            for item in state.objects:
+                if item not in self._held.values() and dist(item.xyz_mm, pose.xyz_mm) <= 30:
+                    self._held[arm] = item
+                    break
+        if arm not in self._held:
+            return
+        item = self._held[arm]
+        x, y, z = pose.xyz_mm
+        bx, by = _bin(state.scene)
+        over = abs(x-bx) < 75 and abs(y-by) < 75
+        if pose.jaw_mm > 40:
+            del self._held[arm]
+            z = (20 if item.id == 'cube' else 25) + (6 if over else 0)
+        item.xyz_mm = (x, y, z)
+        item.in_box = over and z <= 52
+        item.released_in_box = item.in_box and arm not in self._held
+        state.object_mm = state.objects[0].xyz_mm
+        state.in_box = any(o.in_box for o in state.objects)
+        state.task_success = any(o.released_in_box for o in state.objects)
+        state.task_progress = float(state.task_success)
+
     def _move(self, arm, field, target, cancel):
         pose = getattr(self._state, arm)
         start = getattr(pose, field)
@@ -49,10 +187,18 @@ class MockRobotBackend(RobotBackend):
             if cancel.wait(0.01):
                 return ActionResult(ok=False, code="ESTOP_ACTIVE", message="Motion stopped")
             with self._lock:
+                before, jaw = pose.xyz_mm, pose.jaw_mm
                 if field == "jaw_mm":
                     pose.jaw_mm = start + (target - start) * i / 8
                 else:
                     setattr(pose, field, tuple(a + (b - a) * i / 8 for a, b in zip(start, target)))
+                if self._state.scene not in STATIONS:
+                    self._place(arm, jaw)
+                elif field == 'xyz_mm':
+                    if self._state.scene == 'button_sequence':
+                        self._buttons()
+                    else:
+                        self._push(before, pose.xyz_mm)
         return ActionResult()
 
     def step(self, req: StepRequest, cancel: Event) -> ActionResult:
@@ -91,6 +237,8 @@ class MockRobotBackend(RobotBackend):
             draw.line((x, 60, x, 380), fill="#26384c")
         for y in range(60, 381, 40):
             draw.line((0, y, 640, y), fill="#26384c")
+        if camera == 'head_overview':
+            _draw_table(draw, state)
         stamp = datetime.now().isoformat(timespec="milliseconds", sep=" ")
         draw.text((22, 20), f"MOCK  /  {camera}      {stamp}", font=self._font)
         for i, (name, color) in enumerate((("left", "#4edaca"), ("right", "#87b5ff"))):
