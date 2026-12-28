@@ -8,6 +8,8 @@
 
 排障时 `diagnostics <diagnostics_id> --section steps` 只读本地回执。按需将 `steps` 替换为 `inspection`、`geometry`、`grasp`、`verification`；省略 section 返回完整响应。外层 ok 只说明读取成功。`diagnostics_unavailable` 表示未能存档。无记录不代表没动。
 
+仅几何比较的本地输出丢失时，用事先保留的 ID、同一帧、原方案和相同绕行选项恢复，不发 HTTP：Python `d = rua.recover_comparison(rid, frame_id, programs, repair_retreat=allow_detour)`；PowerShell `$batch | & $py $cli recover-comparison --receipt-id $rid --frame-id $id --programs - @opts`。只读 `diagnostic_only=true` 的 `result.evaluations` 辅助离线改案；不能据此发动作。无匹配、超时、实动或状态不明就停，不猜最新文件、不重发。
+
 - `measure` / `cloud` 只读固定视图，出错用 `diagnostics_id` 看原结果。`EMPTY_SELECTION` 表示 Z 筛选为空，不是传感故障；按 `raw_z_range_mm` 同帧调整或移除 `--z-range`。`INSUFFICIENT_POINTS` 表示局部点不足，先调 ROI 或步长；授权内且本轮尚未主动分析时，可按 [目标分析](perception.md) 补观测一次。只读或禁止近拍不得移动。`SENSOR_ERROR` 是传感故障，立即停止，不以补拍代替排障。
 - `analyze-region --scan auto|always` 可能实动。成功后只复用返回的 `frame_id` 和 `geometry`；原帧及返回帧都不再补拍。主动分析失败、已拍仍不足或运动状态未知就停，不换命令追拍。
 - 运动异常、碰撞风险或人要求停止：立即 `& $py $cli estop`。超时或断线不能假设已停，禁止重发动作；检查监控页和 `state`。人工确认前保持锁存。

@@ -7,13 +7,34 @@ from uuid import uuid4
 DIRECTORY = Path(__file__).resolve().parents[2] / 'logs' / 'rua'
 
 
-def read(uid, section):
+def _path(uid):
     if not re.fullmatch('[0-9a-f]{32}', uid):
         raise ValueError('invalid diagnostics id')
-    path = DIRECTORY / (uid + '.json')
+    return DIRECTORY / (uid + '.json')
+
+
+def reserve(uid):
+    """An explicit id must be fresh before dispatch, never overwrite a past result."""
+    path = _path(uid)
+    if DIRECTORY.resolve() != DIRECTORY:
+        raise OSError('redirected diagnostics directory')
+    DIRECTORY.mkdir(parents=True, exist_ok=True)
+    return path.open('x', encoding='utf-8')
+
+
+def _load(uid):
+    path = _path(uid)
     if not path.is_file() or path.resolve() != path:
         raise ValueError('diagnostics not found')
     report = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(report, dict):
+        raise ValueError('invalid diagnostics')
+    return report
+
+
+def read(uid, section):
+    report = _load(uid)
+    report.pop('_comparison_request', None)
     # A successful read does not imply the original action succeeded.
     return dict(ok=True, diagnostics_id=uid, result=report if section == 'all' else report.get(section))
 
@@ -49,7 +70,7 @@ def _analysis_summary(result, brief):
                                       for band in geometry.get('bands', [])]
 
 
-def receipt(command, result):
+def summarize(command, result):
     """Distinguish dispatch (including scans) from placement confirmation."""
     steps = result.get('steps')
     last = steps[-1] if steps else None
@@ -110,18 +131,36 @@ def receipt(command, result):
             brief.update(ok=False, code='UNCONFIRMED', message='Incomplete analysis evidence; do not retry')
     elif (not last and not offline) or (command == 'tidy-item' and not (brief.get('confirmed') and brief.get('image'))):
         brief.update(ok=False, code='UNCONFIRMED', message='Incomplete action evidence; do not retry')
-    return archive(result, brief)
+    return brief
+
+
+def receipt(command, result):
+    return archive(result, summarize(command, result))
+
+
+def recover_comparison(uid, request):
+    """Never search by timestamp or return an archived pass as a live decision."""
+    result = _load(uid)
+    rows = result.get('evaluations')
+    if (result.pop('_comparison_request', None) != request or result.get('preflight') != 'geometry'
+            or result.get('ok') is not True or result.get('code') != 'OK'
+            or result.get('steps') != [] or result.get('executed', False) is not False
+            or not isinstance(rows, list) or len(rows) != len(request['programs'])
+            or any(not isinstance(row, dict) or row.get('index') != i or type(row.get('ok')) is not bool
+                   or not isinstance(row.get('code'), str) or not isinstance(row.get('repair', {}), dict)
+                   for i, row in enumerate(rows))):
+        raise ValueError('incomplete or mismatched offline comparison; do not retry')
+    # Nested like diagnostics, not the shape consumed by the execution guard.
+    return dict(ok=True, diagnostics_id=uid, diagnostic_only=True,
+                result=summarize('compare-programs', result))
 
 
 def archive(result, brief=None):
     if brief is None:
         brief = dict(result)
     try:
-        if DIRECTORY.resolve() != DIRECTORY:
-            raise OSError('redirected diagnostics directory')
-        DIRECTORY.mkdir(parents=True, exist_ok=True)
         uid = uuid4().hex
-        with (DIRECTORY / (uid + '.json')).open('x', encoding='utf-8') as file:
+        with reserve(uid) as file:
             json.dump(result, file, ensure_ascii=False, allow_nan=False)
         brief['diagnostics_id'] = uid
     except (OSError, ValueError):

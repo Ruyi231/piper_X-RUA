@@ -82,11 +82,13 @@ def request(argv=None):
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     compare = commands.add_parser('compare-programs', help='offline geometry checks; check each evaluation')
     compare.add_argument('--preflight', choices=['geometry', 'physics'], help='physics is a simulation-only diagnostic')
-    compare.add_argument('--frame-id', required=True)
-    compare.add_argument('--repair-retreat', action='store_true', default=None,
-                         help='offline only: propose a tested detour for a blocked post-handover exit')
-    compare.add_argument('--programs', required=True,
-                         help='1-4 programs (optional arm, required actions) as JSON array or - for stdin')
+    recover = commands.add_parser('recover-comparison', help='read a bound geometry receipt locally; no HTTP')
+    for batch in (compare, recover):
+        batch.add_argument('--receipt-id', required=batch is recover, help='fresh 32-hex id for --brief geometry')
+        batch.add_argument('--frame-id', required=True)
+        batch.add_argument('--repair-retreat', action='store_true', default=None,
+                           help='offline only: propose a tested detour for a blocked post-handover exit')
+        batch.add_argument('--programs', required=True, help='1-4 programs as JSON array or - for stdin')
     sequence = commands.add_parser('sequence')
     sequence.add_argument('--arm', choices=['left', 'right'], required=True)
     sequence.add_argument('--actions', required=True, help='JSON array or - for stdin')
@@ -117,7 +119,14 @@ def request(argv=None):
     args = {k: v for k, v in vars(parser.parse_args(argv)).items() if v is not None}
     cmd = args.pop('command')
     brief = args.pop('brief', False)
-    if brief or cmd in ('diagnostics', 'analyze-region'):
+    uid = args.pop('receipt_id', None)
+    recover = cmd == 'recover-comparison'
+    if recover:
+        cmd = 'compare-programs'
+    if uid is not None:
+        if not (brief or recover) or args.pop('preflight', 'geometry') != 'geometry':
+            raise ValueError('--receipt-id is only for --brief geometry comparisons')
+    if brief or recover or cmd in ('diagnostics', 'analyze-region'):
         import receipts
     if cmd == 'diagnostics':
         return receipts.read(**args)
@@ -138,8 +147,12 @@ def request(argv=None):
         from shared.rua_input import prepare
         invalid = prepare(cmd, args)
         if invalid:
+            if recover:
+                return invalid
             import receipts
             return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
+    if recover:
+        return receipts.recover_comparison(uid, args)
     if cmd == 'pick-place':
         if 'target' in args:
             if 'destination_uv' in args or 'frame_id' in args:
@@ -162,13 +175,23 @@ def request(argv=None):
         route += '?overlay_grid=' + str(args.pop('grid')).lower()
     method = 'GET' if cmd in ('observe', 'state', 'look') else 'POST'
     body = json.dumps(args, allow_nan=False) if method == 'POST' else None
-    try:
-        # A cold GL context may need >4s for the first frame. One request only.
-        result = send(method, route, body, timeout=8 if cmd == 'look' else 150)
-    except (ValueError, OSError, HTTPException) as exc:
-        if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
-            raise
-        result = dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
+
+    def dispatch():
+        try:
+            # A cold GL context may need >4s for the first frame. One request only.
+            return send(method, route, body, timeout=8 if cmd == 'look' else 150)
+        except (ValueError, OSError, HTTPException) as exc:
+            if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
+                raise
+            return dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')
+
+    if uid is not None:
+        # The caller retains the id even if stdout is lost in its entirety.
+        with receipts.reserve(uid) as file:
+            result = dispatch()
+            json.dump(dict(result, _comparison_request=args), file, ensure_ascii=False, allow_nan=False)
+        return dict(receipts.summarize(cmd, result), diagnostics_id=uid)
+    result = dispatch()
     if brief:
         return receipts.receipt(cmd, result)
     if cmd == 'analyze-region':

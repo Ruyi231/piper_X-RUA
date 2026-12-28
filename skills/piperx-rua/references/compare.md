@@ -8,7 +8,8 @@ Python 编排优先用项目内 SDK，**不临时拼 subprocess 或自行解码*
 import json, sys
 sys.path.insert(0, 'skills/piperx-rua')
 import rua
-r = rua.compare(frame_id, programs, repair_retreat=allow_detour)
+rid = rua.new_id()  # 发包前保留本轮 ID 和原方案；改案换新 ID
+r = rua.compare(frame_id, programs, repair_retreat=allow_detour, receipt_id=rid)
 print(json.dumps(r))  # 仅展示；后续直接读取 r
 ```
 
@@ -36,11 +37,15 @@ $choice = $null
 $opts = @() # 空中交接且允许改撤离路径时：$opts = @('--repair-retreat')
 $programs = @($planA, $planB)
 $batch = ConvertTo-Json -InputObject $programs -Depth 12 -Compress
-$r = $batch | & $py $cli compare-programs --frame-id $id --programs - --brief @opts | ConvertFrom-Json
+$rid = [guid]::NewGuid().ToString('N')
+$r = $null
+$r = $batch | & $py $cli compare-programs --receipt-id $rid --frame-id $id --programs - --brief @opts | ConvertFrom-Json -ErrorAction Stop
 $r | ConvertTo-Json -Depth 12
 ```
 
 ## 读回执，选定后单独执行
+
+输出丢失只按 [本地恢复](recovery.md) 查同一回执。不要重发或根据历史通过项执行。
 
 1. 顶层 `ok=true` 只表示比较完成，**不是候选通过**。核对 `executed=false`，按输入顺序看 `evaluations`。`index` 从 0 起；仅考虑通过的原案或通过的修复案；两个列表都空则不执行。
 2. 核对 `preflight=geometry`。`contacts=[]` 正常；`runtime_checks` 是待实测的 `grasp` / `transfer`，不是已接稳。按实测夹持面、路径与负载净空、`min_joint_margin_deg`、`joint_travel_rad` 和任务终态选案，不默认选第一组或最快组。行内 `duration_s` 只估算已通过运动段，不含闭爪与等待。`--preflight physics` 仅供显式仿真研发诊断，不是普通操作的一步，不能用预测接触代替实测。

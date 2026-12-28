@@ -1,5 +1,6 @@
 """In-process RUA client. No shell, implicit retries, plan selection or execution."""
 import json
+from uuid import uuid4
 
 import cli
 
@@ -14,10 +15,28 @@ def call(*args):
     return cli.run(argv)
 
 
-def compare(frame_id, programs, *, repair_retreat=False):
-    """Check all candidates; ok means comparison completed, not that a plan passed."""
+def new_id():
+    return uuid4().hex
+
+
+def _batch(command, frame_id, programs, repair_retreat, receipt_id):
+    if not isinstance(repair_retreat, bool):
+        raise TypeError('repair_retreat must be boolean')
     options = ['--repair-retreat'] if repair_retreat else []
-    return call('compare-programs', '--brief', '--frame-id', frame_id, '--programs', programs, *options)
+    if command == 'compare-programs':
+        options.append('--brief')
+    return call(command, '--receipt-id', receipt_id, '--frame-id', frame_id, '--programs', programs, *options)
+
+
+def compare(frame_id, programs, *, repair_retreat=False, receipt_id=None):
+    """Check all candidates; ok means comparison completed, not that a plan passed."""
+    return _batch('compare-programs', frame_id, programs, repair_retreat,
+                  new_id() if receipt_id is None else receipt_id)
+
+
+def recover_comparison(receipt_id, frame_id, programs, *, repair_retreat=False):
+    """Local only. A diagnostic record never grants permission to move."""
+    return _batch('recover-comparison', frame_id, programs, repair_retreat, receipt_id)
 
 
 def preview(frame_id, actions, *, arm=None):

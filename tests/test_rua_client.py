@@ -77,3 +77,55 @@ def test_sdk_sends_one_request_per_call_and_never_retries(sdk):
     assert rua.compare('f', [])['sent'] is False
     assert rua.compare('f', [float('nan')])['sent'] is False
     assert send.call_count == 3
+
+
+def test_preassigned_receipt_recovers_only_this_geometry_comparison(sdk):
+    rua, send = sdk
+    row = dict(index=0, ok=False, code='SELF_COLLISION', message='指杆与掌部干涉', failed_index=0)
+    reply = dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=[row])
+    send.return_value = reply
+    uid = rua.new_id()
+    # Deliberately discard the entire response, including diagnostics_id.
+    rua.compare('f', plans(), repair_retreat=True, receipt_id=uid)
+    recovered = rua.recover_comparison(uid, 'f', plans(), repair_retreat=True)
+    assert recovered['diagnostic_only'] and 'passed_indices' not in recovered
+    assert recovered['result']['executed'] is False and recovered['result']['evaluations'] == [row]
+    assert rua.call('diagnostics', uid)['result'] == reply
+    for frame, programs, repair in [('other', plans(), True), ('f', plans()*2, True), ('f', plans(), False)]:
+        assert not rua.recover_comparison(uid, frame, programs, repair_retreat=repair)['ok']
+    assert not rua.compare('f', plans(), receipt_id=uid)['ok']  # no overwrite, no second send
+    assert not rua.recover_comparison(rua.new_id(), 'f', plans())['ok']
+    assert not rua.recover_comparison('../file', 'f', plans())['ok']
+    assert not rua.compare('f', plans(), receipt_id='../file')['ok']
+    assert not rua.call('execute-program', '--brief', '--arm', 'left', '--frame-id', 'f',
+                        '--actions', plans()[0]['actions'], '--receipt-id', uid)['ok']
+    send.assert_called_once()
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'stale', 'physics', 'incomplete', 'steps', 'truncated', 'motion'])
+def test_recovery_does_not_replay_or_promote_untrusted_results(sdk, failure):
+    rua, send = sdk
+    import receipts
+    row = dict(index=0, ok=True, code='OK')
+    reply = dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=[row])
+    uid = rua.new_id()
+    if failure == 'timeout':
+        send.side_effect = TimeoutError('no response')
+    elif failure == 'stale':
+        reply.update(ok=False, code='STALE_FRAME')
+    elif failure == 'physics':
+        reply.update(preflight='physics')
+    elif failure == 'incomplete':
+        reply.update(evaluations=[])
+    elif failure == 'steps':
+        reply.update(steps=[dict(stage='inspect', arm='left')])
+    send.return_value = reply
+    if failure == 'motion':
+        uid = receipts.receipt('execute-program', reply)['diagnostics_id']
+    else:
+        rua.compare('f', plans(), receipt_id=uid)
+    if failure == 'truncated':
+        (receipts.DIRECTORY/f'{uid}.json').write_text('{', encoding='utf8')
+    result = rua.recover_comparison(uid, 'f', plans())
+    assert not result['ok'] and 'result' not in result
+    assert send.call_count == (0 if failure == 'motion' else 1)
