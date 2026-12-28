@@ -2,6 +2,16 @@
 
 普通单件抓放仍只用一次 `tidy-item --brief --scan auto`。需要自己规划夹姿、路径或交接时，先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto`（指定授权臂；只读或禁止近拍用 `--scan off`）。复用返回的 `frame_id` 和 `geometry` 按 [程序](trajectory.md) 构造候选，不为每组或每轮改案重复补拍。
 
+Python 编排优先用项目内 SDK，**不临时拼 subprocess 或自行解码**。在项目根目录运行；`programs` 是本轮完整方案列表，`allow_detour` 仅在允许改撤离路径时为 `True`。函数直接返回字典，不解析终端输出，不代选、不执行。单案预检用 `rua.preview(frame_id, actions, arm=arm)`，对夹评估用 `rua.evaluate_grasps(frame_id, arm, candidates)`。
+
+```python
+import json, sys
+sys.path.insert(0, 'skills/piperx-rua')
+import rua
+r = rua.compare(frame_id, programs, repair_retreat=allow_detour)
+print(json.dumps(r))  # 仅展示；后续直接读取 r
+```
+
 ## 先设计差异，再比较整条路径
 
 - Agent 从当前帧的可见支撑、对夹宽度、净空和末端目标反推方案。未指定部位时**没有部位偏好**，主动比较不同夹持点、方向、高度；[交接](bimanual.md) 时联合改变交出点、接手点、交接姿态，获准时也可换起手臂。不得按任务名、物品名预设动作或复制示例。

@@ -11,7 +11,7 @@ class Parser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def request():
+def request(argv=None):
     parser = Parser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     diagnostics = commands.add_parser('diagnostics', help='read a saved --brief result locally; no HTTP')
@@ -114,7 +114,7 @@ def request():
     for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
-    args = {k: v for k, v in vars(parser.parse_args()).items() if v is not None}
+    args = {k: v for k, v in vars(parser.parse_args(argv)).items() if v is not None}
     cmd = args.pop('command')
     brief = args.pop('brief', False)
     if brief or cmd in ('diagnostics', 'analyze-region'):
@@ -212,12 +212,17 @@ def send(method, route, body=None, *, timeout):
         conn.close()
 
 
+def run(argv=None):
+    """Return the same result to the command line and in-process callers."""
+    try:
+        return request(argv)
+    except (ValueError, OSError, HTTPException) as error:
+        return dict(ok=False, error=str(error))
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
-    try:
-        data = request()
-    except (ValueError, OSError, HTTPException) as error:
-        data = dict(ok=False, error=str(error))
+    data = run()
     # A redirected Windows pipe may be read as GBK even when we write UTF-8.
     # JSON escapes round-trip Unicode in both encodings; keep terminals readable.
     print(json.dumps(data, ensure_ascii=not sys.stdout.isatty(), allow_nan=False, separators=(',', ':')))
