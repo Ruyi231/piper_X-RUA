@@ -2,10 +2,14 @@
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => document.querySelectorAll(selector);
-const scenes = {
+// Keep the original shortcut cycle independent of catalogue order and additions.
+const classicScenes = {
   single_pick_place: '单臂抓放', bimanual_handover: '双臂交接',
   gso_semantic_sorting: '家居分拣', gso_bimanual_handover: '实物交接',
 };
+const sceneSelect = $('#sceneSelect');
+let scenes = {};
+let retryScenesAt = 0;
 const errors = {
   BUSY: '设备忙，未执行', ESTOP_ACTIVE: '急停锁定',
 };
@@ -183,10 +187,28 @@ jaw.onchange = () => {
 };
 jaw.onpointercancel = () => { editingJaw = false; render(); };
 $('#reset').onclick = event => send(event.currentTarget, 'reset', {}, '回初始位姿');
+async function loadScenes(signal) {
+  try {
+    scenes = await api('scenes', undefined, signal);
+  } catch {
+    // The classic shortcut remains usable while the catalogue is unavailable.
+    if (signal.reason?.name !== 'AbortError') retryScenesAt = Date.now() + 10000;
+    return;
+  }
+  sceneSelect.replaceChildren(...Object.entries(scenes).map(([id, { title }]) => {
+    const option = new Option('', id);
+    option.label = title;
+    return option;
+  }));
+}
+function changeScene(control, scene) {
+  if (control.disabled || scene === state.scene) return;
+  send(control, 'reset', { scene }, '切换场景');
+}
+sceneSelect.onchange = () => changeScene(sceneSelect, sceneSelect.value);
 $('#switch').onclick = event => {
-  const ids = Object.keys(scenes);
-  const scene = ids[(ids.indexOf(state.scene) + 1) % ids.length];
-  send(event.currentTarget, 'reset', { scene }, scenes[scene]);
+  const ids = Object.keys(classicScenes);
+  changeScene(event.currentTarget, ids[(ids.indexOf(state.scene) + 1) % ids.length]);
 };
 $('#overlay').onclick = event => {
   const hidden = $('#cameras').classList.toggle('hide-axes');
@@ -241,10 +263,32 @@ function showResult() {
   }
   if (state.runtime === 'shadow') return feedback('影子模式 · 仅观测和预检，禁止运动', 'warning');
   if (state.task_success) {
-    const names = state.objects.filter(o => o.released_in_box && o.id !== 'cube').map(o => o.name);
-    return feedback(`${names.join('、') || '积木'}已入盒`, 'ok');
+    const kind = scenes[state.scene]?.kind;
+    if (kind === 'place' || (!kind && state.scene in classicScenes)) {
+      const names = state.objects.filter(o => o.released_in_box).map(o => o.id === 'cube' ? '积木' : o.name);
+      return feedback(`${names.join('、') || '物品'}已入盒`, 'ok');
+    }
+    const messages = { push: '圆盘已在绿色圈内停稳', slide: '滑块已到达绿色端点', press: '蓝色、橙色按钮已依次按下并弹回' };
+    return feedback(messages[kind] || '任务已完成', 'ok');
   }
   feedback(state.command_age_s == null ? '就绪 · 等待指令' : `${lastCommand || '上一步'} · 成功`, 'ok');
+}
+function renderTask(online, blocked) {
+  const id = online ? state.scene : '';
+  const scene = scenes[id];
+  sceneSelect.disabled = blocked || !scene;
+  if (sceneSelect.value !== id) sceneSelect.value = id;
+  text($('#scene'), online ? scene?.title || classicScenes[id] || '未知场景' : '读取场景');
+  text($('#objects'), online ? state.objects.map(o => o.name).join('、') : '—');
+  text($('#taskGoal'), online ? scene?.goal || '暂无任务说明' : '等待连接…');
+
+  // Only the driver can confirm completion, independently of motion/skill progress.
+  const progress = online ? state.task_progress : null;
+  const complete = !!(online && state.task_success);
+  $('.task').classList.toggle('complete', complete);
+  text($('#taskStatus'), complete ? '已完成' : '任务进度');
+  $('#taskProgress').value = progress ?? 0;
+  text($('#taskPercent'), progress == null ? '—' : `${Math.round(progress * 100)}%`);
 }
 function render() {
   const online = state?.online;
@@ -263,8 +307,7 @@ function render() {
   if (blocked) editingJaw = false;
   if (!online) text($('#jawValue'), '— mm');
   if (online && !editingJaw && pending?.button !== jaw) slider(jaw, Number(state[arm].jaw_mm.toFixed(1)));
-  text($('#scene'), online ? scenes[state.scene] : '读取场景');
-  text($('#objects'), online ? state.objects.map(o => o.name).join('、') : '—');
+  renderTask(online, blocked);
   const fps = online ? state.fps.toFixed(1) : '—';
   text($('#fps'), fps);
   text($('#latency'), online ? String(Math.round(state.last_step_ms)) : '—');
@@ -337,6 +380,11 @@ async function poll() {
     if (next.command_age_s < state?.command_age_s || next.last_step_ms !== state?.last_step_ms) lastCommand = '';
     if (state?.online === false && next.online) cameras.forEach(camera => camera.connect());
     state = next;
+    if (next.online && !sceneSelect.options.length && Date.now() >= retryScenesAt) {
+      // Reuse the abortable polling slot; always leave a connection for ESC.
+      render();
+      await loadScenes(signal);
+    }
   } catch {
     if (token === revision) state = { online: false };
   } finally {

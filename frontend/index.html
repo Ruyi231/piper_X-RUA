@@ -30,7 +30,11 @@
     <h1><svg class="logo"><use href="#robot"/></svg>Piper X 双臂原子能力控制面板</h1>
     <div class="badges">
       <span id="connection" class="badge"><i></i><span>连接中</span></span>
-      <span class="badge scene"><svg><use href="#layers"/></svg><span id="scene">读取场景</span></span>
+      <label class="badge scene" title="选择任务场景，切换后复位双臂和物品">
+        <svg><use href="#layers"/></svg><span id="scene">读取场景</span>
+        <svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+        <select id="sceneSelect" aria-label="选择任务场景，切换后复位" disabled></select>
+      </label>
     </div>
     <div class="metrics">
       <span title="实时回传帧率"><svg><use href="#activity"/></svg><b id="fps">—</b> Hz</span>
@@ -43,7 +47,15 @@
     <button id="estop" aria-keyshortcuts="Escape"><svg><use href="#stop"/></svg><span>急停</span><kbd>ESC</kbd></button>
   </header>
   <main>
-    <section id="cameras" aria-label="实时视频"></section>
+    <div class="monitor">
+      <section class="task" aria-label="当前任务">
+        <h2>目标</h2><span id="taskGoal">读取中…</span>
+        <span id="taskStatus">任务进度</span>
+        <progress id="taskProgress" aria-label="任务进度" max="1" value="0"></progress>
+        <b id="taskPercent">—</b>
+      </section>
+      <section id="cameras" aria-label="实时视频"></section>
+    </div>
     <template id="camera">
       <figure>
         <figcaption><b></b><strong></strong><span class="wrist"></span><span class="rate"></span></figcaption>
@@ -89,7 +101,7 @@
         <div class="three" id="rotate"></div>
         <div class="tools three">
           <button id="reset" title="复位双臂和场景物体"><svg><use href="#home"/></svg>回初始位姿</button>
-          <button id="switch" title="切换并复位任务场景"><svg><use href="#layers"/></svg>切换任务场景</button>
+          <button id="switch" title="循环切换四个经典场景；点击顶部场景名称可选择全部场景"><svg><use href="#layers"/></svg>切换任务场景</button>
           <button id="overlay" aria-pressed="true"><svg><use href="#axis"/></svg>坐标浮层<span>开</span></button>
         </div>
       </div>

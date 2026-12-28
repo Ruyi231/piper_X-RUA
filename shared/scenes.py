@@ -1,0 +1,36 @@
+"""Public scene descriptions, independent of the wire models and simulator."""
+
+SCENES = {
+    'single_pick_place': {
+        'title': '单臂抓放', 'kind': 'place',
+        'goal': '用一只机械臂抓起橙色积木，放入收纳盒后松爪。',
+    },
+    'bimanual_handover': {
+        'title': '双臂交接', 'kind': 'place',
+        'goal': '左臂将积木交给右臂，右臂将它放入收纳盒。',
+    },
+    'gso_semantic_sorting': {
+        'title': '家居分拣', 'kind': 'place',
+        'goal': '从桌上选一件家居物品，放入收纳盒后松爪。',
+    },
+    'gso_bimanual_handover': {
+        'title': '实物交接', 'kind': 'place',
+        'goal': '左臂将巧克力礼盒交给右臂，右臂将它放入收纳盒。',
+    },
+    'gso_relayout': {
+        'title': '桌面换位分拣', 'kind': 'place',
+        'goal': '从桌面中央或右侧任选一件物品，放入左侧收纳盒。',
+    },
+    'push_target': {
+        'title': '推盘入圈', 'kind': 'push',
+        'goal': '沿桌面水平推动彩色圆盘，让它在绿色圈内停稳。',
+    },
+    'rail_slider': {
+        'title': '滑轨拨动', 'kind': 'slide',
+        'goal': '沿滑轨将滑块拨到绿色端点。',
+    },
+    'button_sequence': {
+        'title': '顺序按键', 'kind': 'press',
+        'goal': '先按蓝色按钮，再按橙色按钮，每次都要等按钮弹回。',
+    },
+}
