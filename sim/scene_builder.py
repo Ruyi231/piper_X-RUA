@@ -6,9 +6,10 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.objects import GSO_LAYOUTS
+from shared.objects import GSO_BINS, GSO_HOMES, GSO_LAYOUTS
 from .ik_solver import arm_slice, solve
 from .safety import neighbor_pairs
+from .task_stations import STATIONS, add_station
 from .workcell import BASE_X, decor, studio, textures
 
 ROOT = Path(__file__).resolve().parents[1] / 'assets' / 'piper_x'
@@ -33,7 +34,7 @@ GSO = ROOT.parent / 'objects' / 'gso'
 def load_scene(scene='single_pick_place'):
     if scene in LAYOUTS:
         return mj.MjModel.from_xml_path(str(MODEL))
-    # Compose only the requested objects. Keep the original robot, bin and
+    # Compose only the requested objects. Keep the original robot and
     # cameras; no disabled off-table bodies or hidden substitute cubes.
     root = ET.parse(MODEL).getroot()
     assets, world = root.find('asset'), root.find('worldbody')
@@ -43,7 +44,17 @@ def load_scene(scene='single_pick_place'):
     keys = root.find('keyframe')
     home = keys.find("key[@name='bimanual_handover']").get('ctrl')
     keys.clear()
-    qpos = [home, '0 -.2 0 1 0 0 0']  # 16 actuated joints, then the free bin
+    if scene in STATIONS:
+        world.remove(world.find("body[@name='bin']"))
+        add_station(root, scene)
+        # Default key qpos inherits each mechanism's MJCF rest pose. Override
+        # only the 16 robot joints using the unobstructed two-arm home.
+        ET.SubElement(keys, 'key', name=scene, ctrl=home)
+        model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
+        model.key_qpos[0, :model.nu] = model.key_ctrl[0]
+        return model
+    bx, by = GSO_BINS.get(scene, (0., -.2))
+    qpos = [home, f'{bx} {by} 0 1 0 0 0']  # 16 actuated joints, then the free bin
     for key, (_, x, y) in GSO_LAYOUTS[scene].items():
         folder = GSO/key
         fragment = ET.parse(folder/'model.xml')
@@ -58,13 +69,13 @@ def load_scene(scene='single_pick_place'):
         qpos.append(f'{x} {y} {z} 1 0 0 0')
     ET.SubElement(keys, 'key', name=scene, qpos=' '.join(qpos), ctrl=home)
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
-    if scene == 'gso_semantic_sorting':
+    if scene in GSO_HOMES:
         # Raise the wrists above tall scans and frame the outer two targets.
         d = mj.MjData(model)
         mj.mj_resetDataKeyframe(model, d, 0)
-        for arm, xyz in [('left', (0., .20, .17)), ('right', (.02, -.055, .17))]:
+        for arm, xyz in GSO_HOMES[scene].items():
             if not solve(model, d, arm, np.array(xyz), DOWN).ok:
-                raise RuntimeError(f'Invalid sorting home: {arm}')
+                raise RuntimeError(f'Invalid {scene} home: {arm}')
         model.key_qpos[0] = d.qpos
         model.key_ctrl[0] = d.qpos[:model.nu]
     return model
