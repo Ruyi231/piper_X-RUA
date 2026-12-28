@@ -54,6 +54,27 @@ def test_direct_task_filter_and_launcher(rua, monkeypatch):
     assert 'abc' in args[-1] and not hook.matches(args[-1])
 
 
+def test_hook_propagates_only_valid_runtime_authority(rua, monkeypatch, tmp_path):
+    _, hook = rua
+    uid = 'f'*32
+    folder = tmp_path/'logs'/'observations'/uid
+    folder.mkdir(parents=True)
+    reply = dict(ok=True, busy=False, estop=False, code='OK', frame_id=uid, control_mode='manual')
+    for key, name in [('grid_path', 'head_overview_grid.png'), ('head_path', 'head_overview.png'),
+                      ('side_path', 'table_side.png')]:
+        (folder/name).touch()
+        reply[key] = str(folder/name)
+    monkeypatch.setattr(hook, 'ROOT', tmp_path)
+    monkeypatch.setattr(importlib.import_module('cli'), 'send', lambda *a, **kw: reply)
+    assert hook.look()['code'] == 'UNAVAILABLE'
+    reply.update(runtime='shadow', motion_enabled=False)
+    frame = hook.look()
+    assert frame['code'] == 'OK' and frame['runtime'] == 'shadow' and frame['motion_enabled'] is False
+    for runtime, enabled in [('shadow', True), ('real', True), ('sim', 'true')]:
+        reply.update(runtime=runtime, motion_enabled=enabled)
+        assert hook.look()['code'] == 'UNAVAILABLE'
+
+
 def test_look_admission_and_stop(tmp_path):
     driver = BlockingDriver()
     entered, release = Event(), Event()
@@ -129,6 +150,7 @@ def check_capture(tmp_path):
         print('look ms', quick['capture_ms'], 'hook wall ms', round((perf_counter()-t)*1000, 1),
               'JSON chars', len(json.dumps(full)), len(json.dumps(quick)))
         assert photo['code'] == 'OK' and photo['control_mode'] == quick['control_mode'], photo
+        assert photo['runtime'] == 'sim' and photo['motion_enabled'] is True
         for key in ('head_path', 'grid_path', 'side_path'):
             with Image.open(photo[key]) as im:
                 assert im.size == (640, 480)

@@ -50,6 +50,10 @@ def look():
         if mode not in ('manual', 'skydive'):
             raise ValueError
         frame['control_mode'] = mode
+        runtime, enabled = result.get('runtime'), result.get('motion_enabled')
+        if runtime not in ('sim', 'shadow') or type(enabled) is not bool or (runtime == 'shadow' and enabled):
+            raise ValueError
+        frame.update(runtime=runtime, motion_enabled=enabled)
         for key, name in [('grid_path', 'head_overview_grid.png'), ('head_path', 'head_overview.png'),
                           ('side_path', 'table_side.png')]:
             path = Path(result[key])
