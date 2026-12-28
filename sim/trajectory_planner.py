@@ -17,6 +17,7 @@ class Plan:
     report: Reachability
     controls: np.ndarray | None = None
     goal: tuple | None = None
+    guard_samples: np.ndarray | None = None
 
 
 def ease(t):
@@ -271,4 +272,7 @@ def plan(data, arm, waypoints, home, allowed, cancel, *, duration_s=None, max_sp
         controls = np.column_stack((controls, jaws(u)))
     report = Reachability(reachable=True, max_pos_err_mm=peak_mm, max_rot_err_deg=peak_deg,
                           duration_s=len(u)*dt)
-    return Plan(report, controls, (positions[-1], rotations[-1], translate))
+    # Retain the exact FK knots and midpoints for a post-release check. Never
+    # re-solve IK or change a trajectory after the operator has approved it.
+    return Plan(report, controls, (positions[-1], rotations[-1], translate),
+                guard_samples=spline(samples) if guard is not None else None)

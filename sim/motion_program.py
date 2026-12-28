@@ -197,7 +197,52 @@ def _holding(robot: GripperFeedback, arm):
     return robot.read_jaw(arm).supports()
 
 
-def _execute(robot, live, prepared, cancel, result, *, on_step=None):
+def _recheck_exit(robot, prepared, actions, released, capture, cancel, result):
+    """A fresh observation may veto, never replace, the approved suffix."""
+    if cancel.is_set():
+        raise InterruptedError
+    stage, arm, index = 'release_refresh', prepared[released].arm, released
+    try:
+        scene = Kinematics(robot, capture())
+        data = scene.initial
+        if not np.isfinite(data.qpos).all():
+            raise perception.VisionError('释放后关节反馈无效', 'SENSOR_ERROR')
+        for index in range(released+1, len(prepared)):
+            if cancel.is_set():
+                raise InterruptedError
+            item = prepared[index]
+            arm, stage, plan = item.arm, item.name, item.command
+            joints = arm_slice(data.model, arm)
+            guard = scene.guard(arm)
+            if item.contact is not None:
+                _, guard, _ = stroke(data, arm, actions[index], scene.world)
+            if isinstance(plan, GripperRequest):
+                other = 'right' if arm == 'left' else 'left'
+                fingers = slice(joints.stop, joints.stop+2)
+                error = scene.sweep(data, plan, fingers, other, None, guard, cancel)
+            elif isinstance(plan, trajectory_planner.Plan):
+                error = guard(data)
+                for q in plan.guard_samples:
+                    if error:
+                        break
+                    if cancel.is_set():
+                        raise InterruptedError
+                    data.qpos[joints] = q
+                    mj.mj_fwdPosition(data.model, data)
+                    error = guard(data)
+            else:
+                continue
+            if error:
+                return _failure(result, error, index, phase='execution', stage=stage, arm=arm)
+    except InterruptedError:
+        return _failure(result, reject('释放后复查已中断', 'ESTOP_ACTIVE'), index,
+                        phase='execution', stage=stage, arm=arm)
+    except (perception.VisionError, OSError) as exc:
+        error = reject('已松爪，释放后复查失败：'+(str(exc) or '深度采集超时'), getattr(exc, 'code', 'SENSOR_ERROR'))
+        return _failure(result, error, index, phase='execution', stage=stage, arm=arm)
+
+
+def _execute(robot, live, prepared, cancel, result, *, on_step=None, on_release=None):
     # A live guard is armed only by observed contact, never a predicted grasp.
     guarded = {arm: Hold(arm, reading.opening_mm) for arm in ('left', 'right')
                if (reading := robot.read_jaw(arm)).supports()}
@@ -214,6 +259,7 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         if any(not h.valid(robot.read_jaw(h.arm)) for h in guarded.values()):
             return _failure(result, reject('搬运前夹持接触丢失或开度越界', 'GRASP_LOST'), offset+i,
                             phase='execution', stage=stage, arm=arm)
+        final_release = stage == 'open' and arm in guarded and len(guarded) == 1
         if stage == 'open' and arm in guarded and len(guarded) == 2:
             partner = next(side for side in guarded if side != arm)
             if robot.confirm_transfer(arm, partner) is not True:
@@ -273,6 +319,16 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
             return _failure(result, status, offset+i, phase='execution', stage=stage, arm=arm)
+        if final_release and on_release:
+            reading = robot.read_jaw(arm)
+            if not reading.valid or reading.touching or reading.bilateral is not False:
+                return _failure(result, reject('未确认负载已释放', 'RELEASE_FAILED'), offset+i,
+                                phase='execution', stage=stage, arm=arm)
+            started = perf_counter()
+            on_release(i)
+            result.steps[-1]['release_check'] = dict(ok=result.ok, elapsed_ms=round((perf_counter()-started)*1000, 2))
+            if not result.ok:
+                return result
         if on_step:
             on_step(item)
     return result
@@ -404,7 +460,7 @@ def _compare(robot, req, cancel, views, refresh, result):
     return result
 
 
-def run(robot, req, cancel, views, *, preview, refresh, scan=None):
+def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views=None):
     """No semantic policy or program selection. Only observation can choose an authorized arm."""
     start = perf_counter()
     analysis = isinstance(req, AnalyzeRegionRequest)
@@ -465,7 +521,12 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None):
         if not robot.consume_frame(req.frame_id):
             return _failure(result, reject('预检期间照片已失效', 'STALE_FRAME'))
         result.planning_ms = round((perf_counter()-start)*1000, 2)
-        _execute(robot, live, prepared, cancel, result)
+
+        def after_release(index):
+            _recheck_exit(robot, prepared, expand(req).actions, index, release_views or robot.planning_views,
+                          cancel, result)
+
+        _execute(robot, live, prepared, cancel, result, on_release=after_release)
         if not result.ok:
             return result
         if cancel.is_set():

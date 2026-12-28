@@ -115,6 +115,7 @@ def test_rotate_in_place_wrist_scan_geometry_then_contact_execution():
         result = motion_program.run(robot, req, Event(), views, preview=False, refresh=lambda: views)
         assert result.ok and result.arm_finish['left']['status'] == 'home_verified', result
         assert result.steps[3]['contact']['bilateral'] and result.steps[7]['stage'] == 'open'
+        assert result.steps[7]['release_check']['ok']
         assert robot.skill_views(fid, program=True) is None
         # Independent test oracle only; planning and execution receive no object pose.
         end = robot.data
@@ -128,5 +129,50 @@ def test_rotate_in_place_wrist_scan_geometry_then_contact_execution():
         offset = pivot - start.body('blue_mug').xpos
         actual = end.body('blue_mug').xpos + delta.apply(offset)
         np.testing.assert_allclose(actual[:2], pivot[:2], atol=.002)
+    finally:
+        robot.close()
+
+
+@pytest.mark.parametrize('fault, expected', [('obstacle', 'OBSTACLE_COLLISION'), ('missing', 'SENSOR_ERROR'),
+                                              ('cancel', 'ESTOP_ACTIVE')])
+def test_fresh_depth_can_stop_exit_but_cannot_replace_it(fault, expected):
+    from tests.test_serial_program import grip, line
+    robot = OfflineRobot()
+    try:
+        _, meta = robot.capture_observation(('head_overview', 'table_side'))
+        fid = meta['frame_id']
+        views = robot.skill_views(fid, program=True, moving_arm='left')
+        actions = [grip('left', 'set', opening_mm=70), line('left', 100, 20), grip('left', 'close'),
+                   line('left', 100, 60), grip('left', 'open'), line('left', 100, 155)]
+        req = ProgramRequest(frame_id=fid, actions=actions, finish='home')
+        calls = []
+        cancel = Event()
+
+        def capture():
+            calls.append(robot.read_jaw('left').opening_mm)
+            if fault == 'cancel':
+                cancel.set()
+                raise InterruptedError
+            if fault == 'missing':
+                return None
+            live = robot.planning_views()
+            # A new measured obstacle in the middle of the approved vertical
+            # exit, not at its start or end. No simulation body is inserted.
+            depth, params = live[0]
+            point = robot.data.geom('left_pad1').xpos + [0., 0., .048]
+            pose = np.asarray(params['T_world_cam'])
+            xyz = (point-pose[:3, 3]) @ pose[:3, :3]
+            u, v = np.rint((np.asarray(params['K']) @ xyz)[:2]/xyz[2]).astype(int)
+            depth[v-1:v+2, u-1:u+2] = xyz[2]
+            return live
+
+        result = motion_program.run(robot, req, cancel, views, preview=False, refresh=lambda: views,
+                                    release_views=capture)
+        assert result.code == expected and result.failure_phase == 'execution', result
+        assert len(calls) == 1 and calls[0] > 95 and len(result.steps) == 5
+        assert result.steps[-1]['stage'] == 'open' and not result.steps[-1]['release_check']['ok']
+        assert result.failed_stage == ('move_linear' if fault == 'obstacle' else 'release_refresh')
+        assert result.arm_finish is None and robot.skill_views(fid, program=True) is None
+        assert robot.data.site('left_tcp').xpos[2] == pytest.approx(.060, abs=.002)
     finally:
         robot.close()

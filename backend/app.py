@@ -302,8 +302,27 @@ class Controller:
             def scan(camera):
                 return self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
         if action in PROGRAMS:
+            def release_views():
+                # The pickup frame has already been consumed. Acquire both live
+                # depths and robot masks on the GL worker, without wrist history.
+                frame = self.streams.worker.submit(self.driver.planning_views)
+                deadline = monotonic()+2.
+                while not frame.done():
+                    if cancel.is_set():
+                        frame.cancel()
+                        raise InterruptedError
+                    if monotonic() >= deadline:
+                        frame.cancel()
+                        raise TimeoutError
+                    try:
+                        return frame.result(timeout=.02)
+                    except TimeoutError:
+                        continue
+                return frame.result()
+
             return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
-                                           preview=action != 'execute_program', refresh=refresh, scan=scan)
+                                           preview=action != 'execute_program', refresh=refresh, scan=scan,
+                                           release_views=release_views)
         result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh, scan=scan)
         if action == 'tidy_item' and result.ok and not cancel.is_set():

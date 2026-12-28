@@ -56,6 +56,7 @@ def test_airborne_mug_without_width_then_misestimated_width():
         receive = result.steps[10]
         print('adaptive handover', result.steps[4]['jaw_mm'], receive)
         assert receive['same_load'] and result.steps[11]['stage'] == 'open'
+        assert 'release_check' not in result.steps[11] and result.steps[15]['release_check']['ok']
         assert receive['contact']['alignment'] and receive['contact']['stable_ms'] >= 20
         assert min(receive['contact']['pad_normal_n']) > .25 and receive['contact']['shank_normal_n'] == 0
         assert receive['contact']['peak_penetration_mm'] < 1.
