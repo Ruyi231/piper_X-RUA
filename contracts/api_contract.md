@@ -1,6 +1,7 @@
 # Piper X v1 — Phase 0 锁定
 
 以 `shared/schemas.py` 为字段定义。单进程 FastAPI 托管 `frontend/index.html` 和同目录静态资源，浏览器走同源 `/api`。无鉴权，仅限 127.0.0.1；非真机安全控制器。
+- 程序 `close` 在 `expected_width_mm` 之外可指定 `min_opening_mm`（2 mm 到预期宽度），只会收紧门槛。闭爪后及后续运动持续检查双指反馈和开度。接手方需额外获得独立同物确认，否则禁止交出臂松爪。模拟器提供同物安全联锁，不代表硬件具备该传感器。
 - 启动时 `PIPERX_RUNTIME=sim`（默认）或 `shadow`（只读，用当前驱动采集，尚无真机接入）。`state` 和 `look` 带 `runtime`、`motion_enabled`；影子模式允许传感、只读几何分析、预检、急停和日志，拒绝运动、复位、授权近拍，不能通过 `/mode` 切换。`real` 未完成驱动与硬件保护，拒绝启动。
 
 ## 坐标与边界

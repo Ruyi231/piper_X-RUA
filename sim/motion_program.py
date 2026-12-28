@@ -7,6 +7,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from shared.feedback import GripperFeedback, Hold
 from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProgramsRequest, Grip, GripperRequest, Linear,
                             EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
@@ -31,7 +32,7 @@ class Stage:
     command: trajectory_planner.Plan | GripperRequest | None
     allowed: np.ndarray | None = None
     expected_width: float | None = None
-    holds: tuple = ()
+    min_opening: float | None = None
     receive_from: str | None = None
 
 
@@ -128,19 +129,17 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if opening is not None:
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
-        prepared.append(Stage(arm, name, start, command, policy, expected))
+        prepared.append(Stage(arm, name, start, command, policy, expected, getattr(action, 'min_opening_mm', None)))
     return prepared, None, None
 
 
-def _holding(robot, arm):
-    with robot._lock:
-        return robot._grasp_contact(robot._live, arm)
+def _holding(robot: GripperFeedback, arm):
+    return robot.read_jaw(arm).supports()
 
 
 def _execute(robot, live, prepared, cancel, result, *, on_step=None):
-    guarded = set()
-    if isinstance(result, ProgramResult):
-        guarded = {arm for arm in ('left', 'right') if _holding(robot, arm)}
+    # A live guard is armed only by observed contact, never a predicted grasp.
+    guarded = {arm: Hold(arm) for arm in ('left', 'right') if _holding(robot, arm)}
     previous = None
     offset = len(result.steps)
     for i, item in enumerate(prepared):
@@ -150,46 +149,41 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         robot.skill_progress = SkillProgress(arm=arm, stage=stage, index=i, count=len(prepared))
         t = perf_counter()
         timing = dict(arm=arm, stage=stage, gap_ms=round((t-previous)*1000, 3) if previous else 0.)
-        if any(robot._contact_body(robot.data, side) != body for side, body in item.holds):
-            return _failure(result, reject('协作夹持状态已变化', 'GRASP_LOST'), offset+i,
+        required = tuple(h for side, h in guarded.items() if side != arm or stage != 'open')
+        if any(not h.valid(robot.read_jaw(h.arm)) for h in guarded.values()):
+            return _failure(result, reject('搬运前夹持接触丢失或开度越界', 'GRASP_LOST'), offset+i,
                             phase='execution', stage=stage, arm=arm)
         if command is None:
-            status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹住同一物体', 'GRASP_FAILED')
+            status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹持', 'GRASP_FAILED')
         elif isinstance(command, GripperRequest):
             feedback = {} if item.expected_width is not None else None
             status = robot.gripper(command, cancel, allowed=item.allowed, expected_width=item.expected_width,
-                                   feedback=feedback, required_holds=item.holds)
+                                   feedback=feedback, required_holds=required)
             if feedback:
                 timing['contact'] = feedback
-            if status.ok and command.action == 'close' and _holding(robot, arm):
-                guarded.add(arm)
+            reading = robot.read_jaw(arm)
+            timing['jaw_mm'] = round(reading.opening_mm, 2)
+            if status.ok and command.action == 'close':
+                hold = Hold(arm, item.expected_width, item.min_opening)
+                if item.min_opening is not None:
+                    timing['min_opening_mm'] = item.min_opening
+                if hold.valid(reading):
+                    guarded[arm] = hold
+                elif item.expected_width is not None:
+                    status = reject('双指接触或夹持开度不符合要求，停止搬运', 'GRASP_FAILED')
             elif status.ok:
-                guarded.discard(arm)
-            with robot._lock:
-                d = robot._live
-                gap = d.joint(arm+'_gripper_joint1').qpos[0] - d.joint(arm+'_gripper_joint2').qpos[0]
-            timing['jaw_mm'] = round(float(gap)*1000, 2)
-            if status.ok and item.expected_width is not None:
-                width = item.expected_width
-                if arm not in guarded or timing['jaw_mm'] < 1.2:
-                    status = reject('未检测到可靠双指夹持，停止搬运', 'GRASP_FAILED')
-                elif abs(timing['jaw_mm']-width) > min(12., width*.45):
-                    status = reject('夹持宽度与视觉候选不符，停止搬运', 'GRASP_FAILED')
+                guarded.pop(arm, None)
             if status.ok and item.receive_from:
-                data = robot.data
-                body = robot._contact_body(data, item.receive_from)
-                timing['same_load'] = bool(body is not None and body == robot._contact_body(data, arm))
-                if not timing['same_load']:
+                timing['same_load'] = robot.confirm_transfer(item.receive_from, arm)
+                if timing['same_load'] is not True:
                     status = reject('未确认两臂夹住同一物体，禁止释放', 'GRASP_FAILED')
             if status.ok and command.action == 'open' and _holding(robot, arm):
                 status = reject('张爪后仍有夹持接触', 'RELEASE_FAILED')
-        elif arm in guarded and not _holding(robot, arm):
-            status = reject('搬运前失去夹持', 'GRASP_LOST')
-        elif np.max(abs(robot.data.qpos[arm_slice(robot.model, arm)]-start)) > .01:
+        elif np.max(abs(robot.joint_angles(arm)-start)) > .01:
             status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
         else:
             status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=item.allowed,
-                                       required_holds=item.holds)
+                                       required_holds=required)
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:

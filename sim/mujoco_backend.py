@@ -9,6 +9,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from shared.feedback import JawReading
 from shared.objects import GSO_LAYOUTS
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
@@ -48,6 +49,7 @@ class _Motion:
     stable_ticks: int = 0
     contact_body: int | None = None
     required_holds: tuple = ()
+    load_interlocks: tuple = ()
     missed_contacts: int = 0
     index: int = 0
     done: Event = field(default_factory=Event)
@@ -325,6 +327,9 @@ class MuJoCoBimanualBackend(RobotBackend):
                 return _stopped()
             if self._motion is not None:
                 return reject('Robot is busy', 'BUSY')
+            motion.load_interlocks = tuple((h.arm, self._contact_body(self._live, h.arm)) for h in motion.required_holds)
+            if any(body is None for _, body in motion.load_interlocks):
+                return reject('仿真夹持联锁未通过', 'GRASP_LOST')
             self._motion = motion
         if not motion.done.wait(duration + 1.):
             with self._lock:
@@ -360,6 +365,28 @@ class MuJoCoBimanualBackend(RobotBackend):
             if not allowed.all():
                 return contact_error(self.model, d, int(allowed.argmin()))
         return None
+
+    def joint_angles(self, arm):
+        with self._lock:
+            return self._live.qpos[arm_slice(self.model, arm)].copy()
+
+    def _jaw_reading(self, d, arm):
+        start = arm_slice(self.model, arm).stop
+        opening = float((d.qpos[start]-d.qpos[start+1])*1000)
+        pads = self._pads[arm]
+        touched = {int(g) for pair in d.contact.geom for g in pair if g in pads}
+        return JawReading(opening, touched == pads)
+
+    def read_jaw(self, arm):
+        with self._lock:
+            return self._jaw_reading(self._live, arm)
+
+    def confirm_transfer(self, donor, receiver):
+        # Extra simulator interlock. Hardware must supply independent evidence
+        # (e.g. tracked load and force transfer) or refuse the release.
+        with self._lock:
+            held = self._contact_body(self._live, donor)
+            return bool(held is not None and held == self._contact_body(self._live, receiver))
 
     def _grasp_contact(self, d, arm):
         return self._contact_body(d, arm) is not None
@@ -400,10 +427,11 @@ class MuJoCoBimanualBackend(RobotBackend):
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
         if motion.required_holds:
-            lost = any(self._contact_body(d, side) != body for side, body in motion.required_holds)
+            lost = (any(not hold.valid(self._jaw_reading(d, hold.arm)) for hold in motion.required_holds)
+                    or any(self._contact_body(d, side) != body for side, body in motion.load_interlocks))
             motion.missed_contacts = motion.missed_contacts+1 if lost else 0
             if motion.missed_contacts >= 10:
-                return self._finish(reject('协作期间失去原物双指接触', 'GRASP_LOST'))
+                return self._finish(reject('夹持接触丢失或开度越界', 'GRASP_LOST'))
         elif motion.require_grasp:
             # Allow isolated contact solver flicker; brake after 20 ms without a bilateral grasp.
             motion.missed_contacts = 0 if self._grasp_contact(d, motion.arm) else motion.missed_contacts+1

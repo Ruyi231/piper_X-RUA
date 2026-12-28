@@ -85,7 +85,6 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
             return None, index, error
         step = steps[0]
         step.receive_from = donor
-        step.holds = tuple((a, body) for a, body in holds.items() if a != arm or name != 'open')
         # Keep the stationary arm's fingers and shanks protected as well.
         other = 'right' if arm == 'left' else 'left'
         step.allowed = step.allowed & sim.program_contacts(other, other in holds)

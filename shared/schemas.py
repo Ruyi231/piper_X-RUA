@@ -236,6 +236,7 @@ class Spline(Model):
 class ProgramGrip(Grip):
     arm: Arm | None = None
     expected_width_mm: Width | None = None
+    min_opening_mm: Width | None = None
     receive_from: Arm | None = None
     until: Literal['stable_contact'] | None = None
 
@@ -244,7 +245,9 @@ class ProgramGrip(Grip):
         if self.action == 'close':
             if self.expected_width_mm is None:
                 raise ValueError('close requires measured expected_width_mm')
-        elif self.expected_width_mm is not None or self.until is not None or self.receive_from is not None:
+            if self.min_opening_mm is not None and self.min_opening_mm > self.expected_width_mm:
+                raise ValueError('min_opening_mm exceeds expected_width_mm')
+        elif any(v is not None for v in (self.expected_width_mm, self.until, self.receive_from, self.min_opening_mm)):
             raise ValueError('Only close accepts contact parameters')
         return self
 
