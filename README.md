@@ -66,9 +66,11 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 指定路径：Agent 自选抓取姿态和路径
 
-自定义轨迹、双臂交接：`look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、开度与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原案或修复案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
+自定义轨迹、双臂交接：`look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、预张开量与航点 → 批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧比较 1–4 套完整方案](skills/piperx-rua/references/compare.md) → Agent 选择通过的原案或修复案，一次 `execute-program` → 新 `look` 验收。示例见 [PowerShell 程序模板](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
 [交接前](skills/piperx-rua/references/bimanual.md)先检查接收臂是否占道。Agent 可用 `rua.with_standby` 把自己选的避让动作加入候选；CLI 和 SDK 在交接前跨臂碰撞时附带 `replan` 建议，不自动移动，也不改变后端判定。交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列整套预检通过的替代方案；按 [选案规程](skills/piperx-rua/references/compare.md) 替换指定动作。几何比较仅在同批复用已验证前缀，实动前仍从起点完整预检。
+
+**夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。旧 `sequence` 仍需显式 `assert_grasp`。
 
 **默认预检不是物理预演**。`check`、轨迹、快捷技能与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取或交接。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 `compare-programs --preflight physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
 
@@ -99,7 +101,7 @@ if ($result.ok -and $result.confirmed) { $result.image }  # 仍须打开图片�
 - `--scan auto` 明确允许额外观察运动。简单目标直接规划；远、小、盒内遮挡、指定把手、指垫处宽度与轮廓不符或上沿可能碰到指杆时，先预检并执行一次空臂双视点近拍和回位，再融合头、侧、腕部深度。`--scan always` 强制走近拍流程。省略或 `off` 不移动相机补拍，可从固定视角改选更靠上的夹持位置。`look`/`observe`、`preview` 及 `compare-programs` 不会触发观察运动。
 - 完整诊断中的 `inspection.views` 记录每视角距选点的距离、有效点与目标点数；`baseline_mm` 为两个腕部机位的间距，`target_voxels` 为融合后的目标体素数，`candidates` 为通过几何和落点筛选的候选数，不是保证成功的抓法数。点数增加不等于完整重建。不可见面、紧密嵌套和移动目标仍可能无法分离。
 - 授权近拍时分两次预检：先验证整个观察往返，再用新几何验证整组抓放。若失败须看 `executed`、`last_stage` 和必要的 `steps` 诊断，不能把“没有闭爪”理解为“机械臂没动”。观测位与抓取位可使用不同手臂，`--arm left|right` 同时约束二者。用 `python -m tests.benchmark --scan --scene gso_semantic_sorting` 验证并发四路流。
-- 抓放预检通过后同步调爪和接近，预抓点不停顿。闭爪按预检行程减速，两指接触同一物体后逐渐加力，稳定 20 ms 且开度匹配才搬运。指杆碰撞仍会停止；`diagnostics <ID> --section steps` 的 `close.contact` 可查指垫力和预检开度下限。搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。
+- 抓放预检通过后同步调爪和接近，预抓点不停顿。闭爪限速限力，单侧接触时以低力被动找正，两指夹同物且低速稳定 20 ms 即可搬运，不等待空行程结束。指杆碰撞仍会停止；`diagnostics <ID> --section steps` 中查看闭爪步的 `contact.outcome`、`alignment`、`stable_ms`、指垫力与实测 `jaw_mm`。搬运中监控滑落，确认松开才撤离。一旦运动开始，遇到异常立即停止，不自动重发动作、松爪或重置现场。
 - 服务自动拍摄验收图。`verification.confirmed` 是原处清空、落点新增物体的 RGB-D 证据，不是对物体身份、容器边界或稳定性的保证。简报中对应 `confirmed`；请打开 `image`（完整结果中的 `verification.head_path`）复核。`PLACEMENT_UNCONFIRMED` 表示动作已执行但证据不足，**不得自动重发**。脱离原位后不要复用旧帧。
 
 从宽木盒取出时只用一次 `tidy-item`。点物体表面中央与盒外空桌面。服务按局部深度识别盒底，估计盒沿并自动抬升。物体与盒壁粘连或夹爪净空不足时会拒绝执行，不适用于任意堆叠。
