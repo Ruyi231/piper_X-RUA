@@ -67,7 +67,6 @@ class RolloutEvidence:
     key: tuple = ()
     reused: int = 0
     planned_receive: bool = False
-    metrics: dict = field(default_factory=dict)
     start_pose: tuple | None = None
     duration_s: float = 0.
     contacts: list[dict] = field(default_factory=list)
@@ -81,6 +80,24 @@ class RolloutEvidence:
                 if 'same_load' in step:
                     contact['same_load'] = step['same_load']
                 self.contacts.append(contact)
+
+
+class PhysicsBatch:
+    """Only explicit simulator diagnostics may snapshot or persist physical state."""
+    def __init__(self, robot, frame_id):
+        self.robot, self.frame_id = robot, frame_id
+        self.initial = robot.data
+        cache, robot._comparison_cache = robot._comparison_cache, None
+        self.cache = (cache if cache is not None and cache.matches(frame_id, self.initial)
+                      else PrefixCache(frame_id, self.initial))
+
+    def evidence(self, key):
+        return RolloutEvidence(cache=self.cache, key=key)
+
+    def finish(self):
+        with self.robot._lock:
+            if self.robot._frame and self.robot._frame[0] == self.frame_id:
+                self.robot._comparison_cache = self.cache
 
 
 def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evidence=None):

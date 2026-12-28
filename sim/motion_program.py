@@ -48,9 +48,13 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
     strict = program is not None
     protect = protect or strict
     holds = set(robot.loaded if predicted_holds is None else predicted_holds)
+    offset = 0
+    if evidence is not None:
+        duration, holds = evidence.restore(d, holds, program)
+        offset = evidence.reused
     home = robot.home
     default_arm = arm
-    for i, action in enumerate(actions):
+    for i, action in enumerate(actions[offset:], offset):
         if cancel.is_set():
             raise InterruptedError
         name = action.action if isinstance(action, Grip) else action.type
@@ -136,10 +140,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             mj.mj_fwdPosition(m, d)
         prepared.append(Stage(arm, name, start, command, policy, expected, getattr(action, 'min_opening_mm', None),
                               donor, protect))
-        if evidence:
-            evidence.duration_s = round(duration, 3)
-            if donor:
-                evidence.planned_receive = True
+        if evidence is not None:
+            evidence.save(i, d, holds, program, duration, prepared[-1])
     return prepared, None, None
 
 
@@ -263,20 +265,17 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
 
 
 def _compare(robot, req, cancel, views, refresh, result):
-    from .serial_program import RolloutEvidence
-    from .rollout_cache import PrefixCache, program_key, similar_pickup
+    from .program_comparison import GeometryEvidence, program_key, similar_pickup
     from .retreat_planner import search
     result.preflight = req.preflight
     physics = req.preflight == 'physics'
     if physics:
-        initial = robot.data
-        cache, robot._comparison_cache = robot._comparison_cache, None
-        if cache is None or not cache.matches(req.frame_id, initial):
-            cache = PrefixCache(req.frame_id, initial)
-        context = robot
+        from .serial_program import PhysicsBatch
+        diagnostic = PhysicsBatch(robot, req.frame_id)
+        initial, context = diagnostic.initial, robot
     else:
         context = Kinematics(robot, views)
-        initial, cache = context.initial, None
+        initial, cache = context.initial, {}
     rows, seen = [], {}
     for index, plan in enumerate(req.programs):
         if cancel.is_set():
@@ -304,10 +303,8 @@ def _compare(robot, req, cancel, views, refresh, result):
         def rehearse(candidate):
             verdict = ProgramResult(preflight=req.preflight)
             prefix = tuple((candidate.pickup_arm, part) for part in program_key(candidate))
-            evidence = RolloutEvidence(cache=cache, key=prefix)
-            stages = _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence)
-            if not physics and stages:
-                evidence.metrics = context.metrics(stages)
+            evidence = diagnostic.evidence(prefix) if physics else GeometryEvidence(cache, prefix)
+            _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence)
             return verdict, evidence
 
         verdict, evidence = rehearse(plan)
@@ -334,9 +331,7 @@ def _compare(robot, req, cancel, views, refresh, result):
     if cancel.is_set():
         raise InterruptedError
     if physics:
-        with robot._lock:
-            if robot._frame and robot._frame[0] == req.frame_id:
-                robot._comparison_cache = cache
+        diagnostic.finish()
     result.evaluations = rows
     return result
 

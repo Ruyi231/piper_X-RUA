@@ -131,18 +131,6 @@ class Kinematics:
     def path_policy(self, arm, policy):
         return self.allowed
 
-    def metrics(self, stages):
-        travel, margin = 0., None
-        for stage in stages:
-            if not hasattr(stage.command, 'controls'):
-                continue
-            path = np.vstack((stage.start, stage.command.controls[:, :6]))
-            travel += float(np.abs(np.diff(path, axis=0)).sum())
-            low, high = self.model.jnt_range[arm_slice(self.model, stage.arm)].T
-            value = float(np.rad2deg(np.minimum(path-low, high-path).min()))
-            margin = value if margin is None else min(margin, value)
-        return dict(joint_travel_rad=round(travel, 4), min_joint_margin_deg=None if margin is None else round(margin, 3))
-
     def guard(self, arm, source=None, width=None):
         contact = None
         if source is not None:

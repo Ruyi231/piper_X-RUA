@@ -40,6 +40,17 @@ def test_geometry_has_no_access_to_rollouts_or_sim_snapshot(monkeypatch):
             assert row['joint_travel_rad'] > 0 and row['min_joint_margin_deg'] >= 0
             return row
         original = compare()
+        assert original['reused_prefix_steps'] == 0
+        # A fully cached shorter candidate must still have accurate metrics.
+        shorter = dict(actions=actions[:3])
+        batch = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions), shorter])
+        def compare_many(req):
+            return motion_program.run(robot, req, Event(), views, preview=True, refresh=lambda: views).evaluations
+        _, reused = compare_many(batch)
+        plain, = compare_many(CompareProgramsRequest(frame_id=fid, programs=[shorter]))
+        assert reused['reused_prefix_steps'] == 3 and plain['reused_prefix_steps'] == 0
+        for field in ('ok', 'grasp', 'duration_s', 'joint_travel_rad', 'min_joint_margin_deg', 'runtime_checks'):
+            assert reused[field] == plain[field]
         np.testing.assert_array_equal(before, robot._live.qpos)
         # Oracle mutation with frozen RGB-D: the plan must NOT see this change.
         robot._live.joint('object').qpos[:3] = [.26, .33, .23]
@@ -84,6 +95,8 @@ def test_geometry_handover_can_repair_without_forecasting_contacts():
         assert row['code'] == 'SELF_COLLISION' and row['failed_index'] == 13, row
         assert row['runtime_checks'] == ['grasp', 'transfer'] and row['contacts'] == []
         assert row['repair']['ok'] and not row['repair']['contacts'] and not result.steps
+        assert row['repair']['reused_prefix_steps'] == 13
+        assert robot._comparison_cache is None
     finally:
         robot.close()
 

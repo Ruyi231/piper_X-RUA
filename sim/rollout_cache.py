@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 import mujoco as mj
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 
 _STATE = mj.mjtState.mjSTATE_INTEGRATION
@@ -19,11 +18,6 @@ def _state(data, spec=_STATE):
     values = np.empty(mj.mj_stateSize(data.model, spec))
     mj.mj_getState(data.model, data, values, spec)
     return values
-
-
-def program_key(plan):
-    # Resolve arm inheritance before comparing otherwise identical JSON.
-    return tuple(a.model_copy(update={'arm': a.arm or plan.arm}).model_dump_json() for a in plan.actions)
 
 
 @dataclass
@@ -74,19 +68,3 @@ class PrefixCache:
         self.entries.move_to_end(prefix)
         while len(self.entries) > 64:
             self.entries.popitem(last=False)
-
-
-def similar_pickup(rows, grasp, arm):
-    """Flag redundant starting poses, without banning different downstream routes."""
-    if not grasp or not arm:
-        return None
-    for row in rows:
-        prior = row.get('grasp')
-        if not prior or row.get('pickup_arm') != arm:
-            continue
-        rotation = Rotation.from_euler('xyz', [prior['rpy_deg'], grasp['rpy_deg']], degrees=True)
-        if (np.linalg.norm(np.subtract(prior['xyz_mm'], grasp['xyz_mm'])) <= 4 and
-                (rotation[0].inv()*rotation[1]).magnitude() <= np.deg2rad(5) and
-                abs(prior['width_mm']-grasp['width_mm']) <= 3):
-            return row['index']
-    return None
