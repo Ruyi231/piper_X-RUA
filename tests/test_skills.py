@@ -1,5 +1,6 @@
 """Task-level gates: real GL, Mink, loopback CLI and live contact dynamics."""
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 import json
 import os
 import subprocess
@@ -22,6 +23,17 @@ def cli(http, *args):
     assert p.returncode == 0, (p.stdout, p.stderr)
     assert 'object_mm' not in p.stdout and 'task_success' not in p.stdout
     return json.loads(p.stdout)
+
+
+def legacy_grasp(http, route, *, brief=False, **payload):
+    """Exercise legacy HTTP and archived receipts separately from the agent CLI."""
+    result = http.post('/api/' + route, json=payload, timeout=40).raise_for_status().json()
+    assert result['ok'], result
+    assert 'object_mm' not in result and 'task_success' not in result
+    if brief:
+        assert route == 'tidy_item'
+        return import_module('skills.piperx-rua.receipts').receipt('tidy-item', result)
+    return result
 
 
 def test_signed_fx_cloud():
@@ -62,9 +74,11 @@ def test_visual_skill(tmp_path, mug):
         np.testing.assert_allclose(cli(http, 'state')[arm]['xyz_mm'], frame[arm]['xyz_mm'], atol=.1)
         if mug:
             # One named request performs fresh RGB/D acquisition internally.
-            result = cli(http, 'pick-place', '--arm', arm, '--object', 'blue_mug', '--part', 'handle')
+            result = legacy_grasp(http, 'pick_and_place', arm=arm, target='blue_mug',
+                                  destination='storage_box', grasp_part='handle')
         else:
-            result = cli(http, 'pick-place', *args, '--destination', *dest)
+            result = legacy_grasp(http, 'pick_and_place', arm=arm, frame_id=frame['frame_id'],
+                                  target_uv=target, destination_uv=dest, grasp_part=part, strategy='tilted')
         print('grasp / ms', result['grasp'], result['step_ms'], result['planning_ms'])
         assert result['grasp']['part'] == part and abs(result['grasp']['rpy_deg'][1]) > 5
         assert [s['stage'] for s in result['steps']] == ['set', 'move_arc', 'move_linear', 'close',

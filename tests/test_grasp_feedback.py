@@ -10,7 +10,7 @@ from shared.schemas import GripperRequest
 from sim.grasp_planner import Candidate, closing_risk
 from tests.live import service
 from tests.rua_trials import OfflineRobot
-from tests.test_skills import cli
+from tests.test_skills import cli, legacy_grasp
 
 
 def test_pad_band_and_shoulder_are_checked_in_the_gripper_frame():
@@ -54,8 +54,8 @@ def test_auto_inspect_and_single_close_can_into_box(tmp_path):
         cli(http, 'reset', '--scene', 'gso_semantic_sorting')
         sleep(.4)
         frame = cli(http, 'look')
-        receipt = cli(http, 'tidy-item', '--brief', '--scan', 'auto', '--frame-id', frame['frame_id'],
-                      '--target', 178, 246, '--destination', 455, 267)
+        receipt = legacy_grasp(http, 'tidy_item', brief=True, scan='auto', frame_id=frame['frame_id'],
+                               target_uv=[178, 246], destination_uv=[455, 267])
         assert receipt['ok'] and receipt['confirmed'] and receipt['executed']
         result = cli(http, 'diagnostics', receipt['diagnostics_id'])['result']
         assert result['inspection']['reason'] in ('uncertain_width', 'shank_clearance')

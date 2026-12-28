@@ -20,21 +20,20 @@ def test_progressive_entry_budget():
         for key in ('RUA_FRAME', 'estop', '不拍照', 'Agent', 'RGB-D', '选臂', '部位', '6DOF', '整段动作',
                     '预检', '执行一次', '实动失败', '不重发'):
             assert key in text
-    for topic in ('grasp', 'trajectory', 'perception', 'bimanual', 'recovery', 'compare', 'contact', 'shortcut'):
+    for topic in ('grasp', 'trajectory', 'perception', 'bimanual', 'recovery', 'compare', 'contact'):
         path = SKILL/'references'/(topic+'.md')
         assert path.name in skill and path.is_file()
         text = path.read_text(encoding='utf8')
         assert '`push`' not in text and '`press`' not in text
-        if topic != 'shortcut':
-            assert 'tidy-item' not in text and 'pick-place' not in text
+    assert not (SKILL/'references'/'shortcut.md').exists()
+    for path in (ROOT/'AGENTS.md', *SKILL.rglob('*.md')):
+        text = path.read_text(encoding='utf8')
+        for removed in ('tidy-item', 'pick-place', 'tidy_item', 'pick_and_place', 'shortcut.md'):
+            assert removed not in text, path
     for key in ('analyze-region', '--scan off', 'motion_enabled=true', 'move_pose', 'move_guarded',
                 'compare-programs', '最多三轮', '不解锁'):
         assert key in skill
-    ordinary, opt_in, shortcuts = skill.partition('仅用户明确要求快捷')
-    assert opt_in and 'compare-programs' in ordinary
-    for command in ('tidy-item', 'pick-place'):
-        assert command not in root + ordinary and command in shortcuts
-    assert 'execute-program' not in skill and 'PROGRESS.md' not in skill
+    assert 'execute-program' in skill and 'batch.submit' in skill and 'PROGRESS.md' not in skill
 
 
 @pytest.fixture
@@ -94,8 +93,8 @@ def test_unknown_dispatch_and_invalid_id(client, monkeypatch):
         raise TimeoutError('disconnected')
 
     monkeypatch.setattr(cli, 'send', timeout)
-    monkeypatch.setattr(sys, 'argv', ['cli', 'tidy-item', '--brief', '--frame-id', 'f', '--scan', 'auto',
-                                      '--target', '35', '62', '--destination', '87', '52'])
+    monkeypatch.setattr(sys, 'argv', ['cli', 'analyze-region', '--brief', '--frame-id', 'f', '--scan', 'auto',
+                                      '--arm', 'left', '--target', '35', '62'])
     brief = cli.request()
     assert brief['executed'] is None and not brief['ok'] and brief['code'] == 'UNKNOWN'
     assert len(calls) == 1 and json.loads(calls[0][2])['scan'] == 'auto'

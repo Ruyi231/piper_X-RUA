@@ -96,30 +96,13 @@ def request(argv=None):
     sequence = commands.add_parser('sequence')
     sequence.add_argument('--arm', choices=['left', 'right'], required=True)
     sequence.add_argument('--actions', required=True, help='JSON array or - for stdin')
-    for name in ('plan-grasp', 'pick-place', 'tidy-item'):
-        skill = commands.add_parser(name)
-        if name == 'tidy-item':
-            skill.add_argument('--scan', choices=['off', 'auto', 'always'],
-                               help='authorize wrist observation motion before grasping (default off)')
-            skill.add_argument('--arm', choices=['auto', 'left', 'right'], default='auto')
-        else:
-            skill.add_argument('--arm', choices=['left', 'right'], required=True)
-        skill.add_argument('--frame-id', required=name != 'pick-place')
-        source = skill.add_mutually_exclusive_group(required=True)
-        source.add_argument('--target', dest='target_uv', type=int, nargs=2)
-        skill.add_argument('--part', dest='grasp_part', choices=['auto', 'body', 'handle'], default='auto')
-        skill.add_argument('--strategy', choices=['auto', 'top', 'tilted', 'side'], default='auto')
-        if name == 'pick-place':
-            source.add_argument('--object', dest='target', choices=['blue_mug', 'orange_cube'])
-        if name in ('pick-place', 'tidy-item'):
-            skill.add_argument('--destination', dest='destination_uv', type=int, nargs=2,
-                               required=name == 'tidy-item')
-            skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
-            end = skill.add_mutually_exclusive_group()
-            end.add_argument('--no-home', dest='return_home', action='store_false', default=None)
-            end.add_argument('--finish', choices=['home', 'standby', 'retreat', 'hold'])
-            skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
-    for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs', 'analyze-region',
+    grasp = commands.add_parser('plan-grasp', help='preview only; does not move the arm')
+    grasp.add_argument('--arm', choices=['left', 'right'], required=True)
+    grasp.add_argument('--frame-id', required=True)
+    grasp.add_argument('--target', dest='target_uv', type=int, nargs=2, required=True)
+    grasp.add_argument('--part', dest='grasp_part', choices=['auto', 'body', 'handle'], default='auto')
+    grasp.add_argument('--strategy', choices=['auto', 'top', 'tilted', 'side'], default='auto')
+    for name in ('execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
     args = {k: v for k, v in vars(parser.parse_args(argv)).items() if v is not None}
@@ -161,18 +144,11 @@ def request(argv=None):
             return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
     if recover:
         return receipts.recover_comparison(uid, args)
-    if cmd == 'pick-place':
-        if 'target' in args:
-            if 'destination_uv' in args or 'frame_id' in args:
-                raise ValueError('--object uses a fresh image and storage box, not pixel arguments')
-            args['destination'] = 'storage_box'
-        elif 'frame_id' not in args or 'destination_uv' not in args:
-            raise ValueError('--target requires --frame-id and --destination')
     if cmd == 'move-arc':
         args['target_xyz_mm'] = [args.pop(a) for a in 'xyz']
     if cmd == 'estop':
         args['active'] = True
-    route = {'plan-grasp': 'plan_grasp', 'pick-place': 'pick_and_place', 'tidy-item': 'tidy_item',
+    route = {'plan-grasp': 'plan_grasp',
              'analyze-region': 'analyze_region',
              'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
              'preview': 'preview_trajectory', 'compare-programs': 'compare_programs', 'execute-program': 'execute_program',

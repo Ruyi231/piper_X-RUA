@@ -19,5 +19,5 @@
   - 本地参数错误：必须同时有 `INVALID_REQUEST`、`failure_phase=local_validation`、`sent=false`。查看 `message` 和 `diagnostics <ID> --section issues`，按从 0 起算的方案、动作、航点和对应轴一次修完所有格式错误；保留原始测量值、帧、臂与授权。只重新离线评估、预览或比较，不直接执行。未知数值不猜、不填零。HTTP 422、超时、断线及帧失效不属于本地纠错。
   - 几何拒绝：净空不足按已测截面调整未限定的抓高、角度或开度，不反复猜高度；IK/限位改姿态或航点；交接撤离受阻先按 compare.md 查看 `repair`，仅核对通过的修复可替换指定一项并重新比较整案，未通过则保留已验证前缀；交接前跨臂干涉按 compare.md 的 `replan` 区分待机占道与接手进场冲突；其余路径碰撞按 `failed_index` 和 `failed_waypoint_idx` 增加绕行点或获准的另一臂避让。不放宽保护、不改指定部位。按 [完整方案对比](compare.md) 区分方案 `index` 与组内 `failed_index`；顶层 `ok` 不能代替逐组检查。无可行方案则报告阻塞。
   - 几何预检没有实测接触，`contacts=[]` 不等于失败。不能用物理诊断输出作为抓取证据或控制指令。执行期 `GRASP_FAILED` / `GRASP_LOST` 一律停止。静态净空通过不代表夹稳；按同帧观测重新量夹持截面、改变未指定的部位或接手方向，重新比较完整方案。不得把单指接触当成功，也不降低安全阈值。
-- `inspect-grasps`、快捷抓放、`execute-program`（含 SDK `batch.submit`）属实动请求，失败或不确定立即停，即使回执为空也不重发。禁止读场景源码、日志、`object_mm`、`objects`、`qpos` 或真值标签来定位、判断成功或绕过碰撞检查。
+- `inspect-grasps`、`execute-program`（含 SDK `batch.submit`）属实动请求，失败或不确定立即停，即使回执为空也不重发。禁止读场景源码、日志、`object_mm`、`objects`、`qpos` 或真值标签来定位、判断成功或绕过碰撞检查。
 - `move_guarded` 实动中 `CONTACT_MISSED`、`RELEASE_FAILED`、过载或反馈异常立即停止，不追加接触、撤离或回位。报告 `code`、`executed`、`failure_phase`、`failed_stage`、`failed_index` 和 `diagnostics_id`，缺失项标为未知。

@@ -11,7 +11,7 @@ from sim.skill_executor import _actions
 from sim.trajectory_planner import arc_waypoints
 from shared.schemas import TidyRequest
 from tests.live import service
-from tests.test_skills import centroid, cli
+from tests.test_skills import centroid, cli, legacy_grasp
 
 
 def bin_cloud(floor, offset=0, half=83):
@@ -76,14 +76,14 @@ def test_can_from_box_to_right_table(tmp_path):
             reject = http.post('/api/tidy_item', json=dict(frame_id=frame, target_uv=source,
                                                             destination_uv=dest)).json()
             assert reject['code'] == code and not reject['steps'], reject
-        placed = cli(http, 'tidy-item', '--frame-id', frame, '--target', *target, '--destination', *drop)
+        placed = legacy_grasp(http, 'tidy_item', frame_id=frame, target_uv=target, destination_uv=drop)
         assert placed['verification']['confirmed']
         # Clear the head camera's line of sight before the extraction task.
         cli(http, 'move-arc', '--arm', 'right', '--x', 115, '--y', -250, '--z', 190, '--clearance', 20)
         frame, target, floor, path = observe(http)
         dest = (int(np.nonzero(floor)[1].max())+38, centroid(floor)[1]-2)
-        result = cli(http, 'tidy-item', '--frame-id', frame, '--target', *target, '--destination', *dest,
-                     '--clearance', 40)
+        result = legacy_grasp(http, 'tidy_item', frame_id=frame, target_uv=target,
+                              destination_uv=dest, clearance_mm=40)
         grasp, verdict = result['grasp'], result['verification']
         print('extraction', path, target, dest, grasp, verdict, result['step_ms'])
         assert verdict['confirmed'] and verdict['source_support_mm'] == pytest.approx(6, abs=.5)

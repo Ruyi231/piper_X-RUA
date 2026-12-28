@@ -12,18 +12,18 @@ from sim import skill_executor
 from sim.placement_check import verify
 from tests.live import service
 from tests.rua_trials import OfflineRobot
-from tests.test_skills import cli
+from tests.test_skills import cli, legacy_grasp
 from tests.test_tidy import pixels
 
 
-def test_live_agent_one_command_handle_inspection(tmp_path):
+def test_live_legacy_http_handle_inspection(tmp_path):
     with service(tmp_path/'episodes') as (http, _):
         cli(http, 'reset', '--scene', 'gso_semantic_sorting')
         sleep(.45)
         photo = cli(http, 'look')
         target, dest = pixels({'cameras': {'head_overview': {'rgb_path': photo['head_path']}}}, 'blue_mug')
-        result = cli(http, 'tidy-item', '--frame-id', photo['frame_id'], '--target', *target,
-                     '--destination', *dest, '--part', 'handle', '--scan', 'auto')
+        result = legacy_grasp(http, 'tidy_item', frame_id=photo['frame_id'], target_uv=target,
+                              destination_uv=dest, grasp_part='handle', scan='auto')
         print('survey', result['inspection'], result['step_ms'], result['grasp'])
         scan = result['inspection']
         assert scan['reason'] == 'fine_part' and scan['baseline_mm'] > 30

@@ -2,7 +2,7 @@
 
 ## 当前阶段
 ### 2026-12-28 · Agent 决定姿态与整案，底层验证和执行
-- `a4d2618`、`b2fc1a9`、`0b4d892`：普通任务按当帧 RGB-D 自选臂、部位、6DOF、航点和收尾；`move_pose` 必填 XYZ+RPY，`check-program` 只读，`rua.Batch` 仅允许显式选中几何通过的原案并提交一次，超时不重提。旧 `tidy-item/pick-place` 仅显式快捷。入口 999/1767 B，技能副本一致。见 [说明](README.md) 与 [契约](contracts/api_contract.md)。
+- `a4d2618`、`b2fc1a9`、`0b4d892`：普通任务按当帧 RGB-D 自选臂、部位、6DOF、航点和收尾；`move_pose` 必填 XYZ+RPY，`check-program` 只读，`rua.Batch` 仅允许显式选中几何通过的原案并提交一次，超时不重提。已移除 `tidy-item`、`pick-place` 的技能文档、CLI 注册和 SDK 入口，旧 HTTP 接口保持兼容。入口 999/1766 B，副本一致；旧命令本地拒绝、零发包，入口与隔离仿真回归 **165 通过**（`.tmp/no-shortcuts01.log`），未动用户服务。见 [说明](README.md) 与 [契约](contracts/api_contract.md)。
 - `b4f60b3`、`a3433fb`：`analyze-region --suggest-grasps` 按需提供 0–8 个同帧候选，弱证据/归属不清不建议，不代选不实动。`a622498` 隔离 HTTP 测试不请求建议，初版低释放点被盒沿净空拦住，改用实测盒沿规划；两案通过，自选第二案 9° 斜夹，整案一次入盒并回位，新照片和独立接触判分通过。
 - `d6d4418`：空爪 `move_guarded` 由 Agent 选方向、开度、行程、撤离与力限，逐指垫扫掠检查，反馈和仿真接触体联锁分离。三机构、未注册的旋转方块布置、超力停止和旧推按等 19 项通过。`64224f0`：姿态动作支持交接避让和显式启用的撤离建议，原拒绝不改，27 项回归通过。新仿真资产仍需配置碰撞与驱动许可，不保证未知物体成功。
 - `python -m tests.benchmark_tasks`：换位分拣和三个通用接触任务，隔离四路 640×480，144 个 2 s 窗口最低 13.5 Hz，各路均值 14.00–14.17 Hz，峰值 446.3 MiB，服务 Python C 盘写入审计通过（`.tmp/agentbench01.log`）。未动用户服务，未验证指定 MX350 或真机。

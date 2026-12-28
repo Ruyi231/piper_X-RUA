@@ -16,7 +16,7 @@ import pytest
 from backend.app import create_app
 from tests.live import service
 from tests.test_api import BlockingDriver, MOVE, serve
-from tests.test_skills import cli
+from tests.test_skills import cli, legacy_grasp
 from tests.test_tidy import pixels
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,8 +159,8 @@ def check_capture(tmp_path):
         target, dest = pixels({'cameras': {'head_overview': {'rgb_path': photo['head_path']}}}, 'cube')
         request = dict(frame_id=quick['frame_id'], target_uv=target, destination_uv=dest)
         assert http.post('/api/tidy_item', json=request).json()['code'] == 'STALE_FRAME'
-        result = cli(http, 'tidy-item', '--brief', '--scan', 'auto', '--frame-id', photo['frame_id'],
-                     '--target', *target, '--destination', *dest)
+        result = legacy_grasp(http, 'tidy_item', brief=True, scan='auto', frame_id=photo['frame_id'],
+                              target_uv=target, destination_uv=dest)
         assert result['ok'] and result['confirmed'] and result['executed']
         assert Path(result['image']).is_file() and result['arm'] in ('left', 'right')
         detail = cli(http, 'diagnostics', result['diagnostics_id'])['result']

@@ -2,24 +2,15 @@
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
-按需阅读：[测量](references/perception.md) · [夹姿](references/grasp.md) · [PowerShell 程序模板与嵌套取物](references/trajectory.md) · [完整方案对比](references/compare.md) · [双臂交接](references/bimanual.md) · [停止与诊断](references/recovery.md)。从 [基础技能](SKILL.md) 开始，按需读 [接触运动](references/contact.md) 或 [显式快捷模式](references/shortcut.md)。
+按需阅读：[测量](references/perception.md) · [夹姿](references/grasp.md) · [PowerShell 程序模板与嵌套取物](references/trajectory.md) · [完整方案对比](references/compare.md) · [双臂交接](references/bimanual.md) · [停止与诊断](references/recovery.md)。从 [基础技能](SKILL.md) 开始，按需读 [接触运动](references/contact.md)。
 
 普通抓放、双臂或自定义抓取均先按 [目标分析](references/perception.md) 用一次 `analyze-region --frame-id $id --target $u $v --brief`。仅允许近拍时加 `--scan auto --arm $scanArm`；仅双臂均获准可选 `--arm auto`。只读或禁止近拍时用 `--scan off`，不得移动。复用返回的 `frame_id` 和 `geometry`，不重复近拍。同次可加 `--suggest-grasps`，建议不决定夹姿。Agent 用 `move_pose` 明写每个抓取目标的 XYZ+RPY 和完整路径；空爪触碰使用 `move_guarded`。
 
 Agent 按当帧图像确认身份、按实测截面设计夹持与接手组合，无部位偏好，不按任务名预设或照抄示例。保持显式约束，用 `compare-programs --frame-id $id --programs - --brief` 独立预演 1–4 组。顶层 `ok` 仅表示完成比较；交接撤离可绕行时加 `--repair-retreat`，按 compare.md 区分 `passed_indices` 原案与 `repaired_indices` 修复案（修复须作为新案重新比较）。获准后自选通过的整案，原样 `execute-program` 一次。离线改案合计最多三轮，实动不重试。
 
-## 兼容命令（仅明确要求快捷模式且有运动授权时使用）
+`plan-grasp` 只读预览接近与夹持，不验证落点，不替代整案预检。
 
-`pick-place` 保留像素和命名两种模式，须指定左臂或右臂。以下为互斥示例，不得作为 `tidy-item` 失败后的自动替代。`plan-grasp` 仅预检到夹持，不代表能到落点。
-
-```powershell
-& $py $cli pick-place --arm right --frame-id $id --target $u $v --destination $du $dv
-& $py $cli pick-place --arm right --object blue_mug
-& $py $cli pick-place --arm left --object orange_cube
-& $py $cli plan-grasp --arm right --frame-id $id --target $u $v
-```
-
-### 旧版 sequence（无程序帧保护）
+## 旧版 sequence（无程序帧保护）
 
 仅供兼容，不用来绕过程序预检。一次请求限定单臂，动作序列最多 24 项。明确给出角度时使用世界系 XYZ 外禀角，`move_linear` 沿直线接近；提起后再返回，`return_home` 不复位场景。夹持后一定插入 `assert_grasp`，失败即停，不执行余下动作。
 

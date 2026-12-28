@@ -19,6 +19,30 @@ def sdk(monkeypatch, tmp_path):
     return rua, send
 
 
+def test_skill_help_only_advertises_program_based_grasp_execution(sdk, capsys):
+    rua, send = sdk
+    with pytest.raises(SystemExit) as exited:
+        rua.cli.run(['--help'])
+    assert exited.value.code == 0
+    help_text = capsys.readouterr().out
+    assert all(name in help_text for name in ('plan-grasp', 'compare-programs', 'execute-program'))
+    assert not any(name in help_text for name in ('tidy-item', 'pick-place', 'tidy_item', 'pick_and_place'))
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize('args', [
+    ['tidy-item', '--brief', '--frame-id', 'f', '--target', '35', '62', '--destination', '87', '52'],
+    ['pick-place', '--arm', 'right', '--object', 'blue_mug'],
+    ['pick-place', '--arm', 'left', '--frame-id', 'f', '--target', '35', '62', '--destination', '87', '52'],
+    ['tidy_item'], ['pick_and_place'],
+])
+def test_removed_shortcuts_never_dispatch_from_cli_or_sdk(sdk, args):
+    rua, send = sdk
+    for result in (rua.cli.run(args), rua.call(*args)):
+        assert result['ok'] is False and 'invalid choice' in result['error']
+    send.assert_not_called()
+
+
 def comparison(*rows):
     return dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=list(rows))
 

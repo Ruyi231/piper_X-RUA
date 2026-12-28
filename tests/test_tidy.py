@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 from tests.live import service
-from tests.test_skills import centroid, cli
+from tests.test_skills import centroid, cli, legacy_grasp
 
 
 def pixels(frame, item):
@@ -35,8 +35,8 @@ def test_tidy_two_items_one_request_each(tmp_path):
         for item, part, arm in [('blue_mug', 'handle', 'right'), ('cocoa', 'body', 'left')]:
             frame = cli(http, 'observe', '--grid')
             target, dest = pixels(frame, item)
-            result = cli(http, 'tidy-item', '--frame-id', frame['frame_id'], '--target', *target,
-                         '--destination', *dest, '--part', part)
+            result = legacy_grasp(http, 'tidy_item', frame_id=frame['frame_id'], target_uv=target,
+                                  destination_uv=dest, grasp_part=part)
             steps = result['steps']
             print('tidy', item, target, dest, result['step_ms'], result['planning_ms'], steps)
             assert result['selected_arm'] == arm and result['grasp']['part'] == part
