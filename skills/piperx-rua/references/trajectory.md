@@ -1,6 +1,6 @@
 # 指定路径与嵌套取物
 
-先按 [目标分析](perception.md) 做一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。依据 `geometry.bands` 或经图像及同帧测量核实的局部对夹面选夹持截面，用返回的 `frame_id` 按 [夹姿](grasp.md) 同帧批量评估，不追加近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪或回位。用 [完整方案对比](compare.md) 做整案几何预检（不预测抓稳）。拒绝时按 recovery.md 改案。
+先按 [目标分析](perception.md) 做一次 `analyze-region --scan auto` 并指定获准的观察臂；只读或禁止近拍用 `--scan off`。依据 `geometry.bands` 或经图像及同帧测量核实的局部对夹面选夹持截面，用返回的 `frame_id` 按 [夹姿](grasp.md) 同帧批量评估，不追加近拍。将避让、抓取、持物旋转、释放等按授权范围写入程序，不擅自增加松爪。用 [完整方案对比](compare.md) 做整案几何预检（不预测抓稳）。拒绝时按 recovery.md 改案。
 
 在项目根目录 `. .\env.ps1`，设置 `$py = '.\.venv\Scripts\python.exe'`、`$cli = '.\skills\piperx-rua\cli.py'`。仅限本地 MuJoCo，默认 127.0.0.1:8000。检查退出码及 `ok`，不要将 HTTP 200 当成动作成功。仅使用最新照片的 ID，拍新照会使旧帧失效。世界系 +X 向桌面深处、+Y 向左、+Z 向上，位置 mm，外禀 XYZ 姿态 deg，速度 m/s。
 
@@ -34,6 +34,8 @@ $actions = @(
 )
 ```
 
+**收尾**：完整抓放、交接并释放、推按任务的 CLI/SDK 默认 `home`。只移动或持物等待不自动回位。连续任务用 `finish='standby'` 动态待机，`retreat` 仅竖直上退 90 mm，`hold` 保留末位（含用户指定终姿）。显式 `return_home`/`standby`/`retreat` 动作表示自行安排收尾，不再自动追加。所有收尾均纳入整案预检；若自选待机绕行，请写入动作并用 `hold`。禁止用 `reset` 回位。预检与执行必须传相同的 `finish`。
+
 将每套动作独立装入 `@{arm=$arm; actions=$actions}`。按 [完整方案对比](compare.md) 用 `compare-programs` 逐组检查；`preview` 可另看单条轨迹，不替代整组比较。保留同帧原方案，仅获实动授权后选择通过组原样 `execute-program` 一次。
 
-默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不会自动调整第二臂、改路、回位、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪只发一次，底层限力找正并等待稳定接触，空夹或失夹即停。连续转弯使用同一个 `move_spline`。
+默认控制一臂；授权双臂协作时逐项指定 `arm`（见 bimanual.md），不移动未授权臂、不自行改路、重试或做语义验收。运动后原帧已消耗。实动请求失败即停，报告 executed、failure_phase、failed_stage 和 failed_index；成功后重新 `look` 看图验收。接触和宽度不能证明物体身份。闭爪只发一次，底层限力找正并等待稳定接触，空夹或失夹即停。连续转弯使用同一个 `move_spline`。

@@ -33,7 +33,7 @@ def test_direct_task_filter_and_launcher(rua, monkeypatch):
     launch, hook = rua
     assert (SKILL/'SKILL.md').read_bytes() == (ROOT/'.agents/skills/piperx-rua/SKILL.md').read_bytes()
     for text in ('把黄色罐头放进木盒', '请用右臂抓住杯子把手', '帮我看看桌面', '拍照',
-                 '从盒里拿出黄罐', 'RUA：将红色方块移到左边', 'pick up the mug'):
+                 '把圆盘推到绿色圆圈', '将滑块拨到终点', '依次按蓝色按钮和橙色按钮', '从盒里拿出黄罐', 'RUA：将红色方块移到左边', 'pick up the mug'):
         assert hook.matches(text), text
     for text in ('急停', '不要拍照', '把罐头放进木盒为什么失败', '帮我优化抓取', '抓取姿态可以控制吗？',
                  '请解释一下', '把罐头放进盒子，不要执行', '看看桌面\n然后停止', '分析拍照耗时',

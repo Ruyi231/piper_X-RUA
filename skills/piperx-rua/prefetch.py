@@ -17,11 +17,11 @@ START = re.compile(r'^(?:\$piperx-rua\s*|(?:RUA|仿真|机械臂|机器人)[:：
                    r'(?:请|现在|帮我|麻烦|给我|立即|直接|用[左右]臂|[左右]臂|先|再|\s)*', re.I)
 PHOTO = re.compile(r'^(?:拍照|拍张照|观察(?:一下)?(?:桌面|当前|场景|工作区)|'
                    r'看(?:一看|看|一下)(?:当前)?(?:桌面|场景|工作区|摄像头)|(?:inspect the table|take a photo)\b)', re.I)
-OBJECT = re.compile(r'杯|罐|盒|方块|积木|小熊|玩具|物品|物体|东西|桌面|桌上|目标|它|箱|盘|球|碗|机械臂|夹爪|'
-                    r'\b(?:mug|cup|can|box|cube|block|bowl|gripper|tray)\b', re.I)
-TASK = re.compile(r'^(?:把|将).{1,38}(?:放|拿|取|抓|移|送|搬|夹|递)|'
-                  r'^(?:抓|夹|拿|拾起|放|搬|移动|取出|整理|递给|从.{1,20}(?:拿|取|抓|夹))|'
-                  r'^(?:pick up|place|move|grab)\b', re.I)
+OBJECT = re.compile(r'杯|罐|盒|方块|积木|小熊|玩具|物品|物体|东西|桌面|桌上|目标|它|箱|盘|球|碗|滑块|滑轨|按键|按钮|机械臂|夹爪|'
+                    r'\b(?:mug|cup|can|box|cube|block|bowl|gripper|tray|puck|slider|button)\b', re.I)
+TASK = re.compile(r'^(?:把|将).{1,38}(?:推|拨|放|拿|取|抓|移|送|搬|夹|递)|'
+                  r'^(?:推|拨|按下|依次按|抓|夹|拿|拾起|放|搬|移动|取出|整理|递给|从.{1,20}(?:拿|取|抓|夹))|'
+                  r'^(?:pick up|place|move|grab|push|slide|press)\b', re.I)
 
 
 def matches(prompt):

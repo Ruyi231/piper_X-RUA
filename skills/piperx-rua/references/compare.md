@@ -1,6 +1,6 @@
 # 完整方案对比（离线）
 
-普通单件抓放仍只用一次 `tidy-item --brief --scan auto`。需要自己规划夹姿、路径或交接时，先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto`（指定授权臂；只读或禁止近拍用 `--scan off`）。复用返回的 `frame_id` 和 `geometry` 按 [程序](trajectory.md) 构造候选，不为每组或每轮改案重复补拍。
+推按按 [接触操作](contact.md) 直接测表面，不做抓取分析。自定义 `finish` 必须在每个候选中声明，并在单案预览、实动时传相同 `--finish`。普通单件抓放仍只用一次 `tidy-item --brief --scan auto`。需要自己规划夹姿、路径或交接时，先按 [目标分析](perception.md) 用一次 `analyze-region --scan auto`（指定授权臂；只读或禁止近拍用 `--scan off`）。复用返回的 `frame_id` 和 `geometry` 按 [程序](trajectory.md) 构造候选，不为每组或每轮改案重复补拍。
 
 Python 编排优先用项目内 SDK，**不临时拼 subprocess 或自行解码**。在项目根目录运行；`programs` 是本轮完整方案列表，`allow_detour` 仅在允许改撤离路径时为 `True`。函数直接返回字典，不解析终端输出，不代选、不执行。单案预检用 `rua.preview(frame_id, actions, arm=arm)`，对夹评估用 `rua.evaluate_grasps(frame_id, arm, candidates)`。
 
@@ -75,6 +75,7 @@ if ($row.ok -ne $true -or $r.passed_indices -notcontains $choice) {
 }
 $armArgs = @()
 if ($plan.arm) { $armArgs = @('--arm', $plan.arm) }
+if ($plan.finish) { $armArgs += @('--finish', $plan.finish) }
 $json = ConvertTo-Json -InputObject $selected -Depth 12 -Compress
 $json | & $py $cli execute-program --brief --frame-id $id @armArgs --actions -
 ```
