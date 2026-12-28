@@ -20,7 +20,9 @@ from .jaw_feedback import JawFeedback
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
 from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
                      reject, separation_error, unsafe, workspace)
-from .scene_builder import ARMS, BIN_HALF, RIM, load_scene
+from .scene_builder import ARMS, load_scene
+from .task_stations import STATIONS, StationMonitor
+from .task_state import task_state
 
 
 def _arm_state(data, arm):
@@ -56,6 +58,9 @@ class _Motion:
 
 
 class MuJoCoBimanualBackend(RobotBackend):
+    # Private diagnostic rollouts never publish scores.
+    _station = None
+
     def __init__(self):
         self.model = None
         self._models = {}
@@ -91,7 +96,7 @@ class MuJoCoBimanualBackend(RobotBackend):
     def reset(self, scene: Scene) -> ActionResult:
         # Compile off-lock. The old scene keeps running until the complete new
         # model, controller and contact map can be swapped in together.
-        variant = scene if scene in GSO_LAYOUTS else 'classic'
+        variant = scene if scene in GSO_LAYOUTS or scene in STATIONS else 'classic'
         if variant not in self._models:
             self._cache_model(variant, load_scene(scene))
         m = self._models[variant]
@@ -100,9 +105,9 @@ class MuJoCoBimanualBackend(RobotBackend):
         mj.mj_forward(m, d)
         changed = self.model is not m
         if changed:
-            items = GSO_LAYOUTS.get(scene, ('cube',))
+            items = STATIONS.get(scene) or GSO_LAYOUTS.get(scene, ('cube',))
             solvers = {arm: ArmIK(m, arm, d.qpos) for arm in ARMS}
-            allowed = allowed_contacts(m, items)
+            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS)
             pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
             targets = {m.body(key).id for key in items}
         with self._lock:
@@ -112,6 +117,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 self.model, self._ik, self._allowed = m, solvers, allowed
                 self._pads, self._targets = pads, targets
             self._live, self.scene = d, scene
+            self._station = StationMonitor(scene, m) if scene in STATIONS else None
             self._generation = object()
             self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
@@ -122,30 +128,16 @@ class MuJoCoBimanualBackend(RobotBackend):
         return ActionResult()
 
     def state(self) -> RobotState:
-        d, scene = self._snapshot()
-        m, box = d.model, d.body('bin')
-        items = GSO_LAYOUTS.get(scene) or {'cube': ('橙色积木', 0, 0)}
-        objects = []
-        for key, (label, _, _) in items.items():
-            body = d.body(key)
-            xyz = body.xipos
-            x, y, z = box.xmat.reshape(3, 3).T @ (xyz - box.xpos)
-            inside = abs(x) < BIN_HALF and abs(y) < BIN_HALF and .006 <= z <= RIM
-            contacts = {int(b) for pair in d.contact.geom for a, b in (pair, pair[::-1])
-                        if m.geom_bodyid[a] == body.id} if inside else set()
-            released = (m.geom('floor').id in contacts and
-                        all(m.geom_bodyid[g] == box.id for g in contacts))
-            objects.append(TaskObject(id=key, name=label, xyz_mm=xyz*1000,
-                                      in_box=inside, released_in_box=released))
         with self._lock:
+            d, scene = copy(self._live), self.scene
+            score = (self._station.progress, self._station.success) if self._station else None
             motion = self._motion
             progress = None
             if motion and motion.trajectory:
                 progress = TrajectoryProgress(arm=motion.arm, progress=min(1., motion.index/len(motion.controls)),
                                               duration_s=len(motion.controls)*self.model.opt.timestep)
-        return RobotState(scene=scene, skill=self.skill_progress, trajectory=progress, objects=objects, object_mm=objects[0].xyz_mm,
-                          in_box=any(o.in_box for o in objects),
-                          task_success=any(o.released_in_box for o in objects),
+        mj.mj_fwdPosition(d.model, d)
+        return RobotState(scene=scene, skill=self.skill_progress, trajectory=progress, **task_state(d, scene, score),
                           camera_views=camera_views(d), **{a: _arm_state(d, a) for a in ARMS})
 
     def check_reachability(self, arm, waypoints, *, cancel=None, views=None):
@@ -447,6 +439,8 @@ class MuJoCoBimanualBackend(RobotBackend):
                 d.ctrl[motion.joints] = motion.controls[motion.index]
             motion.index += 1
         mj.mj_step(self.model, d)
+        if self._station is not None:
+            self._station.update(d)
         if motion is None:
             return
         if motion.cancel.is_set():

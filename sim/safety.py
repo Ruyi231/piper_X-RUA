@@ -114,16 +114,23 @@ def contact_error(model, data, index):
                   f'（下限 {SEPARATION*1000:g}mm）', 'SELF_COLLISION', collision=collision)
 
 
-def allowed_contacts(model, objects=('cube',)):
+def allowed_contacts(model, objects=('cube',), *, pad_only=False):
     """Allow task-object interactions and only the same-arm MJCF neighbors."""
     allowed = np.zeros((model.ngeom, model.ngeom), dtype=bool)
+    table = model.geom('table').id
     for name in objects:
         parts = model.geom_bodyid == model.body(name).id
-        allowed[parts, :] = allowed[:, parts] = True
-    # The free bin may rest, slide or tip onto the table, never onto an arm.
-    table = model.geom('table').id
-    box = model.geom_bodyid == model.body('bin').id
-    allowed[table, box] = allowed[box, table] = True
+        if pad_only:
+            # A mechanism is not a free payload: only the table and the four
+            # pad surfaces can touch it. Never whitelist the chassis or rails.
+            ids = [table, *(model.geom(f'{a}_pad{n}').id for a in LABEL for n in (1, 2))]
+            allowed[np.ix_(parts, ids)] = allowed[np.ix_(ids, parts)] = True
+        else:
+            allowed[parts, :] = allowed[:, parts] = True
+    if not pad_only:
+        # The free bin may rest, slide or tip onto the table, never onto an arm.
+        box = model.geom_bodyid == model.body('bin').id
+        allowed[table, box] = allowed[box, table] = True
     for arm in ('left', 'right'):
         for a, b in neighbor_pairs(arm):
             i = np.flatnonzero(model.geom_bodyid == model.body(a).id)
