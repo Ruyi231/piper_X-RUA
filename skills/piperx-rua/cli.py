@@ -218,5 +218,7 @@ if __name__ == '__main__':
         data = request()
     except (ValueError, OSError, HTTPException) as error:
         data = dict(ok=False, error=str(error))
-    print(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')))
+    # A redirected Windows pipe may be read as GBK even when we write UTF-8.
+    # JSON escapes round-trip Unicode in both encodings; keep terminals readable.
+    print(json.dumps(data, ensure_ascii=not sys.stdout.isatty(), allow_nan=False, separators=(',', ':')))
     sys.exit(0 if data.get('ok', True) and data.get('valid', True) else 1)
