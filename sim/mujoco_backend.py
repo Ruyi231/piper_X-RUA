@@ -11,14 +11,13 @@ from scipy.spatial.transform import Rotation
 
 from shared.feedback import CONTACT_N, JawReading
 from shared.objects import GSO_LAYOUTS
-from shared.scenes import SCENES
+from shared.guarded_contact import TouchGate
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
                             StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
 from . import perception, trajectory_planner
 from .camera_renderer import CameraRenderer, arm_depth_options, camera_views
 from .jaw_feedback import JawFeedback
-from .contact_motion import TouchGate
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
 from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
                      reject, separation_error, unsafe, workspace)
@@ -113,12 +112,19 @@ class MuJoCoBimanualBackend(RobotBackend):
             allowed = allowed_contacts(m, items, pad_only=scene in STATIONS)
             pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
             targets = {m.body(key).id for key in items}
+            # Pad-only fixtures cannot be confirmed as payloads, even if both
+            # fingers press against them. Only the driver knows body identities.
+            payloads = set() if scene in STATIONS else targets
+            from .legacy_contact import legacy_capabilities
+            legacy = legacy_capabilities(m, targets - payloads)
         with self._lock:
             if self._motion is not None:
                 self._finish(_stopped())
             if changed:
                 self.model, self._ik, self._allowed = m, solvers, allowed
                 self._pads, self._targets = pads, targets
+                self._payloads = payloads
+                self.contact_capabilities = legacy | {'move_guarded'}
             self._live, self.scene = d, scene
             self._station = StationMonitor(scene, m) if scene in STATIONS else None
             self._generation = object()
@@ -382,12 +388,6 @@ class MuJoCoBimanualBackend(RobotBackend):
         with self._lock:
             return self._generation
 
-    @property
-    def contact_modes(self):
-        # Advertise interaction capabilities, not object identities/coordinates.
-        kind = SCENES[self.scene]['kind']
-        return {'push': ('push',), 'slide': ('push',), 'press': ('press',)}.get(kind, ())
-
     def sample_joints(self):
         from .kinematics import JointSample
         with self._lock:
@@ -427,9 +427,6 @@ class MuJoCoBimanualBackend(RobotBackend):
         return self._contact_body(d, arm) is not None
 
     def _contact_body(self, d, arm):
-        # A press with both pads is not a confirmed payload.
-        if self.scene in STATIONS:
-            return None
         # Both jaws must touch the same body, not necessarily the same hull.
         p, q = self._pads[arm]
         touching = {p: set(), q: set()}
@@ -437,8 +434,39 @@ class MuJoCoBimanualBackend(RobotBackend):
             for pad, other in (pair, pair[::-1]):
                 if pad in touching:
                     touching[pad].add(self.model.geom_bodyid[other])
-        shared = self._targets & touching[p] & touching[q]
+        shared = self._payloads & touching[p] & touching[q]
         return next(iter(shared)) if len(shared) == 1 else None
+
+    def _sample_contact(self, d, motion):
+        """Simulator-specific surface interlock; only measured force reaches the policy."""
+        limits = motion.touch.limits
+        pads = self._pads[motion.arm]
+        force = 0.
+        wrench = np.empty(6)
+        for i, (a, b) in enumerate(d.contact.geom):
+            if a in pads:
+                other = b
+            elif b in pads:
+                other = a
+            else:
+                continue
+            body = int(d.model.geom_bodyid[other])
+            if body not in self._targets:
+                return reject('接触到非操作表面', 'OBSTACLE_COLLISION')
+            if motion.contact_body is None:
+                distance = np.linalg.norm(d.contact[i].pos*1000-limits.surface_mm)
+                if not np.isfinite(distance) or distance > limits.radius_mm:
+                    return reject('首次接触偏离观测区域', 'OBSTACLE_COLLISION')
+                motion.contact_body = body
+            elif motion.contact_body != body:
+                return reject('接触到第二个物体', 'OBSTACLE_COLLISION')
+            mj.mj_contactForce(d.model, d, i, wrench)
+            force += abs(float(wrench[0]))
+        code = motion.touch.update(force, d.model.opt.timestep)
+        if code:
+            message = ('指垫反馈无效' if code == 'SENSOR_ERROR' else
+                       f'指垫法向力 {force:.2f} N 超过 {limits.force_limit_n:g} N，停止接触运动')
+            return reject(message, code)
 
     def _tick(self):
         d, motion = self._live, self._motion
@@ -464,7 +492,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         if error := self._contact_error(d, motion.allowed):
             return self._finish(error)
         if motion.touch is not None:
-            if error := motion.touch.sample(d, self._pads[motion.arm], self._targets):
+            if error := self._sample_contact(d, motion):
                 return self._finish(error)
         if motion.required_holds:
             lost = (any(not hold.valid(self._jaw_reading(d, hold.arm)) for hold in motion.required_holds)
@@ -502,8 +530,9 @@ class MuJoCoBimanualBackend(RobotBackend):
                                d.site(other+'_tcp').xpos):
                 return self._finish(error)
         if motion.touch is not None:
-            if error := motion.touch.outcome():
-                return self._finish(error)
+            if code := motion.touch.outcome():
+                message = '没有确认指垫接触' if code == 'CONTACT_MISSED' else '指垫仍未脱离'
+                return self._finish(reject(message, code))
         if motion.goal:
             arm = motion.arm
             p, r, translation = motion.goal

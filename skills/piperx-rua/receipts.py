@@ -102,6 +102,11 @@ def summarize(command, result):
         if step['stage'] == 'inspect':
             brief['scan_arm'] = step['arm']
             break
+    if command == 'execute-program':
+        contacts = [dict(index=i, arm=step['arm'], **step['contact'])
+                    for i, step in enumerate(steps or []) if step['stage'] == 'move_guarded' and step.get('contact')]
+        if contacts:
+            brief['contacts'] = contacts
     verification = result.get('verification') or {}
     if verification:
         brief.update(confirmed=verification.get('confirmed') is True, image=verification.get('head_path'))

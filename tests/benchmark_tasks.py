@@ -12,7 +12,7 @@ from PIL import Image
 from shared.schemas import CAMERAS
 from tests.benchmark import WINDOW, observe
 from tests.live import service
-from tests.test_contact_tasks import program
+from tests.test_guarded_motion import guarded_program
 from tests.test_task_state import relayout_pixels
 
 
@@ -39,7 +39,7 @@ def measure(http, scene, output):
             else:
                 # Deterministic load test, not a policy. Pixel-only button test: test_contact_tasks.py.
                 path = '/api/execute_program'
-                req = dict(actions=program(scene))
+                req = dict(actions=guarded_program(scene))
         req.update(frame_id=shot['frame_id'], finish='home')
         result = http.post(path, json=req, timeout=35).raise_for_status().json()
         elapsed = perf_counter() - clock[0]

@@ -8,6 +8,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from shared.feedback import GripperFeedback, Hold
+from shared.guarded_contact import ContactLimits, TouchGate
 from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProgramsRequest, Grip, GripperRequest, Linear,
                             EvaluateGraspRequest, EvaluateGraspsRequest, InspectGraspsRequest,
                             ProgramResult, SkillProgress, Spline, Waypoint)
@@ -15,7 +16,7 @@ from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
 from .kinematics import Kinematics, ObservedWorld
 from .task_finish import END_STAGES, expand, exit_paths
-from .contact_motion import TouchGate, stroke
+from .contact_motion import stroke
 from .safety import reject
 
 
@@ -38,7 +39,7 @@ class Stage:
     min_opening: float | None = None
     receive_from: str | None = None
     protect: bool = False
-    surface: tuple | None = None
+    contact: ContactLimits | None = None
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
@@ -79,12 +80,13 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         opening = expected = None
         start = d.qpos[joints].copy()
         pads = carrying or name == 'close'
+        contact = None
         surface = getattr(action, 'surface_xyz_mm', None)
         if surface is not None:
-            if name not in robot.contact_modes:
-                return None, i, reject('当前工位未授权这种接触运动', 'UNSUPPORTED')
+            if name not in robot.contact_capabilities:
+                return None, i, reject('驱动未授权该接触动作', 'UNSUPPORTED')
             if holds:
-                return None, i, reject('有负载时禁止推按', 'BUSY')
+                return None, i, reject('有负载时禁止空爪接触运动', 'BUSY')
         policy = robot.policy(arm, pads or surface is not None, protect)
         minimum = getattr(action, 'min_opening_mm', None)
         if protect and carrying and isinstance(action, Grip) and name != 'open':
@@ -130,7 +132,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             elif surface is not None:
                 world = getattr(robot, 'world', None) or ObservedWorld.from_views(views)
                 try:
-                    points, guard = stroke(d, arm, action, world)
+                    points, guard, contact = stroke(d, arm, action, world)
                 except perception.VisionError as exc:
                     return None, i, reject(str(exc), exc.code)
             elif arc:
@@ -169,7 +171,7 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
         prepared.append(Stage(arm, name, start, command, policy, expected, minimum,
-                              donor, protect, surface))
+                              donor, protect, contact))
         if evidence is not None:
             evidence.save(i, d, holds, program, duration, prepared[-1])
     return prepared, None, None
@@ -201,14 +203,14 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
             if robot.confirm_transfer(arm, partner) is not True:
                 return _failure(result, reject('释放前同物夹持证据失效，保持双臂夹持', 'GRASP_FAILED'),
                                 offset+i, phase='execution', stage=stage, arm=arm)
-        if stage in END_STAGES:
+        if stage in END_STAGES or item.contact is not None:
             jaws = [robot.read_jaw(a) for a in ('left', 'right')]
             if guarded or any(not j.valid or j.touching or j.bilateral is not False for j in jaws):
-                return _failure(result, reject('未确认双爪已释放，停止回位', 'RELEASE_FAILED'), offset+i,
+                return _failure(result, reject('未确认双爪已释放，停止空载运动', 'RELEASE_FAILED'), offset+i,
                                 phase='execution', stage=stage, arm=arm)
         policy = item.allowed
         if policy is None and item.protect:
-            policy = robot.live_policy(arm, arm in guarded or stage == 'close' or item.surface is not None,
+            policy = robot.live_policy(arm, arm in guarded or stage == 'close' or item.contact is not None,
                                        any(side != arm for side in guarded))
         if command is None:
             status = ActionResult() if _holding(robot, arm) else reject('未确认双指夹持', 'GRASP_FAILED')
@@ -243,13 +245,14 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
         elif np.max(abs(robot.joint_angles(arm)-start)) > .01:
             status = reject('实际关节与预检起点偏离，请重新观察', 'TRACKING_ERROR')
         else:
-            touch = TouchGate(item.surface) if item.surface is not None else None
+            touch = TouchGate(item.contact) if item.contact else None
             options = {'touch': touch} if touch else {}
             status = robot.submit_plan(command, arm, cancel, live, require_grasp=arm in guarded, allowed=policy,
                                        required_holds=required, **options)
             if touch:
                 timing['contact'] = dict(samples=touch.samples, peak_normal_n=round(touch.peak_n, 3),
-                                         released=not touch.touching)
+                                         released=touch.samples >= 2 and not touch.touching,
+                                         force_limit_n=touch.limits.force_limit_n)
         previous = perf_counter()
         result.steps.append(dict(**timing, code=status.code, elapsed_ms=round((previous-t)*1000, 2)))
         if not status.ok:
@@ -361,7 +364,7 @@ def _compare(robot, req, cancel, views, refresh, result):
             row['runtime_checks'] = [('transfer' if a.receive_from else 'grasp')
                                      if getattr(a, 'action', None) == 'close' else 'contact'
                                      for a in plan.actions if getattr(a, 'action', None) == 'close'
-                                     or a.type in ('push', 'press')]
+                                     or hasattr(a, 'surface_xyz_mm')]
         if req.repair_retreat and not verdict.ok:
             repair = search(plan, verdict, evidence, cancel, rehearse)
             if repair is not None:

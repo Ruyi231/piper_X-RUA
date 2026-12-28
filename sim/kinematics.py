@@ -100,7 +100,10 @@ class ObservedWorld:
                     # Exception is fixed in the *source* frame. Never mute the
                     # pads for new obstacles elsewhere along the carry path.
                     origin, axes, extent = contact
-                    inside &= (abs((xyz-origin) @ axes) > extent).any(axis=1)
+                    if axes is None:  # spherical pad-only exception around a measured return
+                        inside &= np.sum((xyz-origin)**2, axis=1) > extent**2
+                    else:
+                        inside &= (abs((xyz-origin) @ axes) > extent).any(axis=1)
                 if inside.any():
                     part = arm+'_'+parts[k]
                     return reject(f'{part} 与可见障碍物冲突', 'OBSTACLE_COLLISION',
@@ -116,7 +119,7 @@ class Kinematics:
         sample = source.sample_joints()
         self.model, self.allowed = robot_model()
         self.home = sample.home
-        self.contact_modes = getattr(source, 'contact_modes', ())
+        self.contact_capabilities = getattr(source, 'contact_capabilities', ())
         self.initial = mj.MjData(self.model)
         self.initial.qpos[:] = sample.positions
         mj.mj_fwdPosition(self.model, self.initial)

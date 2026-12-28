@@ -254,6 +254,18 @@ class Spline(Model):
     duration_s: Duration | None = None
 
 
+class GuardedMove(Model):
+    """A bounded translation and withdrawal, preserving the incoming TCP frame."""
+    type: Literal['move_guarded']
+    arm: Arm | None = None
+    surface_xyz_mm: Coordinates
+    target_xyz_mm: Coordinates
+    retract_mm: float = Field(strict=True, ge=2, le=200)
+    force_limit_n: float = Field(strict=True, ge=.5, le=12)
+    contact_radius_mm: float = Field(default=24., strict=True, ge=5, le=47)
+    max_speed_mps: float = Field(default=.045, strict=True, ge=.005, le=.08)
+
+
 class ContactStroke(Model):
     type: Literal['push', 'press']
     arm: Arm | None = None
@@ -289,7 +301,7 @@ class ProgramPlan(Model):
     # default once, before submission, for both comparison and execution.
     finish: Finish = 'hold'
     arm: Arm | None = None
-    actions: list[Annotated[ProgramArc | ProgramLine | ProgramPose | Spline | ContactStroke | ProgramGrip | ProgramGuard,
+    actions: list[Annotated[ProgramArc | ProgramLine | ProgramPose | Spline | GuardedMove | ContactStroke | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)
 
     @model_validator(mode='after')

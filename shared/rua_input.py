@@ -17,7 +17,7 @@ REQUESTS = {
     'evaluate-grasps': schemas.EvaluateGraspsRequest, 'inspect-grasps': schemas.InspectGraspsRequest,
 }
 AXES = {'surface_xyz_mm': 'XYZ', 'target_xyz_mm': 'XYZ', 'xyz_mm': 'XYZ', 'target_rpy_deg': 'RPY', 'rpy_deg': 'RPY'}
-SCALARS = {'clearance_mm', 'duration_s', 'max_speed_mps', 'opening_mm', 'expected_width_mm', 'min_opening_mm'}
+SCALARS = {'retract_mm', 'force_limit_n', 'contact_radius_mm', 'clearance_mm', 'duration_s', 'max_speed_mps', 'opening_mm', 'expected_width_mm', 'min_opening_mm'}
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
 
 

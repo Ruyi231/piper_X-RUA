@@ -18,6 +18,7 @@ class _Rollout(MuJoCoBimanualBackend):
     def __init__(self, source, initial):
         self.model, self.scene = initial.model, source.scene
         self._allowed, self._targets, self._pads = source._allowed, source._targets, source._pads
+        self._payloads, self.contact_capabilities = source._payloads, source.contact_capabilities
         self._live, self._lock, self._motion = copy(initial), Lock(), None
 
     @property
