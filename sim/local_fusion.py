@@ -7,18 +7,24 @@ from scipy import ndimage
 from .perception import MAX_HEIGHT, MAX_SPAN, Segment, VisionError, _support
 
 
+class _AmbiguousInstance(VisionError):
+    """Views agree about surfaces, not about which instance owns them."""
+
+
 @dataclass
 class Fusion:
     points: np.ndarray
-    segment: Segment
+    segment: Segment | None
     view_counts: list[int]
     target_counts: list[int]
     voxel_mm: float
     wrist_points: np.ndarray
+    patch: np.ndarray | None = None
 
 
 # Leave room to detect an oversized component even for a click at its edge.
 _EXTENT = MAX_SPAN + 10.
+PATCH_RADIUS_MM = 25.
 
 
 def _samples(depth, camera, anchor):
@@ -122,7 +128,7 @@ def _component(points, anchor, support, prior, conflicts, voxel_mm):
             return np.count_nonzero(labels[tuple(bins[inside].T)] == label)
 
         if not overlap(prior.points) or overlap(prior.obstacles):
-            raise VisionError('融合目标与初始分割或障碍物冲突', 'SEGMENTATION_FAILED')
+            raise _AmbiguousInstance('融合目标与初始分割或障碍物冲突', 'SEGMENTATION_FAILED')
     return target
 
 
@@ -140,7 +146,7 @@ def _rim(obstacles, anchor, support):
     return rim
 
 
-def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5) -> Fusion:
+def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5, allow_patch=False) -> Fusion:
     """Fuse head, side and optional wrist views in world mm, in input order.
 
     Each pair contains optical depth (m) and K/T_world_cam, optionally with
@@ -179,12 +185,25 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5) -> Fusion:
     support = segment.support_mm if segment is not None else _support(points[~conflicts], anchor, 0.)
     if anchor[2] <= support+3:
         raise VisionError('锚点落在支撑面上', 'SEGMENTATION_FAILED')
-    target = _component(points, anchor, support, segment, conflicts, voxel_mm)
-    obstacles = points[~target & ~conflicts & (points[:, 2] > support+3)]
-    rim = segment.rim_mm if segment is not None else _rim(obstacles, anchor, support)
-    mask = np.zeros_like(head_pixels)
-    mask[head_pixels] = target[by_view[0]]
-    refined = Segment(points[target], mask, support, rim, obstacles)
+    patch = None
+    try:
+        target = _component(points, anchor, support, segment, conflicts, voxel_mm)
+    except _AmbiguousInstance:
+        if not allow_patch:
+            raise
+        # Analysis only: do not assign these measurements to an object, infer
+        # a support plane, remove walls or turn them into an automatic grasp.
+        target = (~conflicts & (points[:, 2] > support+3) &
+                  (np.linalg.norm(points-anchor, axis=1) <= PATCH_RADIUS_MM))
+        if target.sum() < 25:
+            raise VisionError('锚点可见表面不足', 'INSUFFICIENT_POINTS')
+        patch, refined = points[target], None
+    else:
+        obstacles = points[~target & ~conflicts & (points[:, 2] > support+3)]
+        rim = segment.rim_mm if segment is not None else _rim(obstacles, anchor, support)
+        mask = np.zeros_like(head_pixels)
+        mask[head_pixels] = target[by_view[0]]
+        refined = Segment(points[target], mask, support, rim, obstacles)
     view_counts = [len(i)-int(np.count_nonzero(conflicts[i])) for i in by_view]
     target_counts = [int(np.count_nonzero(target[i])) for i in by_view]
     # Preserve local obstacles, not just target points, for later clearance tests.
@@ -192,4 +211,4 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5) -> Fusion:
     for indices in by_view[2:]:
         wrist[indices] = True
     return Fusion(points[~conflicts], refined, view_counts, target_counts, float(voxel_mm),
-                  points[wrist & ~conflicts])
+                  points[wrist & ~conflicts], patch)

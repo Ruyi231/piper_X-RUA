@@ -41,7 +41,7 @@ def _analysis_summary(result, brief):
     brief['inspection'] = {k: inspection[k] for k in ('mode', 'reason', 'arm', 'frame_id') if k in inspection}
     geometry = result.get('geometry')
     if geometry:
-        fields = ('count', 'anchor_mm', 'support_mm', 'rim_mm', 'min_mm', 'max_mm', 'span_mm',
+        fields = ('scope', 'instance_confirmed', 'reason', 'radius_mm', 'count', 'anchor_mm', 'support_mm', 'rim_mm', 'min_mm', 'max_mm', 'span_mm',
                   'median_mm', 'height_mm', 'low_evidence')
         brief['geometry'] = {k: geometry[k] for k in fields if k in geometry}
         section = ('z_range_mm', 'count', 'span_mm', 'median_mm')

@@ -106,8 +106,9 @@ def test_contradictory_target_is_not_averaged_or_replaced(delta):
     head = overhead()
     second = overhead()
     second[0][80:121, 80:121] += delta
-    with pytest.raises(VisionError, match='矛盾'):
-        fuse([head, second], [0, 0, 40], segment(point_cloud(*head), (100, 100)))
+    for allow in (True, False):
+        with pytest.raises(VisionError, match='矛盾'):
+            fuse([head, second], [0, 0, 40], segment(point_cloud(*head), (100, 100)), allow_patch=allow)
 
 
 def test_refuse_unsupported_anchor_and_merged_geometry():
@@ -144,6 +145,15 @@ def test_wrist_bridge_to_known_obstacle_is_ambiguous():
     wrist[95:105, 65:80] = .46
     with pytest.raises(VisionError, match='障碍物'):
         fuse([head, (wrist, head[1])], [0, 0, 40], prior)
+    from sim.region_profile import summarize_patch
+    anchor = np.array([0., 0., 40.])
+    out = fuse([head, head, (wrist, head[1])], anchor, prior, allow_patch=True)
+    assert out.segment is None and len(out.patch) >= 25
+    assert np.linalg.norm(out.patch-anchor, axis=1).max() <= 25
+    assert np.linalg.norm(out.wrist_points-anchor, axis=1).max() > 25  # keep obstacles
+    geometry = summarize_patch(out.patch, anchor)
+    assert geometry['scope'] == 'visible_patch' and geometry['low_evidence']
+    assert not geometry['instance_confirmed'] and 'height_mm' not in geometry
 
 
 def test_coarser_voxels_do_not_split_continuous_face():

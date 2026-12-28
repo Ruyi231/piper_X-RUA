@@ -128,3 +128,32 @@ def test_active_analysis_refuses_payload_and_drops_interrupted_evidence(monkeypa
         assert robot.skill_views(fid, program=True) is None
     finally:
         robot.close()
+
+
+def test_ambiguous_segmentation_preserves_patch_not_grasp(monkeypatch):
+    from dataclasses import replace
+    from sim import perception
+    robot = OfflineRobot()
+    try:
+        mj.mj_step(robot.model, robot._live, nstep=250)
+        _, meta = robot.capture_observation(('head_overview', 'table_side'))
+        fid = meta['frame_id']
+        segment = perception.segment
+
+        def ambiguous(*args, **kwargs):
+            # Simulate conflicting instance labels, NOT incompatible measured depths.
+            original = segment(*args, **kwargs)
+            return replace(original, obstacles=np.vstack([original.obstacles, original.points]))
+
+        monkeypatch.setattr(perception, 'segment', ambiguous)
+        result = analyze(robot, fid, (253, 255), arm='left', scan='always')
+        assert result.ok and result.grasp is None, result
+        assert result.geometry['scope'] == 'visible_patch' and result.geometry['low_evidence']
+        assert not result.geometry['instance_confirmed'] and not result.geometry['bands']
+        assert all(v['patch_points'] >= 20 for v in result.inspection['views'][2:])
+        assert [s['stage'] for s in result.steps] == ['inspect', 'inspect', 'scan_return']
+        new = result.inspection['frame_id']
+        assert new != fid and robot.skill_views(fid, program=True) is None
+        assert 'wrist_points_mm' in robot.skill_views(new, program=True)[0][1]
+    finally:
+        robot.close()

@@ -56,6 +56,15 @@ def _section_width(points):
     return float(np.ptp(np.percentile(centered @ axes[:, 0], [5, 95])))
 
 
+def summarize_patch(points, anchor):
+    """Metric samples near a click; spans are not object or grasp dimensions."""
+    from .local_fusion import PATCH_RADIUS_MM
+    samples, _ = _samples(points)
+    return dict(scope='visible_patch', instance_confirmed=False, reason='ambiguous_instance',
+                radius_mm=PATCH_RADIUS_MM, anchor_mm=anchor.tolist(), **_stats(points),
+                points_mm=samples, low_evidence=True, bands=[])
+
+
 def summarize(segment: Segment, anchor: np.ndarray) -> dict:
     """Describe finite returns. Bands are (lower, upper] relative to the support.
 

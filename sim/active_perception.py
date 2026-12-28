@@ -92,7 +92,7 @@ def assess(req, views):
 
 def analyze_region(robot, req, views, refresh, capture, cancel, result):
     """Return surface evidence, never choose a grasp, destination or handover."""
-    from .region_profile import summarize
+    from .region_profile import summarize, summarize_patch
     if cancel.is_set():
         raise InterruptedError
     if any('arm_depth_m' not in params for _, params in views[:2]):
@@ -108,12 +108,13 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
         if not capture or not refresh:
             raise VisionError('缺少观察回调', 'SENSOR_ERROR')
         live = robot.motion_token()
-        fused = inspect(robot, live, req, survey, views, refresh, capture, cancel, result)
+        fused = inspect(robot, live, req, survey, views, refresh, capture, cancel, result, allow_patch=True)
         if fused is None:
             return result
         if min(fused.target_counts[2:]) < 20:
             raise VisionError('腕部双视点证据不足', 'INSUFFICIENT_POINTS')
-        geometry = summarize(fused.segment, survey.anchor)
+        geometry = (summarize_patch(fused.patch, survey.anchor) if fused.patch is not None
+                    else summarize(fused.segment, survey.anchor))
         frame_guard.validate_program(refresh())
     elif geometry is None:
         raise VisionError('固定视角无法分离目标', 'INSUFFICIENT_POINTS')
@@ -257,17 +258,21 @@ def inspect_candidates(robot, req, views, refresh, capture, cancel, result):
     return np.vstack(points)
 
 
-def inspect(robot, live, req, survey, views, refresh, capture, cancel, result):
+def inspect(robot, live, req, survey, views, refresh, capture, cancel, result, *, allow_patch=False):
     from .local_fusion import fuse
     samples = _round_trip(robot, live, req, survey, views, refresh, capture, cancel, result)
     if samples is None:
         return None
     report = result.inspection
-    fused = fuse(samples, survey.anchor, survey.segment)
-    report.update(voxel_mm=fused.voxel_mm, local_voxels=len(fused.points),
-                  target_voxels=len(fused.segment.points))
+    fused = fuse(samples, survey.anchor, survey.segment, allow_patch=allow_patch)
+    report.update(voxel_mm=fused.voxel_mm, local_voxels=len(fused.points))
+    if fused.patch is None:
+        report['target_voxels'] = len(fused.segment.points)
+    else:
+        report['patch_voxels'] = len(fused.patch)
     for view, count, votes in zip(report['views'], fused.view_counts, fused.target_counts):
-        view.update(points=int(count), target_points=int(votes))
+        view['points'] = int(count)
+        view['target_points' if fused.patch is None else 'patch_points'] = int(votes)
     if not any(n >= 20 for n in fused.target_counts[2:]):
         raise VisionError('腕部视角缺少有效目标证据', 'SEGMENTATION_FAILED')
     return fused
