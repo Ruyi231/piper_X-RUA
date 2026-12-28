@@ -20,6 +20,7 @@ def request(argv=None):
                                                  'evaluations', 'obstruction', 'collision', 'preview', 'issues', 'all'),
                              default='all')
     commands.add_parser('state')
+    commands.add_parser('scenes')
     commands.add_parser('look', help='idle check + head grid and side image, one request')
     commands.add_parser('estop')
     commands.add_parser('reset').add_argument('--scene')
@@ -173,7 +174,7 @@ def request(argv=None):
              'pixel2world': 'pixel_to_3d'}.get(cmd, cmd)
     if cmd == 'observe':
         route += '?overlay_grid=' + str(args.pop('grid')).lower()
-    method = 'GET' if cmd in ('observe', 'state', 'look') else 'POST'
+    method = 'GET' if cmd in ('observe', 'state', 'look', 'scenes') else 'POST'
     body = json.dumps(args, allow_nan=False) if method == 'POST' else None
 
     def dispatch():
@@ -232,7 +233,7 @@ def send(method, route, body=None, *, timeout):
         # simulator-only object poses, completion flags or collision contacts.
         for payload in (result, result.get('state')):
             if isinstance(payload, dict):
-                for key in ('objects', 'object_mm', 'task_success', 'in_box'):
+                for key in ('objects', 'object_mm', 'task_success', 'task_progress', 'in_box'):
                     payload.pop(key, None)
         return result
     finally:

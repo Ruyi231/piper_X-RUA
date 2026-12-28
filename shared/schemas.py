@@ -6,7 +6,8 @@ from typing import Annotated, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 Arm = Literal["left", "right"]
-Scene = Literal["single_pick_place", "bimanual_handover", "gso_semantic_sorting", "gso_bimanual_handover"]
+Scene = Literal["single_pick_place", "bimanual_handover", "gso_semantic_sorting", "gso_bimanual_handover",
+                "gso_relayout", "push_target", "rail_slider", "button_sequence"]
 Camera = Literal["head_overview", "table_side", "left_wrist", "right_wrist"]
 CAMERAS = get_args(Camera)
 Mode = Literal["manual", "skydive"]
@@ -367,6 +368,7 @@ class RobotState(Model):
     objects: list[TaskObject] = Field(default_factory=list)
     in_box: bool = False
     task_success: bool = False
+    task_progress: float = Field(default=0., ge=0., le=1.)
     camera_views: dict[Literal["head_overview", "table_side"], CameraView] = Field(default_factory=dict)
 
 

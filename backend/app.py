@@ -368,6 +368,11 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
                 failed_index=None, steps=[], detail=detail))
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    @api.get("/api/scenes")
+    async def scenes():
+        from shared.scenes import SCENES
+        return SCENES
+
     @api.get("/api/state")
     async def state() -> State:
         return api.state.control.state()
