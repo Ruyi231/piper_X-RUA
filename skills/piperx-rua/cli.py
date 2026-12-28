@@ -80,6 +80,7 @@ def request(argv=None):
         program = commands.add_parser(name)
         program.add_argument('--arm', choices=['left', 'right'], help='default when not specified per action')
         program.add_argument('--frame-id', required=True)
+        program.add_argument('--finish', choices=['home', 'standby', 'retreat', 'hold'])
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     compare = commands.add_parser('compare-programs', help='offline geometry checks; check each evaluation')
     compare.add_argument('--preflight', choices=['geometry', 'physics'], help='physics is a simulation-only diagnostic')
@@ -112,7 +113,9 @@ def request(argv=None):
             skill.add_argument('--destination', dest='destination_uv', type=int, nargs=2,
                                required=name == 'tidy-item')
             skill.add_argument('--clearance', dest='clearance_mm', type=float, default=80)
-            skill.add_argument('--no-home', dest='return_home', action='store_false')
+            end = skill.add_mutually_exclusive_group()
+            end.add_argument('--no-home', dest='return_home', action='store_false', default=None)
+            end.add_argument('--finish', choices=['home', 'standby', 'retreat', 'hold'])
             skill.add_argument('--allow-reorient', dest='keep_upright', action='store_false')
     for name in ('tidy-item', 'execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):

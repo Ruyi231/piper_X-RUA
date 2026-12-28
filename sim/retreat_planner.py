@@ -98,7 +98,7 @@ def search(plan, failure, evidence, cancel, rehearse):
             continue
         actions = plan.actions.copy()
         actions[index] = replacement
-        verdict, trial = rehearse(ProgramPlan(arm=plan.arm, actions=actions))
+        verdict, trial = rehearse(ProgramPlan(arm=plan.arm, actions=actions, finish=plan.finish))
         report['attempts'] += 1
         if verdict.ok:
             report.pop('failed_index', None)

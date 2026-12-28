@@ -65,6 +65,25 @@ def _issue(error):
     return issue
 
 
+def _task_end(program):
+    """Only a complete released task implies home, never a partial action list."""
+    if 'finish' in program:
+        return
+    active = set()
+    completed = False
+    for a in program['actions']:
+        arm = a.get('arm') or program.get('arm')
+        if a['type'] in ('return_home', 'standby', 'retreat'):
+            return  # explicit routing, no implicit suffix
+        if a.get('action') == 'close':
+            active.add(arm)
+        elif a.get('action') == 'open' and arm in active:
+            active.remove(arm)
+            completed = True
+    if completed and not active:
+        program['finish'] = 'home'
+
+
 def prepare(command, args):
     """Normalize the wire body in place and validate it as a whole before dispatch."""
     field = next((k for k in ('programs', 'actions', 'candidates', 'waypoints') if k in args), None)
@@ -74,6 +93,11 @@ def prepare(command, args):
             args[field] = json.loads(sys.stdin.read() if raw == '-' else raw,
                                      object_pairs_hook=_object, parse_float=_number)
         REQUESTS[command].model_validate(args)
+        if command in ('execute-program', 'preview'):
+            _task_end(args)
+        elif command == 'compare-programs':
+            for program in args['programs']:
+                _task_end(program)
         return None
     except ValidationError as exc:
         issues = [_issue(e) for e in exc.errors(include_url=False)]

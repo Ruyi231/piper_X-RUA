@@ -11,6 +11,7 @@ from . import active_perception, frame_guard, grasp_planner, legacy_targets, per
 from .ik_solver import ArmIK, arm_slice, pose
 from .safety import reject
 from .kinematics import Kinematics
+from .task_finish import standby_candidates
 from .motion_program import Approach, Stage, _execute, _failure, _holding, _prepare
 
 
@@ -47,10 +48,8 @@ def _actions(req, grasp, drop):
         steps.extend([Arc(type='move_arc', target_xyz_mm=end, target_rpy_deg=rpy,
                           clearance_mm=clearance), Guard(type='assert_grasp'),
                       Grip(type='gripper', action='open')])
-        if req.return_home:
-            steps.append(Guard(type='return_home'))
-        else:
-            steps.append(Linear(type='move_linear', target_xyz_mm=end+[0, 0, 90]))
+        if req.end_policy != 'hold':
+            steps.append(Guard(type='return_home' if req.end_policy == 'home' else req.end_policy))
     return steps
 
 
@@ -136,11 +135,13 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect
             if req.arm != 'auto' or error.code != 'SELF_COLLISION' or partner[2] < .14:
                 continue
             if parked is None:
-                d = copy(initial)
-                # A clearance pose for the robot, independent of object locations.
-                side = 1 if other == 'left' else -1
-                parked, obstacle = _reposition(robot, d, other, [115., side*250., 190.],
-                                                rot.as_euler('xyz', degrees=True), 'park', cancel, protect)
+                obstacle = reject('没有可行待机位', 'WORKSPACE_LIMIT')
+                for xyz in standby_candidates(initial, other, robot.world):
+                    d = copy(initial)
+                    parked, obstacle = _reposition(robot, d, other, xyz,
+                                                   rot.as_euler('xyz', degrees=True), 'park', cancel, protect)
+                    if parked:
+                        break
                 if obstacle:
                     failure, failed = obstacle, 0
                     failed_arm, failed_stage = other, 'park'
@@ -151,7 +152,7 @@ def _tidy_plan(robot, initial, req, candidates, drop, cancel, *, result, protect
                 failed_arm, failed_stage = arm, getattr(actions[idx], 'action', actions[idx].type)
                 continue
             stages.insert(0, parked)
-            if req.return_home:
+            if req.end_policy == 'home':
                 final = copy(d)
                 joints = arm_slice(final.model, arm)
                 final.qpos[joints] = stages[-1].command.controls[-1]

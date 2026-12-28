@@ -13,7 +13,8 @@ from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProg
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
-from .kinematics import Kinematics
+from .kinematics import Kinematics, ObservedWorld
+from .task_finish import END_STAGES, expand, exit_paths
 from .safety import reject
 
 
@@ -66,6 +67,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         donor = getattr(action, 'receive_from', None)
         if donor and (donor not in holds or carrying):
             return None, i, reject('接手要求交出臂仍夹持且接收臂为空', 'GRASP_FAILED')
+        if name in END_STAGES and holds:
+            return None, i, reject('有负载时不能执行任务回位', 'BUSY')
         if len(holds) == 2 and name not in ('open', 'assert_grasp'):
             return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
         if evidence and name == 'move_linear':
@@ -108,16 +111,15 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 return None, i, reject('此阶段没有预期夹持', 'GRASP_FAILED')
             command = None
         else:
-            if action.type == 'return_home':
-                ref = copy(initial)
-                ref.qpos[joints] = home[joints]
-                mj.mj_fwdPosition(m, ref)
-                xyz, r = pose(ref, arm)
-                action = Arc(type='move_arc', target_xyz_mm=xyz*1000,
-                             target_rpy_deg=r.as_euler('xyz', degrees=True), clearance_mm=35)
             leg = action.pre if isinstance(action, Approach) else action
             arc = isinstance(leg, Arc)
-            if arc:
+            if name in END_STAGES:
+                world = getattr(robot, 'world', None)
+                if name == 'standby' and world is None:
+                    world = ObservedWorld.from_views(views)
+                routes = exit_paths(d, arm, name, home, world)
+                arc = True
+            elif arc:
                 points = trajectory_planner.arc_waypoints(pose(d, arm)[0], leg.target_xyz_mm,
                                                           leg.target_rpy_deg, leg.clearance_mm)
             elif isinstance(leg, Spline):
@@ -127,11 +129,21 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if isinstance(action, Approach):
                 opening = action.opening_mm
                 points.append(Waypoint(xyz_mm=action.target.target_xyz_mm, rpy_deg=action.target.target_rpy_deg))
+            if name not in END_STAGES:
+                routes = (points,)
             fk_policy = robot.path_policy(arm, policy)
-            command = trajectory_planner.plan(
-                d, arm, points, home, fk_policy, cancel,
-                arc=arc, opening_mm=opening, cruise=tidy or protect, guard=guard,
-                duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
+            command = None
+            for route in routes:
+                # A rejected candidate must not become the next attempt's start.
+                work = copy(d) if name in END_STAGES else d
+                command = trajectory_planner.plan(
+                    work, arm, route, home, fk_policy, cancel,
+                    arc=arc, opening_mm=opening, cruise=tidy or protect, guard=guard,
+                    duration_s=getattr(leg, 'duration_s', None), max_speed_mps=getattr(leg, 'max_speed_mps', .25))
+                if command.report.ok:
+                    break
+            if command is None:
+                return None, i, reject('无可用待机位置', 'WORKSPACE_LIMIT')
             if not command.report.ok:
                 return None, i, command.report
             duration += command.report.duration_s
@@ -175,6 +187,11 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None):
             if robot.confirm_transfer(arm, partner) is not True:
                 return _failure(result, reject('释放前同物夹持证据失效，保持双臂夹持', 'GRASP_FAILED'),
                                 offset+i, phase='execution', stage=stage, arm=arm)
+        if stage in END_STAGES:
+            jaws = [robot.read_jaw(a) for a in ('left', 'right')]
+            if guarded or any(not j.valid or j.touching or j.bilateral is not False for j in jaws):
+                return _failure(result, reject('未确认双爪已释放，停止回位', 'RELEASE_FAILED'), offset+i,
+                                phase='execution', stage=stage, arm=arm)
         policy = item.allowed
         if policy is None and item.protect:
             policy = robot.live_policy(arm, arm in guarded or stage == 'close', any(side != arm for side in guarded))
@@ -258,6 +275,7 @@ def _preview(initial, prepared, cancel):
 
 
 def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
+    plan = expand(plan)
     arms = [a.arm or plan.arm for a in plan.actions]
     result.selected_arm = arms[0] if len(set(arms)) == 1 else None
     if result.preflight == 'physics':
@@ -291,7 +309,7 @@ def _compare(robot, req, cancel, views, refresh, result):
             raise InterruptedError
         robot.skill_progress = SkillProgress(arm=plan.actions[0].arm or plan.arm, stage='planning',
                                              index=index, count=len(req.programs))
-        key = program_key(plan)
+        key = program_key(expand(plan))
         if key in seen:
             first = seen[key]
             rows.append(dict(rows[first], index=index, duplicate_of=first))
@@ -311,7 +329,7 @@ def _compare(robot, req, cancel, views, refresh, result):
 
         def rehearse(candidate):
             verdict = ProgramResult(preflight=req.preflight)
-            prefix = tuple((candidate.pickup_arm, part) for part in program_key(candidate))
+            prefix = tuple((candidate.pickup_arm, part) for part in program_key(expand(candidate)))
             evidence = diagnostic.evidence(prefix) if physics else GeometryEvidence(cache, prefix)
             _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence)
             return verdict, evidence

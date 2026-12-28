@@ -98,13 +98,27 @@ Pixel = tuple[Annotated[int, Field(strict=True, ge=0, lt=640)],
               Annotated[int, Field(strict=True, ge=0, lt=480)]]
 
 
+Finish = Literal['home', 'standby', 'retreat', 'hold']
+
+
 class GraspOptions(Model):
     arm: Arm
     grasp_part: Literal['auto', 'body', 'handle'] = 'auto'
     strategy: Literal['auto', 'top', 'tilted', 'side'] = 'auto'
     clearance_mm: float = Field(default=80., strict=True, ge=40, le=180)
     return_home: StrictBool = True
+    finish: Finish | None = None
     keep_upright: StrictBool = True
+
+    @property
+    def end_policy(self):
+        return self.finish or ('home' if self.return_home else 'retreat')
+
+    @model_validator(mode='after')
+    def consistent_end(self):
+        if not self.return_home and self.finish not in (None, 'retreat'):
+            raise ValueError('Conflicting return_home and finish options')
+        return self
 
 
 class GraspRequest(GraspOptions):
@@ -151,7 +165,7 @@ class Grip(Model):
 
 
 class Guard(Model):
-    type: Literal['assert_grasp', 'return_home']
+    type: Literal['assert_grasp', 'return_home', 'standby', 'retreat']
 
 
 class SequenceRequest(Model):
@@ -257,6 +271,9 @@ class ProgramGuard(Guard):
 
 
 class ProgramPlan(Model):
+    # A raw action list grants no implicit motion. The task client resolves its
+    # default once, before submission, for both comparison and execution.
+    finish: Finish = 'hold'
     arm: Arm | None = None
     actions: list[Annotated[ProgramArc | ProgramLine | Spline | ProgramGrip | ProgramGuard,
                             Field(discriminator='type')]] = Field(min_length=1, max_length=24)

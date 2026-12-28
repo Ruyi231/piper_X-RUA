@@ -40,8 +40,10 @@ def recover_comparison(receipt_id, frame_id, programs, *, repair_retreat=False):
     return _batch('recover-comparison', frame_id, programs, repair_retreat, receipt_id)
 
 
-def preview(frame_id, actions, *, arm=None):
+def preview(frame_id, actions, *, arm=None, finish=None):
     options = [] if arm is None else ['--arm', arm]
+    if finish is not None:
+        options.extend(['--finish', finish])
     return call('preview', '--brief', '--frame-id', frame_id, '--actions', actions, *options)
 
 

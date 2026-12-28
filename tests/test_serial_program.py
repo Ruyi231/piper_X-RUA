@@ -63,6 +63,7 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
                line(right, -224, 95), grip(right, 'open'), line(right, -224, 160)]
     with service(tmp_path/'episodes') as (http, _):
         cli(http, 'reset', '--scene', 'bimanual_handover')
+        initial = cli(http, 'state')
         frame = cli(http, 'look')['frame_id']
         # Match Windows PowerShell 5.1's untyped positional arguments.
         for action in actions:
@@ -71,10 +72,15 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
                     action[key] = [str(x) if x < 0 else x for x in action[key]]
         args = ['--frame-id', frame, '--actions', json.dumps(actions)]
         preview = cli(http, 'preview', *args)
-        assert preview['ok'] and not preview['steps'] and len(preview['preview']) == len(actions)
+        assert preview['ok'] and not preview['steps'] and len(preview['preview']) == len(actions)+2
+        assert [step['stage'] for step in preview['preview'][-2:]] == ['return_home']*2
         result = cli(http, 'execute-program', *args)
         assert result['ok'] and result['selected_arm'] is None
-        assert [s['arm'] for s in result['steps']] == [a['arm'] for a in actions]
+        assert [s['arm'] for s in result['steps']] == [a['arm'] for a in actions]+[right, left]
+        assert [s['stage'] for s in result['steps'][-2:]] == ['return_home']*2
+        final = cli(http, 'state')
+        for arm in (left, right):
+            np.testing.assert_allclose(final[arm]['xyz_mm'], initial[arm]['xyz_mm'], atol=1.)
         assert result['steps'][9]['same_load'] is True and result['steps'][10]['stage'] == 'open'
         assert http.get('/api/state').json()['objects'][0]['released_in_box']
 
