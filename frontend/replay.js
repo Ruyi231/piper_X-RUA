@@ -102,7 +102,7 @@ function mediaSlot(load, paint, clear) {
       pump();
     }
   }
-  return (index, jump = false) => {
+  const request = (index, jump = false) => {
     if (index === target && !(jump && (failed || index < 0))) return;
     target = index;
     if (jump || index < 0) {
@@ -113,6 +113,14 @@ function mediaSlot(load, paint, clear) {
     }
     pump();
   };
+  // The offline movie exporter waits for the exact requested frame. Never
+  // take a screenshot of an old image just because disk decoding was slow.
+  request.ready = () => {
+    if (active || target !== last) return false;
+    if (failed) throw new Error('录制帧或点云读取失败');
+    return true;
+  };
+  return request;
 }
 
 const cameras = [

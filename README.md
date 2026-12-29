@@ -41,6 +41,7 @@ cd D:\agent_space\skydive-piperx-sim
 
 - **不启动仿真也能看**：在 Edge 中直接打开 [frontend/replay.html](frontend/replay.html)，点「选择录像文件夹」，选 `logs/recordings` 或其中一条的目录。只读本地文件，不向网络上传。选择复制的录像时要带上 `.idx`、`.avi`、JSON 和原图；目录中没有 `summary.json` 的未封口记录不会显示。
 - 点各路 **AVI** 或点云 **PLY** 下载。默认目录 `logs/recordings/<id>/`，保留整个目录才能交互回放。单个 AVI 用平均帧率，精确时间以回放页和 `manifest.json` 为准。使用默认启动器时，访问 `http://127.0.0.1:8000/replay.html`。
+- **合成一个视频**：执行 `. .\env.ps1` 后用 `& .\.venv\Scripts\python.exe -B -m scripts.export_replay .\logs\recordings\<id>`（将 `<id>` 换成一条录制目录名）。使用项目开发依赖 Playwright 和本机 Edge，无需服务或联网。按原时间戳逐帧等待画面、点云与曲线绘制，输出 `logs/exports/` 下 1280×720 的无声 MJPEG AVI（默认 12 fps）。可选 `--start 3 --end 16 --fps 10` 按秒截取。单文件上限 768 MiB，不覆盖同名文件。建议停止仿真后离线导出，避免占用实时渲染资源。
 - 记录的是**服务收到的请求和传感器信号**，不含模型思维链、未提交的备选路线、仿真物体真值或可再次执行的帧令牌。点云在已有测深时采样，不是每个视频帧都有新点云。间隔只表示未收到请求，不能据此判断模型在思考还是等待工具。
 - 默认关闭，单次最多约 15 分钟、768 MiB 媒体或 2048 个请求，磁盘预留 1 GiB。写入跟不上时显示丢弃数；正常关服会封口。不自动清理旧记录，不纳入 Git。分享前检查画面与请求参数。参见 [API 契约](contracts/api_contract.md)。
 

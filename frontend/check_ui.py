@@ -1,10 +1,11 @@
 r"""After env.ps1: .\.venv\Scripts\python.exe -B -X utf8 -m frontend.check_ui [--preview]"""
-import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 
 from playwright.sync_api import sync_playwright
+
+from frontend.browser import launch_browser
 
 from shared.scenes import SCENES
 from tests.live import service
@@ -47,13 +48,6 @@ def layouts(page, name='classic'):
         assert not errors, (width, height, errors)
         if (width, height) in SIZES or width == 600:
             preview(page, f'{name}-{width}x{height}')
-
-
-def launch_browser(pw):
-    executable = os.getenv('PIPERX_UI_BROWSER')
-    return pw.chromium.launch(executable_path=executable, channel=None if executable else 'msedge',
-                              headless=True, args=['--disable-background-networking', '--disable-crash-reporter',
-                                                   '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
 
 
 def isolated_page(browser, client):
