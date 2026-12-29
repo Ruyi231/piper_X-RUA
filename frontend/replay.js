@@ -401,7 +401,7 @@ function showLinks(event) {
   }
   if (links.childElementCount) detail.append(links);
 }
-let inspection, showOptics = true, shownCloud;
+let inspection, showOptics = true, shownCloud, loadCheck, localFit = false;
 function jumpCloud(frame) {
   play(false);
   if (!layers.cloud) $('#layers [data-layer=cloud]').click();
@@ -412,10 +412,28 @@ function markExposure() {
   for (const button of document.querySelectorAll('#viewpoints [data-cloud], .viewStats [data-cloud]')) {
     button.classList.toggle('active', Number(button.dataset.cloud) === shownCloud);
   }
+  const fit = $('#loadFit');
+  if (fit) {
+    const active = stamp(shownCloud) && loadCheck?.frame?.index === shownCloud;
+    fit.disabled = !active;
+    if (!active) localFit = false;
+    fit.setAttribute('aria-pressed',String(localFit));
+    $('.loadLegend').hidden = !active;
+  }
 }
 function showViewpoints() {
   const row = $('#viewpoints');
   row.replaceChildren();
+  if (loadCheck) {
+    row.hidden = !loadCheck.frame && !loadCheck.raw;
+    if (!row.hidden) loadControls(row, loadCheck, jumpCloud, enabled => {
+      localFit = enabled;
+      markExposure();
+      fitData();
+      resetView();
+    });
+    return;
+  }
   row.hidden = !inspection?.wrists.length;
   if (row.hidden) return;
   const toggle = el('button','实拍机位');
@@ -506,6 +524,7 @@ function showDetail(event) {
   if (failure) detail.append(el('p', '失败阶段：' + failure, 'bad'));
   if (event.message && event.message !== 'OK') detail.append(el('p', event.message));
   if (inspection) detail.append(inspectionDetail(inspection, jumpCloud));
+  if (loadCheck) detail.append(loadDetail(loadCheck));
   const hit = eventHit(event);
   if (hit) detail.append(el('p', collisionText(hit), 'bad'));
   for (const group of candidates.values()) candidateDetail(group);
@@ -565,7 +584,9 @@ function selectEvent(index) {
   } else events.scrollTop = 0;
   $('#prev').disabled = index <= 0;
   $('#next').disabled = index + 1 >= take.events.length;
+  localFit = false;
   inspection = inspectionReport(event, take.clouds);
+  loadCheck = loadReport(event, take.clouds);
   showCandidates(event);
   showViewpoints();
   showDetail(event);
@@ -622,6 +643,10 @@ function include(p) {
 function fitData() {
   bounds = null;
   if (!take) return;
+  if (localFit && cloud.length && loadCheck?.frame?.index === shownCloud) {
+    for (const q of cloud) include(q.xyz);
+    return;
+  }
   if (showOptics && inspection?.wrists.some(v => v.origin)) {
     for (const v of inspection.wrists) {
       include(v.origin);
@@ -660,6 +685,10 @@ function fitData() {
 const cloudSlot = mediaSlot(async (index, signal) => {
   const data = await source.cloud(take.clouds[index].index, signal);
   if (!Array.isArray(data?.points)) throw new Error('点云格式异常');
+  const frame = take.clouds[index];
+  if (frame.color === 'registration' && (frame.count !== data.points.length ||
+      data.color !== frame.color || data.index !== frame.index || data.event !== frame.event ||
+      data.t_ms !== frame.t_ms || !data.points.every(point))) throw new Error('负载点云与记录不符');
   return data.points.filter(point).map(p => {
     const rgb = [3, 4, 5].map(i => finite(p[i]) ? clamp(p[i], 0, 255) : 144);
     return { xyz: p, color: `rgb(${rgb.join(',')})` };
@@ -671,7 +700,7 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   shownCloud = frame.index;
   markExposure();
   const info = $('#cloudInfo');
-  const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色'}[frame.color];
+  const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色', registration: '采样归属'}[frame.color];
   info.textContent = join(cloud.length.toLocaleString('zh-CN') + ' 点', stamp(frame.event) && '#' + frame.event, mode, frame.source);
   info.title = join(info.textContent, clock(frame.t_ms));
   info.classList.remove('bad');
@@ -683,7 +712,9 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   cloud = [];
   cloudEvent = undefined;
   shownCloud = undefined;
+  const refit = localFit;
   markExposure();
+  if (refit) fitData();
   $('#ply').hidden = true;
   $('#ply').removeAttribute('href');
   $('#ply').onclick = null;
@@ -730,7 +761,12 @@ function drawBase(w, h, { project, cx, cy, z, step, axes }) {
   }
   ctx.stroke();
   if (layers.cloud) {
-    const dots = cloud.map(p => ({ pos: project(p.xyz), color: p.color }));
+    const check = stamp(shownCloud) && loadCheck?.frame?.index === shownCloud ? loadCheck : null;
+    const dots = [];
+    for (const [i,p] of cloud.entries()) {
+      if (check && !check.show[Number(i >= check.s.shown_matched)]) continue;
+      dots.push({pos: project(p.xyz), color:p.color});
+    }
     dots.sort((a,b) => b.pos[2] - a.pos[2]);
     const size = clamp(2 * Math.sqrt(view.zoom), 1.5, 5);
     for (const { pos, color } of dots) {
@@ -993,7 +1029,8 @@ function goEvent(index) {
   if (!take?.events[index]) return;
   play(false);
   const row = take.events[index];
-  const first = stamp(row.number) && take.clouds.find(c => c.event === row.number);
+  const first = loadReport(row, take.clouds)?.frame ||
+    (stamp(row.number) && take.clouds.find(c => c.event === row.number));
   // A click on a measurement should show its own samples, not a stale
   // cloud from the previous request. Keep camera clocks synchronized.
   renderTime(first?.t_ms ?? row.t_ms, true, index);
@@ -1056,7 +1093,8 @@ function reset(title) {
   session = new AbortController();
   play(false);
   take = source = null;
-  inspection = shownCloud = undefined;
+  loadCheck = inspection = shownCloud = undefined;
+  localFit = false;
   showOptics = true;
   signals(null, 0, -1);
   selected = sampleIndex = -2;

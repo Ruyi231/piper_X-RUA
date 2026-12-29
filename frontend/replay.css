@@ -128,9 +128,14 @@ i { display: inline-block; flex: none; font-style: normal; }
 #viewpoints button { font-weight:600; border-color:var(--edge); height:27px; white-space:nowrap; }
 #viewpoints span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #viewpoints span:last-child { margin-left:auto; }
-#viewpoints [aria-pressed=true], #viewpoints button.active, .viewStats button.active {
+#viewpoints > [aria-pressed=true], #viewpoints button.active, .viewStats button.active {
   color:#8b4614; background:#fff0dc; border-color:#f0c997;
 }
+.loadSummary { padding:6px 9px; border-radius:6px; background:#f3f7fa; margin-block:6px; }
+.loadLegend { display:flex; align-items:center; gap:4px; }
+.loadLegend [aria-pressed=false] { text-decoration:line-through; opacity:.55; }
+.loadLegend .matched { color:#008576; }
+.loadLegend .staticPoint { color:#b35016; }
 .inspection { margin-top:5px; font-size:12px; }
 .inspection .warning { display:block; color:#914608; }
 .viewStats {

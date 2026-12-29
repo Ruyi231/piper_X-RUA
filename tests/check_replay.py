@@ -115,6 +115,85 @@ def check_inspection(page, event, index, screenshot):
     print('inspection views, measured baseline, synchronization, gaps, toggles and 8 sizes PASS; calibrated:', tagged)
 
 
+def check_load(page, history, screenshot):
+    def settle():
+        page.wait_for_function('() => !pendingDraw && cloudSlot.ready() && cameras.every(c=>c.frame.ready())')
+
+    rows = [(i, e) for i, e in enumerate(history['events']) if e.get('load_check')]
+    assert rows
+    page.set_viewport_size(dict(width=1536, height=864))
+    for i, event in rows:
+        sample = event['load_check']
+        page.locator('#events button').nth(i).click()
+        settle()
+        assert sample['matched'] and sample['wrist']
+        assert '原地持物腕' in page.inner_text('.loadSummary')
+        assert '表面配准通过' in page.inner_text('.loadSummary')
+        assert page.locator('#viewpoints .active').inner_text() == '复核'
+        assert page.evaluate('shownCloud') == sample['cloud']
+        assert int(page.input_value('#seek')) == sample['t_ms']
+        assert page.is_visible('.loadLegend') and not page.is_disabled('#loadFit')
+        assert page.evaluate("""() => {
+            const event = take.events[selected];
+            const detached = structuredClone(event);
+            detached.load_check.t_ms++;
+            if (loadReport(detached,take.clouds)?.frame) return false;
+            const fake = structuredClone(event);
+            fake.load_check.matched = false;
+            if (loadReport(fake,take.clouds)) return false;
+            const absent = structuredClone(event);
+            const info = absent.load_check;
+            info.matched = false;
+            info.static_points = 15;
+            info.shown_matched = info.matched_points = 0;
+            info.wrist = false;
+            delete info.cloud;
+            const report = loadReport(absent,take.clouds);
+            const note = loadDetail(report).textContent;
+            return !report.frame && note.includes('未确认表面') &&
+                note.includes('无对应点云') && !note.includes('持物腕');
+        }""")
+        before = page.locator('#plot').screenshot()
+        page.click('#loadFit')
+        settle()
+        assert page.get_attribute('#loadFit', 'aria-pressed') == 'true'
+        assert page.locator('#plot').screenshot() != before
+        if event['action'] == 'execute_program':
+            screenshot('load-registered')
+        visible = page.locator('#plot').screenshot()
+        page.click('.loadLegend .matched')
+        settle()
+        assert page.get_attribute('.loadLegend .matched', 'aria-pressed') == 'false'
+        assert page.locator('#plot').screenshot() != visible
+        page.click('.loadLegend .matched')
+        settle()
+        assert page.locator('#plot').screenshot() == visible
+        assert page.is_disabled('.loadLegend .staticPoint') == (sample['static_points'] == 0)
+        page.locator('#viewpoints button').first.click()
+        settle()
+        assert page.locator('#viewpoints .active').inner_text() == '场景'
+        assert int(page.input_value('#seek')) == sample['t_ms']
+        assert page.evaluate('shownCloud') != sample['cloud']
+        assert not page.is_visible('.loadLegend') and page.is_disabled('#loadFit')
+        assert page.get_attribute('#loadFit', 'aria-pressed') == 'false'
+        page.locator('#viewpoints button').nth(1).click()
+        settle()
+        assert page.evaluate('shownCloud') == sample['cloud']
+        assert page.is_visible('.loadLegend') and not page.is_disabled('#loadFit')
+    for width, height in [(1920,1080), (1366,768), (1280,720), (960,720),
+                          (768,864), (640,720), (390,844), (320,680)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        settle()
+        assert page.locator('html,.card,#viewpoints,.loadSummary,.loadLegend').evaluate_all(
+            'els => els.every(e=>e.scrollWidth<=e.clientWidth+2)'), (width,height)
+        assert page.locator('#plot').bounding_box()['height'] > 120
+        if width in (1920,390):
+            screenshot(f'load-{width}')
+    page.locator('#events button').first.click()
+    assert not page.locator('#loadFit').count() and not page.locator('.loadSummary').count()
+    print('passive registration, same-time raw toggle, local zoom, incomplete checks and 8 sizes PASS')
+
+
 def check_viewer(http, uid, out, *, folder=None):
     if folder:
         url = (Path(__file__).resolve().parents[1]/'frontend'/'replay.html').as_uri()
@@ -159,6 +238,10 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            if any(event.get('load_check') for event in history['events']):
+                check_load(page, history, screenshot)
+                readonly(requests, failures, folder)
+                return
             for index, event in enumerate(history['events'][:-1]):
                 views = event.get('inspection', {}).get('views', [])
                 if len(views) == 4 and event.get('geometry'):
@@ -523,7 +606,7 @@ def check_archives(page, history):
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('--images', type=Path)
-    parser.add_argument('--fixture', type=Path, help='directory of a run_example take or two-view inspection')
+    parser.add_argument('--fixture', type=Path, help='directory of a run_example, holder recheck or two-view inspection take')
     parser.add_argument('--offline', action='store_true', help='read --fixture via file:// without a server')
     args = parser.parse_args()
     if args.offline:
