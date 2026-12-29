@@ -40,20 +40,31 @@ def _check(robot, frame, actions, finish='hold'):
                 failed_stage=row.get('failed_stage'), collision=row.get('collision'))
 
 
-def run_case(robot, frame, image, result, snapshot):
-    """Single policy for every test input. Read-only baseline; one wrist pair."""
+def run_case(robot, frame, image, result, snapshot, *, ordered_pair=False):
+    """Select the probe geometry before either check. Never retry a failed case."""
     try:
         arm, acquire, uv = _lift(image)
     except AssertionError:
         return 'NO_VISIBLE_PATCH'
     acquire[3]['require_tracked_payload'] = True
-    # A test caller, not part of the planner. Nominate a diagonal view
-    # from the measured top axes, before seeing either preflight result.
-    angle = acquire[2]['target_rpy_deg'][2]+45.
-    result.update(arm=arm, uv=uv, view_yaw_deg=angle, fixed=_check(robot, frame, acquire))
-    inspect = analyze(robot, frame['frame_id'], uv, scan='always', arm=arm, view_yaw_deg=angle)
+    # Test-only A/B: same measured top axes, arm, pickup and scoring. One
+    # request either specifies a stereo centre or both individual bearings.
+    yaw = acquire[2]['target_rpy_deg'][2]
+    aim = dict(view_yaws_deg=[yaw-45., yaw+45.]) if ordered_pair else dict(view_yaw_deg=yaw+45.)
+    result.update(arm=arm, uv=uv, **aim, fixed=_check(robot, frame, acquire))
+    inspect = analyze(robot, frame['frame_id'], uv, scan='always', arm=arm, **aim)
     if not inspect.ok:
         return 'SCAN_'+inspect.code
+    report = inspect.inspection
+    result.update(baseline_mm=report['baseline_mm'], scan_motion_s=report['motion_s'])
+    if ordered_pair:
+        eyes = np.array([v['origin_mm'] for v in report['views'][2:]])
+        assert eyes.shape == (2, 3)
+        rays = np.array(report['focus_mm'])-eyes
+        bearings = np.degrees(np.arctan2(rays[:, 1], rays[:, 0]))
+        result['actual_view_yaws_deg'] = bearings.round(3).tolist()
+        error = (bearings-aim['view_yaws_deg']+180.) % 360.-180.
+        assert np.max(np.abs(error)) < 3., (aim, bearings)
     if inspect.geometry['low_evidence']:
         result['reason'] = inspect.geometry.get('reason') or inspect.geometry.get('quality', {}).get('reasons')
         return 'LOW_EVIDENCE'
@@ -106,6 +117,8 @@ def main():
     parser.add_argument('--trials', type=int, default=16)
     parser.add_argument('--seed', type=int, default=80947)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--ordered-pair', action='store_true',
+                        help='test caller requests two bearings at -45/+45 degrees from the measured axis')
     opts = parser.parse_args()
     if not 1 <= opts.trials <= 128:
         parser.error('expected 1–128 trials')
@@ -120,7 +133,8 @@ def main():
             record = dict(index=i)
             lifted = []
             record['code'] = run_case(robot, frame, image, record,
-                                      lambda: lifted.append(robot.data.joint('object').qpos[2]))
+                                      lambda: lifted.append(robot.data.joint('object').qpos[2]),
+                                      ordered_pair=opts.ordered_pair)
             record['fixture'] = setup
             _score(robot, initial, lifted, record)
             print(i, record.get('arm'), record.get('fixed', {}).get('code'), record['code'], flush=True)
@@ -133,7 +147,8 @@ def main():
     print(json.dumps(summary))
     if opts.report:
         with opts.report.open('x', encoding='utf8') as out:
-            json.dump(dict(seed=opts.seed, summary=summary, rows=rows), out, ensure_ascii=False, indent=2)
+            json.dump(dict(seed=opts.seed, ordered_pair=opts.ordered_pair, summary=summary, rows=rows),
+                      out, ensure_ascii=False, indent=2)
 
 
 if __name__ == '__main__':

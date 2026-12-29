@@ -45,7 +45,7 @@
 - `backend/recordings.py` 订阅现有 JPEG 和实测反馈，`backend/replay_data.py` 只处理已发生的观测、测量、预检、提交和回执。`sim/control_trace.py` 从已编译控制量抽样做 FK；仅在持物配准实际发生时旁路保存不超过 12000 个新回波，不用历史锚点或规划姿态代替采样。可用 `tests/test_tracked_requirement.py` 隔离实录配合 `python -m tests.check_replay --offline --fixture <目录>` 校验。记录不产生运动许可。回放只发 GET，未成功封口或缺测时不要将缺失项显示成成功。录像文件按服务日志所在盘存放，独立于 Episode 生命周期。
 - `sim/stream_scene.py` 仅在专用渲染模型上剔除不可见几何，保留可能投进画面的阴影；不得修改实时模型的显示组、观察标定或深度掩码。改动后验 `tests/test_stream_scene.py`。独占测 `python -m tests.benchmark_worksites`，区分每路每 2 秒的接收速率、录像丢弃数和任务稳定评分。测试夹具检验可执行性，不表示多模态模型独立解题成功率。
 - `tests/test_rua_boundary.py` 防止控制路径读取任务目录和遗留策略；`tests/test_unseen_rua.py` 用匿名、旋转、局部缺失的几何测感知；`tests/test_kitchen_skill.py` 走隔离 HTTP/CLI 看图选点。浏览器门禁使用 `python -m tests.check_panel` 与 `python -m tests.check_replay`，不连接用户实例。
-- `python -m tests.benchmark_unseen --trials 16 --seed 80947 --report .tmp/unseen.json`：隔离的随机尺寸、质量、角度、位置验收，报告不覆盖已有文件。调用方只看标定深度，在测试范围内找平坦顶面；比较固定视角和独立指定方向的一次腕拍，不按前者的结果改案。只有定向预检通过才提起并用新帧复核；拒绝、低证据不重试。评分器单独量真实抬升、归位偏差和静置速度。结果是分阶段统计，不是外部模型或任意形状的成功率。
+- `python -m tests.benchmark_unseen --trials 16 --seed 80947 --report .tmp/unseen.json`：隔离的随机尺寸、质量、角度、位置验收，报告不覆盖已有文件。调用方只看标定深度，在测试范围内找平坦顶面；比较固定视角和独立指定方向的一次腕拍，不按前者的结果改案。只有定向预检通过才提起并用新帧复核；拒绝、低证据不重试。评分器单独量真实抬升、归位偏差和静置速度。结果是分阶段统计，不是外部模型或任意形状的成功率。用同一随机种子、相同数量和另一个报告文件加 `--ordered-pair`，可配对比较调用方指定中心或两个观察方向（均从本轮实测顶面轴计算）。双角报告以标定光心和计划焦点复算实拍角。选臂、候选动作和顺序不根据对照的成败调整，选角策略只存在于试验调用方。
 
 ## 会话约定
 
