@@ -7,8 +7,11 @@ const classicScenes = {
   single_pick_place: '单臂抓放', bimanual_handover: '双臂交接',
   gso_semantic_sorting: '家居分拣', gso_bimanual_handover: '实物交接',
 };
+const environments = { kitchen: '厨房', pantry: '餐边柜', workshop: '工坊' };
 const sceneSelect = $('#sceneSelect');
+const switchScene = $('#switch');
 let scenes = {};
+let extendedScenes = [];
 let retryScenesAt = 0;
 const errors = {
   BUSY: '设备忙，未执行', ESTOP_ACTIVE: '急停锁定',
@@ -195,21 +198,38 @@ async function loadScenes(signal) {
     if (signal.reason?.name !== 'AbortError') retryScenesAt = Date.now() + 10000;
     return;
   }
-  sceneSelect.replaceChildren(...Object.entries(scenes).map(([id, { title }]) => {
+  // Lead with the workstations; keep the catalogue order within each environment.
+  const groups = new Map();
+  const lab = document.createElement('optgroup');
+  lab.label = '经典实验室';
+  for (const [id, { title, goal, environment }] of Object.entries(scenes)) {
+    if (environment && !groups.has(environment)) {
+      const group = document.createElement('optgroup');
+      group.label = environments[environment] || environment;
+      groups.set(environment, group);
+    }
     const option = new Option('', id);
     option.label = title;
-    return option;
-  }));
+    option.title = goal;
+    (groups.get(environment) || lab).append(option);
+  }
+  sceneSelect.replaceChildren(...groups.values());
+  extendedScenes = Array.from(sceneSelect.options, option => option.value);
+  if (lab.childElementCount) sceneSelect.append(lab);
+  const names = Array.from(sceneSelect.children, group => group.label);
+  sceneSelect.title = `${names.join(' / ')} · 切换将复位双臂和物品`;
+  text($('#sceneCount'), `${sceneSelect.options.length} 项`);
+}
+function nextScene(id) {
+  const ids = scenes[id]?.environment ? extendedScenes : Object.keys(classicScenes);
+  return ids[(ids.indexOf(id) + 1) % ids.length];
 }
 function changeScene(control, scene) {
   if (control.disabled || scene === state.scene) return;
   send(control, 'reset', { scene }, '切换场景');
 }
 sceneSelect.onchange = () => changeScene(sceneSelect, sceneSelect.value);
-$('#switch').onclick = event => {
-  const ids = Object.keys(classicScenes);
-  changeScene(event.currentTarget, ids[(ids.indexOf(state.scene) + 1) % ids.length]);
-};
+switchScene.onclick = () => changeScene(switchScene, nextScene(state.scene));
 $('#overlay').onclick = event => {
   const hidden = $('#cameras').classList.toggle('hide-axes');
   event.currentTarget.setAttribute('aria-pressed', !hidden);
@@ -222,7 +242,8 @@ stopButton.onclick = event => {
 };
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.repeat) return;
-  event.preventDefault();
+  // Let the browser also dismiss an open picker, without swallowing the stop.
+  if (!event.composedPath().includes(sceneSelect)) event.preventDefault();
   emergency(true);
 });
 function emergency(active) {
@@ -274,11 +295,30 @@ function showResult() {
   }
   feedback(state.command_age_s == null ? '就绪 · 等待指令' : `${lastCommand || '上一步'} · 成功`, 'ok');
 }
+function renderChecks(checks) {
+  // A fresh scorecard replaces the previous one. Never latch a past success.
+  const list = $('#taskChecks');
+  const entries = Object.entries(checks ?? {});
+  let count = 0;
+  entries.forEach(([label, done], i) => {
+    const item = list.children[i] || list.appendChild(document.createElement('li'));
+    if (done) count++;
+    if (item.textContent === label && item.classList.contains('done') === done) return;
+    text(item, label);
+    item.classList.toggle('done', done);
+    item.setAttribute('aria-label', `${label}：${done ? '已完成' : '未完成'}`);
+  });
+  while (list.childElementCount > entries.length) list.lastElementChild.remove();
+  return entries.length ? `达标 ${count}/${entries.length}` : '任务进度';
+}
 function renderTask(online, blocked) {
   const id = online ? state.scene : '';
   const scene = scenes[id];
   sceneSelect.disabled = blocked || !scene;
   if (sceneSelect.value !== id) sceneSelect.value = id;
+  const next = nextScene(id);
+  switchScene.disabled = blocked || next === id;
+  switchScene.title = `下一项：${scenes[next]?.title || classicScenes[next]}（${scene?.environment ? '扩展工位' : '经典四项'}循环）· 顶部可选全部任务`;
   text($('#scene'), online ? scene?.title || classicScenes[id] || '未知场景' : '读取场景');
   text($('#objects'), online ? state.objects.map(o => o.name).join('、') : '—');
   text($('#taskGoal'), online ? scene?.goal || '暂无任务说明' : '等待连接…');
@@ -287,7 +327,8 @@ function renderTask(online, blocked) {
   const progress = online ? state.task_progress : null;
   const complete = !!(online && state.task_success);
   $('.task').classList.toggle('complete', complete);
-  text($('#taskStatus'), complete ? '已完成' : '任务进度');
+  const status = renderChecks(online ? state.task_checks : null);
+  text($('#taskStatus'), complete ? '已完成' : status);
   $('#taskProgress').value = progress ?? 0;
   text($('#taskPercent'), progress == null ? '—' : `${Math.round(progress * 100)}%`);
 }

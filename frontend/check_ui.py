@@ -1,7 +1,8 @@
-r"""Run from the project root: .\.venv\Scripts\python.exe -m frontend.check_ui"""
+r"""After env.ps1: .\.venv\Scripts\python.exe -B -X utf8 -m frontend.check_ui [--preview]"""
+import os
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 from playwright.sync_api import sync_playwright
 
@@ -12,19 +13,25 @@ from tests.live import service
 SIZES = [(1920, 1080), (1536, 864), (1280, 720), (960, 1080), (768, 864), (640, 720)]
 
 
-def layouts(page):
+def preview(page, name):
+    if '--preview' in sys.argv:
+        page.screenshot(path=Path(gettempdir()) / f'panel-{name}.png')
+
+
+def layouts(page, name='classic'):
     for width, height in SIZES + [(1366, 768), (1024, 720), (1152, 720), (960, 720), (720, 864),
-                                  (1280, 610), (1366, 650), (1024, 640)]:
+                                  (1280, 610), (1366, 650), (1024, 640), (1141, 720), (1001, 600),
+                                  (960, 640), (768, 768), (640, 668), (600, 640), (600, 600)]:
         page.set_viewport_size({'width': width, 'height': height})
         errors = page.evaluate('''() => {
             const errors = [];
             const box = e => e.getBoundingClientRect();
             const all = s => [...document.querySelectorAll(s)];
-            for (const el of all('body, main, aside, header, footer, button, figcaption, .reading, #result, .line, .slider, .block, .scene, .task')) {
+            for (const el of all('html, body, main, aside, header, footer, button, figcaption, .reading, #result, .line, .slider, .block, .scene, #scene, .task, #taskGoal, #taskChecks, .task-meter')) {
                 if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
                     errors.push([el.id || el.className || el.tagName, el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
             }
-            for (const el of all('button, input, select')) {
+            for (const el of all('button, input, select, img')) {
                 const r = box(el);
                 if (el.tagName === 'SELECT' && r.height < 36) errors.push('scene picker size');
                 if (el.tagName === 'BUTTON' && (r.height < 36 || !el.innerText.trim())) errors.push(el.innerText + ' size');
@@ -38,16 +45,30 @@ def layouts(page):
         }''')
         print(width, height, errors or 'PASS', flush=True)
         assert not errors, (width, height, errors)
-        if '--preview' in sys.argv and (width, height) in SIZES:
-            page.screenshot(path=f'frontend/preview{width}.png')
+        if (width, height) in SIZES or width == 600:
+            preview(page, f'{name}-{width}x{height}')
+
+
+def launch_browser(pw):
+    executable = os.getenv('PIPERX_UI_BROWSER')
+    return pw.chromium.launch(executable_path=executable, channel=None if executable else 'msedge',
+                              headless=True, args=['--disable-background-networking', '--disable-crash-reporter',
+                                                   '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+
+
+def isolated_page(browser, client):
+    page = browser.new_page()
+    origin = str(client.base_url).rstrip('/') + '/'
+    page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin) else route.abort())
+    return page
 
 
 def run():
     with TemporaryDirectory(prefix='panel-') as tmp, service(Path(tmp) / 'episodes', 'mock') as (client, _), sync_playwright() as pw:
         print(client.base_url, flush=True)
-        browser = pw.chromium.launch(channel='msedge', headless=True, args=['--disable-background-networking', '--disable-crash-reporter'])
+        browser = launch_browser(pw)
         try:
-            page = browser.new_page()
+            page = isolated_page(browser, client)
             page.set_default_timeout(7000)
             failures = []
             page.on('pageerror', lambda error: failures.append(str(error)))
@@ -176,6 +197,11 @@ def interactions(page, client):
     send('#estop', 'estop', {'active': True})
     send('Escape', 'estop', {'active': True})
     unlock()
+    if page.locator('#sceneSelect').evaluate("s => getComputedStyle(s).appearance === 'base-select'"):
+        click('#sceneSelect')
+        send('Escape', 'estop', {'active': True})
+        assert not page.locator('#sceneSelect').evaluate("s => s.matches(':open')")
+        unlock()
     posts = []
     page.on('request', lambda req: posts.append(req.post_data_json) if req.url.endswith('/api/step') else None)
     with page.expect_response('**/api/step') as step_reply:
@@ -202,12 +228,22 @@ def scene_tasks(page, client):
     """Drive the disposable mock externally; the page must display polled task truth."""
     picker = page.locator('#sceneSelect')
     assert client.get('/api/scenes').json() == SCENES
-    options = picker.evaluate('s => Array.from(s.options, o => [o.value, o.label])')
-    assert options == [[k, v['title']] for k, v in SCENES.items()]
+    labels = {'kitchen': '厨房', 'pantry': '餐边柜', 'workshop': '工坊', None: '经典实验室'}
+    grouped = {}
+    for key, scene in SCENES.items():
+        group = labels[scene.get('environment')]
+        grouped.setdefault(group, []).append([key, scene['title'], scene['goal']])
+    options = picker.evaluate('''s => Array.from(s.children, group =>
+        [group.label, Array.from(group.children, o => [o.value, o.label, o.title])])''')
+    assert len(options) == len(grouped) and dict(options) == grouped
+    assert options[-1][0] == '经典实验室' and page.inner_text('#sceneCount') == f'{len(SCENES)} 项'
 
-    def choose(scene):
+    def choose(scene, shortcut=False):
         with page.expect_response('**/api/reset') as reply:
-            picker.select_option(value=scene)
+            if shortcut:
+                page.click('#switch')
+            else:
+                picker.select_option(value=scene)
         assert reply.value.request.post_data_json == {'scene': scene}
         state = reply.value.json()['state']
         assert state['scene'] == scene and not state['task_success'] and state['task_progress'] == 0
@@ -215,6 +251,7 @@ def scene_tasks(page, client):
         assert page.inner_text('#taskGoal') == SCENES[scene]['goal']
         assert page.inner_text('#objects') == '、'.join(o['name'] for o in state['objects'])
         assert page.inner_text('#taskPercent') == '0%'
+        assert not page.locator('#taskChecks li.done').count()
 
     def move(arm, *commands):
         for command in commands:
@@ -274,6 +311,66 @@ def scene_tasks(page, client):
     page.get_by_text('单臂抓放', exact=True).wait_for()
     assert picker.input_value() == 'single_pick_place'
     print('Scene picker, goals, task progress and completion feedback PASS', flush=True)
+
+    # Inspect the open catalogue, not just the closed select. It must leave the
+    # four streams and the emergency button reachable even in a short window.
+    if picker.evaluate("s => getComputedStyle(s).appearance === 'base-select'"):
+        for width, height in [(1536, 864), (640, 720), (600, 600)]:
+            page.set_viewport_size(dict(width=width, height=height))
+            picker.click()
+            assert picker.evaluate("s => s.matches(':open')")
+            assert page.evaluate('''() => [...document.querySelectorAll('#estop, img')].every(el => {
+                const r = el.getBoundingClientRect();
+                return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+            })''')
+            preview(page, f'catalogue-{width}x{height}')
+            picker.click()
+            assert not picker.evaluate("s => s.matches(':open')")
+            assert picker.input_value() == 'single_pick_place'
+
+    extended = [key for group, items in options if group != '经典实验室' for key, *_ in items]
+    choose(extended[0])
+    for scene in extended[1:] + extended[:1]:
+        choose(scene, shortcut=True)
+    choose('pantry_drawer')
+    print('Grouped catalogue, expanded shortcut cycle and direct selection PASS', flush=True)
+    scorecard(page, client)
+
+
+def scorecard(page, client):
+    """Mock has no support sensors. Feed the panel successive HTTP state snapshots."""
+    state = client.get('/api/state').raise_for_status().json()
+    page.route('**/api/state', lambda route: route.fulfill(json=state))
+
+    def publish(checks, progress, success=False):
+        state.update(task_checks=checks, task_progress=progress, task_success=success)
+        page.wait_for_function('''([checks, progress]) => {
+            const actual = Array.from(document.querySelectorAll('#taskChecks li'),
+                el => [el.textContent, el.classList.contains('done')]);
+            return JSON.stringify(actual) === JSON.stringify(checks)
+                && document.querySelector('#taskProgress').value === progress;
+        }''', arg=[list(checks.items()), progress])
+        assert page.inner_text('#taskPercent') == f'{round(progress * 100)}%'
+        assert bool(page.locator('.task.complete').count()) == success
+        assert page.locator('#taskChecks').is_visible() == bool(checks)
+
+    publish({'曾拉开': False, '饼干入屉': False, '关严': False}, 0)
+    publish({'曾拉开': True, '饼干入屉': True, '关严': False}, 2/3)
+    assert page.inner_text('#taskStatus') == '达标 2/3'
+    layouts(page, 'checks')
+    publish({'曾拉开': True, '饼干入屉': True, '关严': True}, 1, True)
+    assert page.inner_text('#result') == '任务已完成'
+    publish({'曾拉开': True, '饼干入屉': False, '关严': False}, 1/3)
+    assert '已完成' not in page.inner_text('#result')
+    publish({}, 0)
+    publish({'杯子上垫': False, '礼盒上盘': True}, .5)
+    state['online'] = False
+    page.wait_for_selector('body.offline')
+    assert not page.locator('#taskChecks li').count() and page.inner_text('#taskPercent') == '—'
+    page.unroute('**/api/state')
+    page.wait_for_selector('#sceneSelect:enabled')
+    assert not page.locator('#taskChecks li').count()
+    print('Live checks, completion, rollback, clear and reconnect PASS', flush=True)
 
 
 if __name__ == '__main__':
