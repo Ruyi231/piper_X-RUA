@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- [离线导出](docs/cameras/rua_freeze.jpg) 加 `--review` 另存关键帧复盘，按原时钟插入标明的 1 秒定格，不改变普通录像。新增 8 项原失败，首轮 17/18 修正测试的结构体返回元组，含 1–15 fps、截取、同毫秒、文件限制等共 33 通过。8 段 AVI 共 2,416 帧索引及解码通过，2 段复盘分别 21、12 个定格，重复帧与标记逐一对齐。13 份文档 123 链接和 10 张图通过（`.tmp/{review-before,review-units01,review-units02,review-dual01,review-plans01,movie-dual01}.log`）。
 - 12 fps 可能跳过 5 ms 的反投影或仅余 15 ms 的融合结果。回放「关键帧」直接定位原事件、毫秒和对应文件，不混用同时回波；隐藏后重开点云仍能保留同毫秒选择。新增门禁原失败，断网与 HTTP 各验证 4 份实录（21+12+10+19 个关键帧），旧档断网 19 个，各 8 尺寸均通过（`.tmp/keyframes-before-offline.log`、`.tmp/cue02-*.log`）。
 - [测量回放](docs/cameras/rua_measure.jpg) 只在关联标定、原像素和光学深度均吻合时绘光心射线；ROI 显示实际统计而非从预览点数反推。单点和等待选区时不再显示上次请求的点云或 PLY。新增门禁原失败，断网和隔离 HTTP 两轮各 8 尺寸通过，含未来帧、冲突与空档（`.tmp/measure-before-offline.log`、`.tmp/measure0{1,2}-*.log`）。
 - [双视向对照](docs/cameras/rua_direction.jpg) 按 W1/W2 展示请求方位与实拍光心到计划焦点的方位，紫菱形只标出成功融合帧中有独立视角复核的原像素。点云与索引不一致拒绝展示。原双角缺失已复现；双角、单角、未指定、三案回放各断网及 HTTP、旧档断网各 8 尺寸通过，复核所有 65 个点云文件及 8 张图。`6a55c358…` 30 文件 SHA-256 一致后只存本地（`.tmp/{directed01,load-replay03,inspection03,final03}-*.log`、`.tmp/old-scan03.log`）。

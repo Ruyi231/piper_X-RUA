@@ -1,7 +1,6 @@
 """Render a sealed take as one silent dashboard AVI, offline, without starting a driver."""
 import argparse
 import json
-import math
 import os
 from pathlib import Path
 from shutil import disk_usage
@@ -30,30 +29,66 @@ def interval(duration, start, end, fps):
     return begin, stop
 
 
-def save_movie(page, target, begin, stop, fps):
+def review_timeline(begin, stop, fps, moments, *, include_last=False):
+    """Merge extra one-second holds without changing the ordinary media clock."""
+    if any(type(t) is not int or t < 0 or (i and t < moments[i-1]) for i, t in enumerate(moments)):
+        raise ValueError('关键帧时间不合法')
+    end = stop + int(include_last)
+    current = 0
+    for index, ms in enumerate(moments):
+        if ms < begin:
+            continue
+        if ms >= end:
+            break
+        while (tick := begin + current*1000//fps) < min(stop, ms):
+            yield tick, 1
+            current += 1
+        yield dict(index=index, ms=ms), fps
+    while (tick := begin + current*1000//fps) < stop:
+        yield tick, 1
+        current += 1
+
+
+def save_movie(page, target, begin, stop, fps, *, moments=(), include_last=False):
     """Bound memory to one screenshot. The final name never points to a partial movie."""
     if target.exists():
         raise FileExistsError(f'不覆盖已有文件：{target}')
     target.parent.mkdir(parents=True, exist_ok=True)
-    count = math.ceil((stop-begin)*fps/1000)
+    count = 0
     with TemporaryDirectory(prefix='.render-', dir=target.parent) as tmp:
         draft = Path(tmp)/'dashboard.avi'
         writer = AviWriter(draft, WIDTH, HEIGHT)
         try:
-            for i in range(count):
-                if i % (fps*5) == 0 and disk_usage(tmp).free < RESERVE:
-                    raise OSError('磁盘需预留 1 GiB')
-                ms = begin + i*1000 // fps
-                page.evaluate("""ms => {
-                    renderTime(ms, true);
-                    document.querySelector('.stageJump.active')?.scrollIntoView({block:'nearest'});
-                }""", ms)
+            for instant, copies in review_timeline(begin, stop, fps, moments, include_last=include_last):
+                page.evaluate("""instant => {
+                    const tag = document.querySelector('#reviewFlag');
+                    if (typeof instant === 'number') {
+                        if (tag) tag.hidden = true;
+                        renderTime(instant, true);
+                        document.querySelector('.stageJump.active')?.scrollIntoView({block:'nearest'});
+                    } else {
+                        const title = goMoment(instant.index);
+                        if (!title || instant.ms !== position) throw new Error('关键帧定位失败');
+                        tag.textContent = '复盘定格 1 s · ' + title;
+                        tag.hidden = false;
+                        const detail = document.querySelector('#detail');
+                        detail.scrollTop = 0;
+                        const note = detail.querySelector('.rayNote,.measurement,.loadSummary');
+                        if (note) detail.scrollTop = Math.max(0,
+                            note.getBoundingClientRect().bottom-detail.getBoundingClientRect().bottom+6);
+                    }
+                }""", instant)
                 page.wait_for_function("""() => !pendingDraw && cloudSlot.ready() &&
                     cameras.every(c => c.frame.ready())""")
                 image = page.screenshot(type='jpeg', quality=86, animations='disabled')
-                offset, size = writer.append(image)
-                if offset + size + 16*(i+1) + 9 > MAX_BYTES:
-                    raise ValueError('合成文件上限 768 MiB，请缩短片段或降低帧率')
+                # Reuse one still, but charge every copy to the same AVI limits.
+                for _ in range(copies):
+                    if count % (fps*5) == 0 and disk_usage(tmp).free < RESERVE:
+                        raise OSError('磁盘需预留 1 GiB')
+                    offset, size = writer.append(image)
+                    count += 1
+                    if offset + size + 16*count + 9 > MAX_BYTES:
+                        raise ValueError('合成文件上限 768 MiB，请缩短片段或降低帧率')
         finally:
             writer.close(fps)
         # Windows rename refuses to replace existing files, including a file
@@ -65,7 +100,7 @@ def save_movie(page, target, begin, stop, fps):
     return count
 
 
-def export(folder, *, start=0., end=None, fps=12):
+def export(folder, *, start=0., end=None, fps=12, review=False):
     folder = folder.resolve(strict=True)
     if any(not p.is_file() or p.resolve() != p for p in folder.iterdir()):
         raise ValueError('请只选一条已封口的录像目录，目录中不能含子目录或链接')
@@ -77,7 +112,8 @@ def export(folder, *, start=0., end=None, fps=12):
     if not isinstance(uid, str) or not ID.fullmatch(uid) or info.get('status') not in ('ready', 'limited'):
         raise ValueError('没有可导出的封口录像')
     begin, stop = interval(info.get('duration_ms'), start, end, fps)
-    target = ROOT/'logs'/'exports'/f'{uid}-{begin}-{stop}-{fps}fps.avi'
+    suffix = '-review' if review else ''
+    target = ROOT/'logs'/'exports'/f'{uid}-{begin}-{stop}-{fps}fps{suffix}.avi'
     if target.exists():
         raise FileExistsError(f'不覆盖已有文件：{target}')
     viewer = ROOT/'frontend'/'replay.html'
@@ -95,7 +131,9 @@ def export(folder, *, start=0., end=None, fps=12):
             if page.evaluate('() => [take.id, take.duration_ms]') != [uid, info['duration_ms']]:
                 raise ValueError('录制目录和清单不一致')
             page.add_style_tag(content="""
-                .history, #refresh, .avi, .expand, .hint, .tools, #timingOpen, #chartToggle, #ply {display:none;}
+                .history, #refresh, .avi, .expand, .hint, .tools, #timingOpen, #chartToggle, #ply, #moments {display:none;}
+                #reviewFlag { background:#fff0dc; color:#8b4614; padding:6px 12px; border-radius:6px;
+                  margin-left:auto; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
                 .transport { grid-template-columns:auto minmax(0, 1fr); }
                 .player, #speed { display:none; }
             """)
@@ -104,10 +142,24 @@ def export(folder, *, start=0., end=None, fps=12):
                 document.querySelector('#chartToggle:enabled')?.click();
                 return document.fonts.ready.then(() => true);
             }""")
-            count = save_movie(page, target, begin, stop, fps)
+            moments = []
+            if review:
+                moments = page.evaluate("""() => {
+                    document.querySelector('h1 span').textContent = '关键帧复盘';
+                    const flag = document.createElement('span');
+                    flag.id = 'reviewFlag';
+                    flag.hidden = true;
+                    document.querySelector('.topbar').append(flag);
+                    return take.moments.map(m=>m.t_ms);
+                }""")
+            count = save_movie(page, target, begin, stop, fps, moments=moments,
+                               include_last=stop == info['duration_ms'])
         finally:
             browser.close()
-    return dict(file=str(target), start_ms=begin, end_ms=stop, fps=fps, frames=count)
+    result = dict(file=str(target), start_ms=begin, end_ms=stop, fps=fps, frames=count)
+    if review:
+        result['freeze_seconds'] = (count - ((stop-begin)*fps+999)//1000)//fps
+    return result
 
 
 def main():
@@ -116,6 +168,7 @@ def main():
     parser.add_argument('--start', type=float, default=0., help='起点（秒），默认 0')
     parser.add_argument('--end', type=float, help='终点（秒），默认片尾')
     parser.add_argument('--fps', type=int, choices=range(1, 16), default=12)
+    parser.add_argument('--review', action='store_true', help='在点云和关键回执处额外定格一秒，保留原时钟')
     args = parser.parse_args()
     if os.name == 'nt' and (ROOT.drive.upper() != 'D:' or any(
             Path(os.environ.get(key, '')).drive.upper() != 'D:' for key in ('TEMP', 'TMP'))):
