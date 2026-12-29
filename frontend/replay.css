@@ -228,6 +228,23 @@ tbody tr:first-child td { font-weight: 700; }
 [data-field=rpy] td, [data-field=pads] td { font-size: 12px; overflow-wrap: anywhere; }
 [data-field=pads] td.good { color: var(--teal); background: var(--mint); }
 
+/* The chart reuses the telemetry card; it never covers the camera feeds. */
+#chartToggle { font-size: 12px; color: var(--teal); background: var(--mint); height: 26px; flex: none; }
+.feedback .heading { gap: 6px; }
+#signals { display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 6px 8px 5px; gap: 5px; }
+.signalTools { display: flex; align-items: center; gap: 4px; justify-content: space-between; }
+.signalTools select { height: 26px; max-width: 40%; padding: 1px 4px; color: var(--ink); border-color: #dbe6ec; font-size: 12px; }
+.signalTools span { white-space: nowrap; font: 600 12px Consolas, monospace; }
+.signalTools .right { border-bottom: 1px dashed currentColor; }
+.signalTools .left { border-bottom: 1px solid currentColor; }
+.signalPlot { position: relative; }
+.signalPlot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.signalRange { position: absolute; inset: 5px 10px 21px 45px; }
+.signalRange i { position: absolute; width: 1px; height: 100%; background: #143450; pointer-events: none; }
+.signalRange i::before { content:""; position: absolute; left: -3px; top: -2px; border: 4px solid #143450; border-radius: 50%; }
+.signalRange:focus-within { outline: 2px solid var(--teal); outline-offset: 3px; }
+#signalSeek { position: absolute; top: 0; left: -8px; width: calc(100% + 16px); height: 100%; margin: 0; opacity: 0; cursor: crosshair; }
+
 @media (max-width: 1130px) {
   main { grid-template-columns: 29fr 27fr 8fr 36fr; }
   figcaption { gap: 4px; padding-inline: 7px 4px; }

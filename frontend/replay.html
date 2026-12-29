@@ -7,6 +7,7 @@
   <title>录制回放 · Piper X</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./replay.css">
+  <script src="./replay_signals.js" defer></script>
   <script src="./replay.js" defer></script>
 </head>
 <body>
@@ -121,7 +122,33 @@
       <div id="detail" tabindex="0" aria-label="所选事件详情"></div>
     </section>
     <section class="card feedback">
-      <div class="heading"><h2><svg><use href="#pulse"/></svg>机械臂反馈</h2><span id="stage"></span></div>
+      <div class="heading">
+        <h2><svg><use href="#pulse"/></svg>机械臂反馈</h2><span id="stage"></span>
+        <button id="chartToggle" type="button" aria-pressed="false" aria-controls="signals" title="查看整段实测曲线">曲线</button>
+      </div>
+      <div id="signals" hidden>
+        <div class="signalTools">
+          <select aria-label="实测曲线指标">
+            <option value="jaw_mm">开度 mm</option>
+            <option value="xyz_mm:2">Z 高度 mm</option>
+            <option value="xyz_mm:0">X 位置 mm</option>
+            <option value="xyz_mm:1">Y 位置 mm</option>
+            <option value="rpy_deg:0">Roll °</option>
+            <option value="rpy_deg:1">Pitch °</option>
+            <option value="rpy_deg:2">Yaw °</option>
+            <option value="pad_normal_n:0">指垫 1 N</option>
+            <option value="pad_normal_n:1">指垫 2 N</option>
+          </select>
+          <span class="left">左 —</span><span class="right">右 —</span>
+        </div>
+        <div class="signalPlot">
+          <canvas aria-label="双臂全程采样曲线，断线为缺测或角度跨界"></canvas>
+          <div class="signalRange">
+            <i></i>
+            <input id="signalSeek" type="range" min="0" max="1" step="1" aria-label="在实测曲线上定位录像" title="点击或拖动曲线定位录像">
+          </div>
+        </div>
+      </div>
       <table aria-label="双臂采样反馈">
         <thead><tr><th id="sampleTime">—</th><th class="left"><i></i>左臂</th><th class="right"><i></i>右臂</th></tr></thead>
         <tbody>

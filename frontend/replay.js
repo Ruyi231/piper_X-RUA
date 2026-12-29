@@ -523,6 +523,11 @@ const cloudCanvas = $('#cloud'), plot = $('#plot');
 const background = cloudCanvas.getContext('2d'), ink = plot.getContext('2d');
 const layers = {};
 const arms = [['left', '#008879'], ['right', '#7052ca']];
+const signals = signalChart($('.feedback'), arms, clock, ms => {
+  if (!take) return;
+  play(false);
+  renderTime(ms, true);
+});
 const home = { yaw: 1.18, tilt: .54, zoom: 1 };
 let view = { ...home }, bounds, cloud = [], cloudEvent, focus = true, shadowDirty = true, pendingDraw = 0;
 function include(p) {
@@ -819,7 +824,9 @@ function renderTime(ms, jump = false, preferred) {
   $('#now').textContent = clock(position);
   for (const { id, frame } of cameras) frame(indexAt(take.cameras[id], position), jump);
   syncCloud(jump);
-  feedback(indexAt(take.samples, position));
+  const sample = indexAt(take.samples, position);
+  feedback(sample);
+  signals(take, position, sample);
   let index = indexAt(take.events, position);
   // Simultaneous requests remain independently selectable.
   if (!jump && selected >= 0 && take.events[index]?.t_ms === take.events[selected].t_ms) index = selected;
@@ -910,6 +917,7 @@ function reset(title) {
   session = new AbortController();
   play(false);
   take = null;
+  signals(null, 0, -1);
   selected = sampleIndex = -2;
   position = 0;
   enlarge(null);

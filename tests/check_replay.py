@@ -95,6 +95,29 @@ def check_viewer(http, uid, out):
             assert page.locator('[data-field=pads] td.good').count() == 1
             assert page.locator('#detail button.stageJump.active').get_attribute('data-step') == '5'
             screenshot('replay-motion')
+            page.click('#chartToggle')
+            assert not page.is_visible('.feedback table')
+            chart = page.locator('.signalPlot canvas')
+            assert chart.is_visible()
+            first = chart.screenshot()
+            page.select_option('#signals select', 'xyz_mm:2')
+            assert chart.screenshot() != first
+            page.select_option('#signals select', 'pad_normal_n:1')
+            assert '—' not in page.inner_text('#signals .left')
+            screenshot('replay-signals')
+            signal = page.locator('#signalSeek')
+            signal.press('Home')
+            assert page.input_value('#seek') == '0'
+            signal.press('End')
+            assert int(page.input_value('#seek')) == history['duration_ms']
+            signal.evaluate("""(el, ms) => {
+                el.value = ms; el.dispatchEvent(new Event('input', {bubbles:true}));
+            }""", middle+240)
+            settled()
+            assert int(page.input_value('#seek')) == middle+240
+            assert page.locator('#detail button.stageJump.active').get_attribute('data-step') == '5'
+            page.click('#chartToggle')
+            assert page.is_visible('.feedback table')
             plot = page.locator('#plot')
             before = page.locator('.viewport').screenshot()
             plot.press('ArrowRight')
@@ -132,6 +155,11 @@ def check_viewer(http, uid, out):
                 if width in (1366, 390):
                     screenshot(f'replay-{width}')
                 assert not overflow
+                page.click('#chartToggle')
+                assert chart.is_visible()
+                assert page.locator('.feedback').evaluate(
+                    '(el) => el.scrollWidth <= el.clientWidth + 2 && el.scrollHeight <= el.clientHeight + 2')
+                page.click('#chartToggle')
             page.click('#next')
             assert page.inner_text('#execution') == '已实动'
             page.click('#prev')
@@ -139,7 +167,7 @@ def check_viewer(http, uid, out):
             assert not failures, failures
             for method, address in requests:
                 assert method == 'GET' and ('/api/' not in address or '/api/recordings' in address), address
-            print(len(requests), 'GETs only; ROI, layers, candidates, feedback, scrub, AVI and PLY PASS')
+            print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
 
