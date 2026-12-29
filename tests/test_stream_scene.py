@@ -15,6 +15,19 @@ def robot():
     driver.close()
 
 
+def test_prepare_graphics_does_not_expose_freeze_or_move(robot):
+    live, frame = robot._live, robot._frame
+    before = live.time, live.qpos.copy(), live.ctrl.copy()
+    robot.prepare_renderer()
+    original = robot._renderer
+    assert original is not None and original._stream is None
+    robot.prepare_renderer()
+    assert robot._renderer is original and robot._frame is frame and robot._live is live
+    assert live.time == before[0]
+    np.testing.assert_array_equal(live.qpos, before[1])
+    np.testing.assert_array_equal(live.ctrl, before[2])
+
+
 @pytest.mark.parametrize('scene', ['single_pick_place', 'gso_semantic_sorting', 'kitchen_breakfast',
                                    'kitchen_canister', 'pantry_drawer', 'pantry_shelf',
                                    'workshop_bridge', 'workshop_keying'])

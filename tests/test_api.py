@@ -268,12 +268,34 @@ def read_frame(response):
     return data
 
 
+def test_renderer_startup_failure_closes_its_owner_without_accepting_requests(logs):
+    driver = MockRobotBackend()
+    workers = []
+
+    def unavailable():
+        workers.append(current_thread())
+        raise RuntimeError('GL unavailable')
+
+    driver.prepare_renderer = unavailable
+    driver.close = lambda: workers.append(current_thread())
+    application = create_app(driver)
+
+    async def start():
+        async with application.router.lifespan_context(application):
+            pytest.fail('Uninitialized graphics were reported ready')
+
+    with pytest.raises(RuntimeError, match='GL unavailable'):
+        asyncio.run(start())
+    assert len(workers) == 2 and workers[0] is workers[1] and not workers[0].is_alive()
+
+
 def test_four_streams_single_worker_throttle_and_disconnect(logs):
     driver = MockRobotBackend()
     render = driver.render
     calls = {name: [] for name in CAMERAS}
     workers = set()
-    closed = []
+    prepared, closed = [], []
+    driver.prepare_renderer = lambda: prepared.append(current_thread())
 
     def observe(camera):
         workers.add(current_thread())
@@ -284,7 +306,7 @@ def test_four_streams_single_worker_throttle_and_disconnect(logs):
     driver.close = lambda: closed.append(current_thread())
     application = create_app(driver)
     with serve(application) as http:
-        assert not any(calls.values())
+        assert len(prepared) == 1 and not any(calls.values())
         with ExitStack() as stack:
             feeds = [stack.enter_context(stream(http, camera)) for camera in CAMERAS]
             duplicate = stack.enter_context(stream(http, CAMERAS[0]))
@@ -305,7 +327,7 @@ def test_four_streams_single_worker_throttle_and_disconnect(logs):
         assert sum(map(len, calls.values())) == count
         assert http.get("/api/state").json()["fps"] == 0
         assert all(c.frame is None for c in channels.values())
-    assert len(workers) == 1 and closed == list(workers) and not closed[0].is_alive()
+    assert len(workers) == 1 and prepared == closed == list(workers) and not closed[0].is_alive()
 
 
 def test_render_failures_retry_end_and_reconnect(logs, caplog):

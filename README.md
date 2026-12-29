@@ -13,7 +13,7 @@ cd D:\agent_space\skydive-piperx-sim
 
 启动前可在当前 PowerShell 设 `$env:PIPERX_RUNTIME='shadow'`，仅观测和几何预检，允许急停，禁止运动、复位和近拍。默认 `sim` 是现有仿真；`real` 因未接入硬件驱动、传感器和独立安全联锁而拒绝启动。`shadow` 当前仍读仿真传感器，不代表已连接真机。`look` / `state` 返回 `runtime` 与 `motion_enabled`。
 
-浏览器打开 `http://127.0.0.1:8000`。首次加载等待四个画面出现。关闭页面后在终端按 Ctrl+C，自动轮次写入 `logs/episodes/`。端口冲突可用 `-Port 8001`。`-Backend mock` 只用于测试界面；默认 `mujoco`，也可通过 `SIM_BACKEND` 指定。不要启动多个 Uvicorn worker。
+等待终端显示启动完成，再用浏览器打开 `http://127.0.0.1:8000`。启动时先在推流线程初始化 OpenGL 资源，不拍照、不发动作，未订阅时不持续渲染。首次加载等待四个画面出现。关闭页面后在终端按 Ctrl+C，自动轮次写入 `logs/episodes/`。端口冲突可用 `-Port 8001`。`-Backend mock` 只用于测试界面；默认 `mujoco`，也可通过 `SIM_BACKEND` 指定。不要启动多个 Uvicorn worker。
 
 - 环境已初始化。重新搭建需 D 盘上的 Python 3.11–3.13 和可执行的 `uv`，启动脚本在缺失 `.venv` 时按 `uv.lock` 创建环境。更新依赖前先执行 `. .\env.ps1`，再执行 `uv sync --locked --no-python-downloads`。
 - 建议在 Windows「设置 → 系统 → 显示 → 图形」中为 `D:\agent_space\skydive-piperx-sim\.venv\Scripts\python.exe` 选择高性能 MX350，重启服务生效。本机验收使用 Intel UHD。仓库、依赖、临时目录、缓存和日志均配置在 D 盘。

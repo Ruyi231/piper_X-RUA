@@ -451,6 +451,11 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
         control = Controller(backend if backend is not None else make_backend(), directory)
         app.state.control = control
         try:
+            # Do not report a ready service and then spend the first command's
+            # deadline creating the GL context. No render, frame or subscription.
+            prepare = getattr(control.driver, 'prepare_renderer', None)
+            if prepare is not None:
+                await asyncio.get_running_loop().run_in_executor(control.streams.worker, prepare)
             yield
         finally:
             await control.close()

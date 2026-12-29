@@ -168,7 +168,7 @@ class MuJoCoBimanualBackend(RobotBackend):
 
     def state(self) -> RobotState:
         with self._lock:
-            d, scene = copy(self._live), self.scene
+            d, scene, skill = copy(self._live), self.scene, self.skill_progress
             score = (self._station.progress, self._station.success,
                      getattr(self._station, 'checks', {})) if self._station else None
             motion = self._motion
@@ -177,7 +177,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 progress = TrajectoryProgress(arm=motion.arm, progress=min(1., motion.index/len(motion.controls)),
                                               duration_s=len(motion.controls)*self.model.opt.timestep)
         mj.mj_fwdPosition(d.model, d)
-        return RobotState(scene=scene, skill=self.skill_progress, trajectory=progress, **task_state(d, scene, score),
+        return RobotState(scene=scene, skill=skill, trajectory=progress, **task_state(d, scene, score),
                           camera_views=camera_views(d), **{a: _arm_state(d, a) for a in ARMS})
 
     @staticmethod
@@ -728,6 +728,12 @@ class MuJoCoBimanualBackend(RobotBackend):
                 if self._motion:
                     self._finish(reject('物理线程异常', 'TRACKING_ERROR'))
             raise
+
+    def prepare_renderer(self):
+        """Allocate GL resources on the owning worker; no exposure or frame token."""
+        with self._lock:
+            live = self._live
+        self._graphics(live)
 
     def _graphics(self, snapshot):
         if self._renderer is not None and self._renderer.gl.model is not snapshot.model:
