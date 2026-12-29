@@ -244,6 +244,22 @@ class ObservedWorld:
         return collision
 
 
+def _box_cover(size):
+    """Cover oriented boxes by circumscribing equal slabs along their longest axes."""
+    axes = size.argmax(axis=1)
+    longest = size.max(axis=1)
+    middle = np.partition(size, 1, axis=1)[:, 1]
+    count = np.clip(np.rint(longest / middle), 1, 8).astype(int)
+    owner = np.repeat(np.arange(len(size)), count)
+    offset = np.zeros((len(owner), 3))
+    rows = np.arange(len(owner)), axes[owner]
+    slab = size[owner].astype(float, copy=False)
+    slab[rows] /= count[owner]
+    within = np.arange(len(owner)) - (np.cumsum(count)-count)[owner]
+    offset[rows] = (2*within + 1 - count[owner])*slab[rows]
+    return owner, offset, np.linalg.norm(slab, axis=1) + 1e-9
+
+
 def _surface_guard(model, arms, tree, *, contact=None, payload=None, pad_contacts=()):
     parts = ['link'+str(i) for i in range(1, 7)] + ['flange_link', 'gripper_base', 'shank1', 'shank2']
     if payload:
@@ -253,8 +269,9 @@ def _surface_guard(model, arms, tree, *, contact=None, payload=None, pad_contact
     ids = np.array([model.geom(name).id for name in names])
     local, size = np.split(model.geom_aabb[ids], 2, axis=1)
     size = size + .0005  # registration margin in metres
-    radii = np.linalg.norm(size, axis=1)
-    ceiling = tree.data[:, 2].max(initial=0.)
+    radii = np.linalg.norm(size, axis=1) + 1e-9
+    owner, offsets, reach = _box_cover(size)
+    minimum, maximum = tree.mins-1e-9, tree.maxes+1e-9
 
     def collision(d):
         rotations = d.geom_xmat[ids].reshape(-1, 3, 3)
@@ -263,8 +280,19 @@ def _surface_guard(model, arms, tree, *, contact=None, payload=None, pad_contact
             origin, axes = tcp_frame(d, payload.arm)
             centers = (centers-origin) @ axes
             rotations = axes.T @ rotations
-        low = centers[:, 2] - np.sum(abs(rotations[:, 2])*size, axis=1)
-        for k in np.flatnonzero(low <= ceiling):
+            half_extent = np.einsum('ijk,ik->ij', abs(rotations), size)
+            overlap = (centers+half_extent >= minimum) & (centers-half_extent <= maximum)
+            if not overlap.all(axis=1).any():
+                return None
+        # Cover each long oriented box by smaller circumspheres. Reject
+        # only if every sphere is empty. A hit is NOT a collision: test
+        # the original box and all its original points as before.
+        probes = centers[owner] + np.einsum('ijk,ik->ij', rotations[owner], offsets)
+        counts = tree.query_ball_point(probes, reach, return_length=True)
+        nearby_parts = owner[counts > 0]
+        if not len(nearby_parts):
+            return None
+        for k in np.unique(nearby_parts):
             nearby = tree.query_ball_point(centers[k], radii[k], return_sorted=False)
             if not nearby:
                 continue
