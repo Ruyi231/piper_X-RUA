@@ -277,6 +277,20 @@ def check_pickups(page, history, screenshot):
         settle()
         assert page.is_visible('#pickupSelect') and '初抓' in page.inner_text('.loadSummary')
         assert page.evaluate('pickupChecks.length') == len(checks)
+        if event['action'] == 'compare_programs':
+            # Frame order is not a ranking. At a normal playback tick, an
+            # unpinned scrub and the comparison receipt, show the raw scene.
+            raw = page.evaluate('loadCheck.raw.index')
+            assert page.evaluate('shownCloud') == raw
+            for jump in (False, True):
+                page.evaluate('([ms,jump]) => renderTime(ms,jump)', [checks[0]['t_ms'], jump])
+                settle()
+                assert page.evaluate('shownCloud') == raw
+                assert not page.is_visible('#pickupHint')
+            receipts = page.evaluate('take.moments.filter(m=>m.eventIndex===selected && m.kind==="response")')
+            for receipt in receipts:
+                idx = receipt['cloudIndex']
+                assert idx is None or history['clouds'][idx]['color'] != 'pickup'
         for check in checks:
             key = str(check['cloud'])
             page.select_option('#pickupSelect', key)
@@ -376,6 +390,9 @@ def check_keyframes(page, history):
         if cue['kind'] == 'cloud':
             frame = history['clouds'][cue['cloudIndex']]
             assert frame['t_ms'] == cue['t_ms'] and frame['event'] == event['number']
+            if frame['color'] == 'pickup' and event['action'] == 'compare_programs':
+                tag, = [c for c in event['pickup_checks'] if c['cloud'] == frame['index']]
+                assert '初抓 #' + ' / #'.join(map(str, tag['candidates'])) in cue['title']
         else:
             assert event['end_ms'] == cue['t_ms']
             if event.get('evaluations'):

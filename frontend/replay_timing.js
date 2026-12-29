@@ -51,10 +51,18 @@ function reviewMoments({duration_ms, events, clouds}) {
     const {event,eventIndex} = entry;
     if (frame.t_ms < event.t_ms || frame.t_ms > duration_ms ||
         (stamp(event.end_ms) && frame.t_ms > event.end_ms)) return;
+    let name = frame.source || '点云';
+    if (frame.color === 'pickup') {
+      entry.checks ??= pickupReports(event, clouds);
+      const report = entry.checks.find(r => r.frame === frame);
+      if (report) name = '初抓 ' + report.label;
+    }
     const cue = {kind:'cloud', t_ms:frame.t_ms, eventIndex, cloudIndex,
-      title:join('#'+event.number, frame.source || '点云', 'C'+frame.index)};
+      title:join('#'+event.number, name, 'C'+frame.index)};
     points.push(cue);
-    entry.last = cue;
+    // A comparison result applies to all candidates. Only its raw
+    // exposure, never the last candidate file, can illustrate that result.
+    if (event.action !== 'compare_programs' || frame.color !== 'pickup') entry.last = cue;
   });
   for (const entry of byNumber.values()) {
     if (!entry) continue;

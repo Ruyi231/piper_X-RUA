@@ -990,7 +990,15 @@ $('#jawView').onclick = () => {
 };
 function syncCloud(jump) {
   const event = take.events[selected];
-  const index = pinnedCloud ?? indexAt(take.clouds, position);
+  let index = pinnedCloud ?? indexAt(take.clouds, position);
+  const frame = take.clouds[index];
+  if (pinnedCloud == null && event?.action === 'compare_programs' &&
+      frame?.color === 'pickup' && frame.event === event.number) {
+    // A timestamp cannot select among multiple simultaneous proposals.
+    // Only a manual selection or an explicitly labelled keyframe can.
+    const raw = pickupChecks.find(r => r.frame === frame)?.raw;
+    index = raw ? take.clouds.indexOf(raw) : -1;
+  }
   const single = event?.action === 'pixel_to_3d';
   const region = ['get_pointcloud','measure_geometry'].includes(event?.action);
   const partition = ['registration','pickup'].includes(take.clouds[index]?.color);
@@ -1099,6 +1107,7 @@ function goEvent(index) {
   const row = take.events[index];
   const first = loadReport(row, take.clouds)?.frame ||
     (stamp(row.number) && take.clouds.find(c => c.event === row.number && c.t_ms >= row.t_ms &&
+      c.color !== 'pickup' &&
       (!stamp(row.end_ms) || c.t_ms <= row.end_ms)));
   // A click on a measurement should show its own samples, not a stale
   // cloud from the previous request. Keep camera clocks synchronized.
