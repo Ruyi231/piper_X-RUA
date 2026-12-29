@@ -265,6 +265,8 @@ def inspect(robot, live, req, survey, views, refresh, capture, cancel, result, *
     report = result.inspection
     fused = fuse(samples, survey.anchor, survey.segment, allow_patch=allow_patch)
     report.update(voxel_mm=fused.voxel_mm, local_voxels=len(fused.points))
+    if fused.confirmed_rays_mm is not None:
+        report['confirmed_rays_mm'] = fused.confirmed_rays_mm.round(3).tolist()
     if fused.patch is None:
         report['target_voxels'] = len(fused.segment.points)
     else:

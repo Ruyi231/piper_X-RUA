@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- 6 组匿名件失于粗分割的 1–4 个孤立像素。只对分析用独立腕部 3×3 实测面片、连续无缺口且至少三个原支撑点复核；不删防撞点。原 21 项失败；首轮 47 通过。随机转角暴露 16 次跨格漏报，改查体素对角线内的实际距离后，镜像换序 24 正例与 288 反例均通过，联测 97 通过。原 6 例隔离复测 3 例提起放回并归位，2 例保留低证据，1 例夹爪净空拒绝（`.tmp/{prior01,sparse-before,sparse01,sparse02,facet-sweep01,facet-sweep02,retest-prior01}.log`）。
 - 复现深度变 0 后仍到达提交点、近拍前未拦远离点击区的新障碍。现在分清 `SENSOR_ERROR` 与 `STALE_FRAME`，检查标定/掩码/独立机位，未知回波不再生成点，近拍出发前复核两张整图。原 27+2 项失败；首轮 10 项持物变量引用错误修复后 136 通过，补失效锚点等复核 44 通过（`.tmp/{rgbd-boundary-before,rgbd-check-pre,rgbd-boundary01,rgbd-boundary02,rgbd-complete}.log`）。
 - [同帧配准对照](docs/cameras/rua_load.jpg) 支持场景/复核、局部缩放、分别开关配准与静态点。断网和 HTTP 各 8 尺寸、缺测、乱序文件编号、相同毫秒跳转等通过（`.tmp/load-replay02-{offline,http}.log`）。7 张实拍图、13 份文档 117 个相对链接校验成功。27 文件 SHA-256 复核后在本地保存 `5eec1d8e…`。近拍及持物复核合成 AVI 两份，91+161 帧逐帧校验通过，未提交媒体包。
 - `ControlTrace` 旁路采样前段持物重拍的**本帧**配准和仍留作静态的点；只记录实测回波，不画旧参考，不影响控制。最多 12000 点，独立采样保留稀少障碍。新增 5 项原失败；含隔离 SDK 定向近拍、分段抓取、重拍、放回、回 Home 及原回放链路 35 通过（`.tmp/load-trace-before.log`、`.tmp/load-trace01.log`）。实录 #5、#6 各 21817 点匹配，反馈与回执 <1 mm。

@@ -17,7 +17,7 @@ from tests.test_local_grasps import _box, _segment, _wall
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT/'skills'/'piperx-rua'
 GENERIC = ('active_perception', 'contact_motion', 'control_trace', 'depth_evidence', 'frame_guard', 'grasp_suggestions', 'ik_solver',
-           'kinematics', 'local_fusion', 'motion_program', 'payload', 'perception', 'program_comparison',
+           'facet_evidence', 'kinematics', 'local_fusion', 'motion_program', 'payload', 'perception', 'program_comparison',
            'region_profile', 'safety', 'surface_grasps', 'task_finish', 'trajectory_planner')
 
 

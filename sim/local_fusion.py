@@ -3,7 +3,9 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
+from . import facet_evidence
 from .perception import MAX_HEIGHT, MAX_SPAN, Segment, VisionError, _support
 
 
@@ -20,6 +22,7 @@ class Fusion:
     voxel_mm: float
     wrist_points: np.ndarray
     patch: np.ndarray | None = None
+    confirmed_rays_mm: np.ndarray | None = None
 
 
 # Leave room to detect an oversized component even for a click at its edge.
@@ -122,14 +125,20 @@ def _component(points, anchor, support, prior, conflicts, voxel_mm):
     if prior is not None:
         # A coarse label is evidence, never a source of additional points.
         # In particular, a newly visible bridge to a known wall is ambiguous.
-        def overlap(samples):
-            bins = np.floor(samples/pitch+1e-8).astype(int)-origin
-            inside = ((bins >= 0) & (bins < volume.shape)).all(axis=1)
-            return np.count_nonzero(labels[tuple(bins[inside].T)] == label)
-
-        if not overlap(prior.points) or overlap(prior.obstacles):
+        bins = np.floor(prior.points/pitch+1e-8).astype(int)-origin
+        inside = ((bins >= 0) & (bins < volume.shape)).all(axis=1)
+        if not (labels[tuple(bins[inside].T)] == label).any():
             raise _AmbiguousInstance('融合目标与初始分割或障碍物冲突', 'SEGMENTATION_FAILED')
-    return target
+        # The voxel diagonal bounds *every* same-cell overlap. Also check
+        # across cell boundaries: rotating the camera or a sub-mm depth step
+        # must not make a disputed return disappear from the comparison.
+        reach = np.sqrt(3.)*pitch
+        near = prior.obstacles
+        near = near[((near >= obj.min(0)-reach) & (near <= obj.max(0)+reach)).all(axis=1)]
+        if len(near):
+            near = near[cKDTree(obj).query(near, distance_upper_bound=reach)[0] <= reach]
+        return target, near
+    return target, ()
 
 
 def _rim(obstacles, anchor, support):
@@ -158,11 +167,11 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5, allow_patch=False) -> 
         raise VisionError('锚点不在可分离的物体上', 'SEGMENTATION_FAILED')
     if not np.isfinite(voxel_mm) or voxel_mm <= 0:
         raise ValueError('voxel_mm must be finite and positive')
-    samples, cameras = [], []
+    views = list(views)
+    samples, cameras, masks = [], [], []
     for depth, params in views:
         xyz, pixels, view = _samples(depth, params, anchor)
-        if not cameras:
-            head_pixels = pixels
+        masks.append(pixels)
         samples.append(xyz)
         cameras.append(view)
     sizes = [a.shape[1] for a in samples]
@@ -185,9 +194,16 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5, allow_patch=False) -> 
     support = segment.support_mm if segment is not None else _support(points[~conflicts], anchor, 0.)
     if anchor[2] <= support+3:
         raise VisionError('锚点落在支撑面上', 'SEGMENTATION_FAILED')
-    patch = None
+    patch = confirmed = None
     try:
-        target = _component(points, anchor, support, segment, conflicts, voxel_mm)
+        target, disputed = _component(points, anchor, support, segment, conflicts, voxel_mm)
+        if len(disputed):
+            extra = ((cameras[i], samples[i], masks[i], target[by_view[i]]) for i in range(2, len(views)))
+            if (not allow_patch or len(views) < 3 or len(disputed) > facet_evidence.MAX_CHECKS or
+                    any(len(_contradictions(disputed, cam)) for cam in cameras) or
+                    not facet_evidence.confirmed(disputed, segment, list(zip(views[:2], cameras[:2])), extra)):
+                raise _AmbiguousInstance('融合目标与障碍物冲突', 'SEGMENTATION_FAILED')
+            confirmed = disputed
     except _AmbiguousInstance:
         if not allow_patch:
             raise
@@ -201,8 +217,8 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5, allow_patch=False) -> 
     else:
         obstacles = points[~target & ~conflicts & (points[:, 2] > support+3)]
         rim = segment.rim_mm if segment is not None else _rim(obstacles, anchor, support)
-        mask = np.zeros_like(head_pixels)
-        mask[head_pixels] = target[by_view[0]]
+        mask = np.zeros_like(masks[0])
+        mask[masks[0]] = target[by_view[0]]
         refined = Segment(points[target], mask, support, rim, obstacles)
     view_counts = [len(i)-int(np.count_nonzero(conflicts[i])) for i in by_view]
     target_counts = [int(np.count_nonzero(target[i])) for i in by_view]
@@ -211,4 +227,4 @@ def fuse(views, anchor_mm, segment=None, *, voxel_mm=1.5, allow_patch=False) -> 
     for indices in by_view[2:]:
         wrist[indices] = True
     return Fusion(points[~conflicts], refined, view_counts, target_counts, float(voxel_mm),
-                  points[wrist & ~conflicts], patch)
+                  points[wrist & ~conflicts], patch, confirmed)
