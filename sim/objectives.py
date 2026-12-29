@@ -1,6 +1,6 @@
 """Read-only simulator scorecard. Only the panel and episode log see these checks."""
 from dataclasses import dataclass
-from math import hypot
+from math import cos, hypot, radians
 
 from shared.objects import WORK_ITEMS
 
@@ -12,6 +12,8 @@ class Seat:
     item: str
     support: str  # named support geom, or another workpiece body
     tolerance_mm: float
+    second: str | None = None  # another workpiece supporting the same part
+    align: bool = False  # align the long axis with the support(s), modulo 180°
 
 
 GOALS = {
@@ -22,6 +24,11 @@ GOALS = {
     'pantry_drawer': (Seat('饼干入屉', 'biscuit_box', 'drawer_floor', 21),),
     'pantry_shelf': (Seat('绿瓶上层', 'olive_bottle', 'bottle_mat', 17),
                      Seat('香料入格', 'spice_tub', 'lower_shelf', 19)),
+    'workshop_bridge': (Seat('青柱就位', 'pier_a', 'pier_a_seat', 10),
+                        Seat('蓝柱就位', 'pier_b', 'pier_b_seat', 10),
+                        Seat('两端架稳', 'crossbar', 'pier_a', 12, second='pier_b', align=True)),
+    'workshop_keying': (Seat('橙件嵌入', 'insert_a', 'insert_a_slot', 8, align=True),
+                        Seat('青件嵌入', 'insert_b', 'insert_b_slot', 8, align=True)),
 }
 
 
@@ -72,7 +79,8 @@ class WorksiteMonitor:
             item = model.body(seat.item).id
             part = seat.support in WORK_ITEMS[scene]
             base = model.body(seat.support).id if part else model.geom(seat.support).id
-            self._ids[seat] = (item, model.body_dofadr[item], part, base)
+            other = model.body(seat.second).id if seat.second else None
+            self._ids[seat] = (item, model.body_dofadr[item], part, base, other)
         self._reset()
 
     def _reset(self):
@@ -86,12 +94,24 @@ class WorksiteMonitor:
         self.success, self.progress = False, 0.
 
     def _seated(self, d, seat, touching, supported):
-        body, v, part, base = self._ids[seat]
+        body, v, part, base, other = self._ids[seat]
         if body in touching or (body, part, base) not in supported:
             return False
         if d.xmat[body, 8] < .978 or hypot(*d.qvel[v:v+3]) > .006 or hypot(*d.qvel[v+3:v+6]) > .15:
             return False
         centre = d.xpos[base] if part else d.geom_xpos[base]
+        if other is not None:
+            if (body, True, other) not in supported or {base, other} & touching:
+                return False
+            direction = d.xpos[other, :2]-centre[:2]
+            centre = (centre+d.xpos[other])*.5
+        elif seat.align:
+            direction = (d.xmat if part else d.geom_xmat)[base, :6:3]
+        if seat.align:
+            axis = d.xmat[body, :6:3]
+            norm = hypot(*direction) * hypot(*axis)
+            if norm < 1e-6 or abs(axis @ direction) < norm*cos(radians(7)):
+                return False
         return hypot(*(d.xpos[body, :2] - centre[:2])) <= seat.tolerance_mm*.001
 
     def update(self, data):

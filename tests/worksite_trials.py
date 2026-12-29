@@ -28,6 +28,15 @@ def stroke(arm, start, surface, end, *, retract=23):
 
 
 ROUTES = {
+    'workshop_bridge': [
+        transfer('left', (12, 148, 46), (-154, 51, 62), 67),
+        transfer('right', (12, -148, 46), (-154, -51, 62), 67),
+        transfer('left', (-7, 0, 20), (-154, 0, 100), 58, lift=174, rotate=90),
+    ],
+    'workshop_keying': [
+        transfer('left', (-5, 112, 40), (-161, 112, 54), 49, rotate=45),
+        transfer('right', (-5, -112, 40), (-161, -112, 54), 49, rotate=-45),
+    ],
     'kitchen_breakfast': [
         transfer('left', (21, 110, 41), (-130, 139, 56), 85),
         transfer('right', (10, -140, 36), (-140, -134, 53), 70),

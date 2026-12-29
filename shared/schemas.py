@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 Arm = Literal["left", "right"]
 Scene = Literal["single_pick_place", "bimanual_handover", "gso_semantic_sorting", "gso_bimanual_handover",
                 "gso_relayout", "push_target", "rail_slider", "button_sequence",
-                "kitchen_breakfast", "kitchen_canister", "pantry_drawer", "pantry_shelf"]
+                "kitchen_breakfast", "kitchen_canister", "pantry_drawer", "pantry_shelf",
+                "workshop_bridge", "workshop_keying"]
 Camera = Literal["head_overview", "table_side", "left_wrist", "right_wrist"]
 CAMERAS = get_args(Camera)
 Mode = Literal["manual", "skydive"]

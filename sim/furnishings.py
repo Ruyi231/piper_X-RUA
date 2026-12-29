@@ -3,6 +3,7 @@
 All movable pieces use their own inertia and contacts. Thin inlays are purely
 visual. This module only assembles reset-time assets, never robot motions.
 """
+from math import radians
 from xml.etree.ElementTree import SubElement as add
 
 from shared.objects import WORK_ITEMS
@@ -149,6 +150,51 @@ def _shelf(root, items, scan):
     _inlay(tub, 'spice_stripe', (0, 0, 54.1), (4, 15, .1), 'clay')
 
 
+def _bridge(root, items, scan):
+    world = root.find('worldbody')
+    _solid(world, 'fixture', (-154, 0, 3), (52, 99, 3), 'graphite')
+    for name, y, color in (('pier_a', 51, 'jade'), ('pier_b', -51, 'indigo')):
+        _solid(world, name+'_seat', (-154, y, 8), (28, 28, 2), color)
+        _inlay(world, name+'_mark', (-154, y, 10.1), (21, 21, .1), 'mark')
+        pole = _loose(world, items, name, 34)
+        _solid(pole, name+'_post', (0, 0, 0), (21, 21, 32), color, grams=121)
+        _inlay(pole, name+'_collar', (0, 0, -25), (21.1, 21.1, 3), 'alloy')
+        _inlay(pole, name+'_head', (0, 0, 32.1), (13, 13, .1), 'mark')
+        for x in (-190, -118):
+            _inlay(world, f'bolt_{name}_{x}', (x, y, 6.2), (4.5, .2), 'alloy')
+    bar = _loose(world, items, 'crossbar', 18)
+    _solid(bar, 'beam', (0, 0, 0), (74, 16, 16), 'gold', grams=91)
+    for side in (-1, 1):
+        _inlay(bar, f'stripe{side}', (54*side, 0, 0), (4, 16.1, 16.1), 'ink')
+    # A fixed toolbox with raised handles, outside the assembly jig.
+    _solid(world, 'tool_chest', (-203, -180, 26), (52, 53, 26), 'clay')
+    _solid(world, 'tool_top', (-203, -180, 55), (53, 54, 3), 'ink')
+    for i in (-1, 1):
+        _solid(world, f'tool_ear{i}', (-203, -180+i*32, 68), (5, 4, 10), 'alloy')
+    _solid(world, 'tool_handle', (-203, -180, 83), (7, 36, 5), 'graphite')
+
+
+def _keying(root, items, scan):
+    world = root.find('worldbody')
+    for name, y, yaw, color in (('insert_a', 112, 45, 'clay'), ('insert_b', -112, -45, 'jade')):
+        seat = add(world, 'body', name=name+'_jig', pos=_vec((-161, y, 0)),
+                   euler=f'0 0 {radians(yaw)}')
+        _solid(seat, name+'_foot', (0, 0, 4), (48, 34, 4), 'ink')
+        _solid(seat, name+'_slot', (0, 0, 9), (34, 21, 1), color)
+        for i in (-1, 1):
+            _solid(seat, f'{name}_end{i}', (40*i, 0, 18), (6, 33, 10), 'alloy')
+            _solid(seat, f'{name}_side{i}', (0, 27*i, 18), (34, 6, 10), 'alloy')
+            _inlay(seat, f'{name}_line{i}', (0, 27*i, 28.1), (31, 3, .1), color)
+        piece = _loose(world, items, name, 13)
+        _solid(piece, name+'_key', (0, 0, 0), (28, 16, 11), color, grams=85)
+        _solid(piece, name+'_boss', (0, 0, 25), (19, 13, 14), color, grams=28)
+        _inlay(piece, name+'_axis', (0, 0, 39.1), (13, 2, .1), 'mark')
+    _solid(world, 'parts_bin', (-130, 0, 12), (81, 24, 12), 'graphite')
+    for i in range(4):
+        _solid(world, f'spacer{i}', (-184+36*i, 0, 34), (13, 10), 'alloy')
+        _inlay(world, f'spacer_core{i}', (-184+36*i, 0, 44.1), (7, .1), 'ink')
+
+
 def add_worksite(root, scene, scan):
     root.find('visual/quality').set('numslices', '24')
     world = root.find('worldbody')
@@ -160,5 +206,6 @@ def add_worksite(root, scene, scan):
                       'indigo': '.075 .27 .72', 'ink': '.12 .18 .23'}.items():
         add(asset, 'material', name=name, rgba=rgb+' 1', specular='.2', shininess='.34')
     builders = {'kitchen_breakfast': _breakfast, 'kitchen_canister': _canister,
-                'pantry_drawer': _drawer, 'pantry_shelf': _shelf}
+                'pantry_drawer': _drawer, 'pantry_shelf': _shelf,
+                'workshop_bridge': _bridge, 'workshop_keying': _keying}
     builders[scene](root, WORK_ITEMS[scene], scan)

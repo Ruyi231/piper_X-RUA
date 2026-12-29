@@ -90,9 +90,47 @@ def test_furnished_assembly_and_reset(bench, scene):
         for _ in range(50):
             bench._tick()
         assert not bench.state().task_success and not bench.state().task_checks['关严']
+    elif scene == 'workshop_bridge':
+        # Losing either real support or disturbing the beam must revoke credit.
+        monitor = bench._station
+        goal = GOALS[scene][-1]
+        supports = {(model.body('crossbar').id, True, model.body(key).id)
+                    for key in ('pier_a', 'pier_b')}
+        assert monitor._seated(bench.data, goal, set(), supports)
+        for edge in supports:
+            assert not monitor._seated(bench.data, goal, set(), supports-{edge})
+            assert not monitor._seated(bench.data, goal, {edge[-1]}, supports)
+        bench._live.body('crossbar').xfrc_applied[0] = 1.6
+        for _ in range(60):
+            bench._tick()
+        assert not bench.state().task_success and not bench.state().task_checks['两端架稳']
 
     assert bench.reset(scene).ok
     assert not bench.state().task_progress and not any(bench.state().task_checks.values())
+
+
+def test_workshop_seats_reject_wrong_axis_and_require_real_bottom_contact(bench):
+    # Only test fixtures set poses; let gravity settle each free body on the jig.
+    def release(name, x, y, z, angle):
+        q = bench._live.joint(name+'_free').qpos
+        half = np.deg2rad(angle)/2
+        q[:] = [x, y, z, np.cos(half), 0, 0, np.sin(half)]
+
+    bench.reset('workshop_keying')
+    release('insert_a', -.161, .112, .045, 135)
+    release('insert_b', -.161, -.112, .045, -45)
+    settle(bench, 500)
+    assert bench.data.body('insert_a').xpos[2] > .037  # rests across the lips
+    assert bench.data.body('insert_b').xpos[2] < .023
+    assert bench.state().task_checks == {'橙件嵌入': False, '青件嵌入': True}
+    bench.reset('workshop_bridge')
+    release('pier_a', -.154, .051, .044, 0)
+    release('pier_b', -.154, -.051, .044, 0)
+    release('crossbar', -.154, 0, .096, 101)
+    settle(bench, 500)
+    # Both supports in contact and centred but rotated 11° away from the axis.
+    assert abs(bench.data.body('crossbar').xpos[2]-.090) < .002
+    assert bench.state().task_checks == {'青柱就位': True, '蓝柱就位': True, '两端架稳': False}
 
 
 def test_shelf_blocks_vertical_entry_for_the_load_not_just_the_gripper(bench):

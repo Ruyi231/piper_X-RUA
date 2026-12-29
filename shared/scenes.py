@@ -49,4 +49,12 @@ SCENES = {
         'title': '餐边柜 · 分层补货', 'kind': 'shelve', 'environment': 'pantry',
         'goal': '绿瓶直立放在高层圆垫上，带钮的香料盒从前方送入低层狭口格。',
     },
+    'workshop_bridge': {
+        'title': '工坊 · 搭建桥架', 'kind': 'span', 'environment': 'workshop',
+        'goal': '两根立柱分别立在同色基座上，金色横梁转向后平稳跨接两柱。',
+    },
+    'workshop_keying': {
+        'title': '工坊 · 定向嵌装', 'kind': 'fit', 'environment': 'workshop',
+        'goal': '将两个带凸台的零件按各自槽口方向嵌入同色定位座，底面须贴合。',
+    },
 }
