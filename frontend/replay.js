@@ -216,7 +216,7 @@ function buildEvents() {
     markers.append(mark);
   });
   $('#eventCount').textContent = take.events.length;
-  $('#timingOpen').disabled = !take.events.length;
+  $('#storyOpen').disabled = $('#timingOpen').disabled = !take.events.length;
   $('#failCount').textContent = failures ? failures + ' 项失败' : '';
   if (!take.events.length) events.append(el('p', '本次录制没有事件', 'placeholder'));
 }
@@ -1143,6 +1143,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) play(false); });
+installStory();
 $('#timingOpen').onclick = showTiming;
 $('#timingClose').onclick = () => $('#timing').close();
 

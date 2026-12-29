@@ -238,11 +238,40 @@ i { display: inline-block; flex: none; font-style: normal; }
 #detail li::marker { color: var(--muted); }
 #detail .stageJump { display: inline; min-width: 0; height: auto; padding: 1px 4px; color: var(--teal); }
 #detail .stageJump.active { background: var(--mint); font-weight: 700; }
-#photo, #projected, #timing { padding: 0; border: 0; border-radius: 12px; color: var(--ink); max-width: 94vw; }
-#photo::backdrop, #projected::backdrop, #timing::backdrop { background: #122740b3; }
-#timingOpen { flex: none; color: var(--teal); background: var(--mint); height: 26px; font-size: 13px; }
+#photo, #projected, #story, #timing { padding: 0; border: 0; border-radius: 12px; color: var(--ink); max-width: 94vw; }
+#photo::backdrop, #projected::backdrop, #story::backdrop, #timing::backdrop { background: #122740b3; }
+#storyOpen, #timingOpen { flex: none; color: var(--teal); background: var(--mint); height: 26px; font-size: 13px; }
 .events .heading { gap: 6px; }
 #failCount { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#story { width: 1080px; max-height: 94dvh; font-size: 13px; }
+#story[open] { display: flex; flex-direction: column; }
+#story .heading, #story .foot {
+  display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 8px 12px; height: auto;
+}
+#story .foot { color: var(--muted); }
+#story .foot p { margin-left: auto; }
+#story .heading select { padding: 0 5px; height: 30px; }
+#storySave { color: white; background: var(--teal); margin-left: auto; }
+#storyGrid {
+  overflow: auto; padding: 10px; background: #edf3f8; gap: 9px;
+  display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); grid-auto-rows: max-content;
+  align-content: start; min-height: 0;
+}
+#storyGrid button {
+  display: block; padding: 0; height: auto; border: 2px solid transparent; overflow: hidden;
+  background: white; box-shadow: 0 1px 3px #14344f12;
+}
+#storyGrid button:hover { border-color: var(--teal); }
+#storyGrid canvas { width: 100%; height: auto; display: block; }
+@media (max-width: 960px) { #storyGrid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 720px) { #storyGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 510px) {
+  #storyGrid { grid-template-columns: minmax(0,1fr); }
+  #story .heading h2 { flex: 1; }
+  #story .heading select { order: 3; width: calc(50% - 4px); }
+  #story .foot p { font-size: 12px; }
+}
 #timing { width: 830px; max-height: 94dvh; padding-bottom: 12px; font-size: 13px; }
 #timingClose { margin-left: auto; }
 #timingSpan { color: var(--muted); font: 12px var(--mono); }

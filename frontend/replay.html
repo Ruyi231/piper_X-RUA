@@ -14,6 +14,7 @@
   <script src="./replay_pose.js" defer></script>
   <script src="./replay_inspection.js" defer></script>
   <script src="./replay_load.js" defer></script>
+  <script src="./replay_story.js" defer></script>
   <script src="./replay.js" defer></script>
 </head>
 <body>
@@ -122,6 +123,7 @@
       <div class="heading">
         <h2><svg><use href="#list"/></svg>事件列表</h2>
         <span id="eventCount" class="pill"></span><span id="failCount"></span>
+        <button id="storyOpen" aria-haspopup="dialog" title="按画面查看每次请求和实测步骤">分镜</button>
         <button id="timingOpen" aria-haspopup="dialog" title="查看请求和步骤之间的时间间隔">耗时</button>
       </div>
       <div id="events"></div>
@@ -175,6 +177,25 @@
       </table>
     </section>
   </main>
+  <dialog id="story" aria-labelledby="storyTitle">
+    <div class="heading">
+      <h2 id="storyTitle"><svg><use href="#list"/></svg>任务分镜</h2>
+      <select id="storyCam" aria-label="分镜相机"></select>
+      <select id="storyScope" aria-label="分镜内容">
+        <option value="">全部分镜</option>
+        <option value="sample">实测步骤</option>
+        <option value="receipt">请求记录</option>
+      </select>
+      <button id="storySave" disabled title="将本页分镜保存为 PNG">保存 PNG</button>
+      <button id="storyClose">关闭</button>
+    </div>
+    <div id="storyGrid" aria-label="分镜列表"></div>
+    <div class="foot">
+      <span id="storyCount" aria-live="polite"></span>
+      <button id="storyPrev">上一页</button><button id="storyNext">下一页</button>
+      <p>点图跳转 · 实测取该步骤最后一条可核对采样，不等于动作完成。画面标明相对时差。</p>
+    </div>
+  </dialog>
   <dialog id="timing" aria-labelledby="timingTitle">
     <div class="heading">
       <h2 id="timingTitle"><svg><use href="#history"/></svg>请求耗时</h2>

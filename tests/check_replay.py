@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
 from frontend.check_ui import launch_browser, isolated_page
+from tests.check_story import check_story
 from tests.live import service
 
 
@@ -519,6 +520,7 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            check_story(page, history, screenshot, out)
             check_keyframes(page, history)
             checked = False
             if any(e.get('pickup_checks') for e in history['events']):

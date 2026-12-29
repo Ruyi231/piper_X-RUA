@@ -137,7 +137,7 @@ def export(folder, *, start=0., end=None, fps=12, review=False):
             if page.evaluate('() => [take.id, take.duration_ms]') != [uid, info['duration_ms']]:
                 raise ValueError('录制目录和清单不一致')
             page.add_style_tag(content="""
-                .history, #refresh, .avi, .expand, .hint, .tools, #timingOpen, #chartToggle, #ply, #moments {display:none;}
+                .history, #refresh, .avi, .expand, .hint, .tools, #storyOpen, #timingOpen, #chartToggle, #ply, #moments {display:none;}
                 #reviewFlag { background:#fff0dc; color:#8b4614; padding:6px 12px; border-radius:6px;
                   margin-left:auto; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
                 .transport { grid-template-columns:auto minmax(0, 1fr); }
