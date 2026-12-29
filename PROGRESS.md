@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- 复盘视频：掩码异步解码会更换说明框，旧布局有 5/23 条被裁。改为等实测帧解码且重绘完成后定位，新门禁原 1 失败、修后 33 通过；断网两份实录 23/23 可见。新导出双夹姿 `7641da59…` 和跨段持物 `f746b3b4…` 的 15 fps 复盘，共 35 个有标记的定格。12 份本地 AVI 共 4,088 帧索引、解码与定格时钟全部核对，媒体不入仓（`.tmp/review-{aligned-before,aligned02,viewport-before,viewport02,decoding03}.log`）。
 - 跨段掠视：相邻像素相隔约 5 mm，在 4 mm 图中断成多列。仅按已测旧射线、两条原生像素带、独立切面与固定锚点核实，大片另需已测遮挡桥；不改 4 mm 配准和 2 mm 防撞。10 个拒绝样本中 6 次复核到连续表面，另 4 次保留障碍。新门禁原 4 失败，首轮有 1 个反证夹具投影越界，修正并断言可见后 138 通过。镜像、随机换系、缺行、错层等 1,728 个扰动均符合预期（`.tmp/{ray-remainder01,oblique-before,oblique01,oblique02,oblique03,oblique-fuzz02}.log`）。
 - 修复自然播放和整批回执默认显示最后一案初抓掩码。现显示原场景，只有按编号明确选择的关键帧会切到对应掩码。新增门禁原失败。双姿、共享起手、跨段实录各 8 尺寸，断网和隔离 HTTP 的 14+14+21 个关键帧全通过（`.tmp/decision-before-offline.log`、`.tmp/neutral0{1,2,3}-{offline,http}.log`）。
 - [初抓归属对照](docs/cameras/rua_pickup.jpg) 可按候选看拟抓、保留作静态的回波与预检夹姿，不假定选案或夹稳。新增门禁原失败；初轮旧场景默认图与近拍收尾断言各 1 失败，恢复原图默认并单独验证近拍控件清除。双姿态、三方案、跨段实录各断网及隔离 HTTP、旧档两份断网，各 8 尺寸通过。两份新录像 52 个文件 SHA256 一致，1461 帧零丢弃，仅本地（`.tmp/{pickup02,presplit02,trip02}-{offline,http}.log`、`.tmp/pickup-{old,legacy}03-offline.log`）。

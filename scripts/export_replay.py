@@ -71,15 +71,21 @@ def save_movie(page, target, begin, stop, fps, *, moments=(), include_last=False
                         if (!title || instant.ms !== position) throw new Error('关键帧定位失败');
                         tag.textContent = '复盘定格 1 s · ' + title;
                         tag.hidden = false;
-                        const detail = document.querySelector('#detail');
-                        detail.scrollTop = 0;
-                        const note = detail.querySelector('.rayNote,.measurement,.loadSummary');
-                        if (note) detail.scrollTop = Math.max(0,
-                            note.getBoundingClientRect().bottom-detail.getBoundingClientRect().bottom+6);
                     }
                 }""", instant)
                 page.wait_for_function("""() => !pendingDraw && cloudSlot.ready() &&
                     cameras.every(c => c.frame.ready())""")
+                if isinstance(instant, dict):
+                    # A decoded mask changes both the selected pose and
+                    # summary height. Measure it only once rendering is idle.
+                    page.evaluate("""() => {
+                        const detail = document.querySelector('#detail');
+                        detail.scrollTop = 0;
+                        const note = detail.querySelector('.rayNote,.measurement,.loadSummary');
+                        if (!note) return;
+                        const pane = detail.getBoundingClientRect(), box = note.getBoundingClientRect();
+                        detail.scrollTop = Math.max(0, Math.min(box.top-pane.top-4, box.bottom-pane.bottom+6));
+                    }""")
                 image = page.screenshot(type='jpeg', quality=86, animations='disabled')
                 # Reuse one still, but charge every copy to the same AVI limits.
                 for _ in range(copies):

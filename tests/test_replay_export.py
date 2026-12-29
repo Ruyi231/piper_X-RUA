@@ -12,8 +12,15 @@ class Player:
     def __init__(self):
         self.ready = False
         self.times = []
+        self.aligned = []
 
-    def evaluate(self, expression, ms):
+    def evaluate(self, expression, ms=None):
+        if ms is None:
+            # The decoded point mask replaces the summary node. Reading
+            # layout before the decoder is idle measures the wrong box.
+            assert self.ready
+            self.aligned.append(self.times[-1])
+            return
         assert not self.ready
         self.times.append(ms)
 
@@ -57,6 +64,7 @@ def test_review_inserts_exact_short_response_and_both_same_time_clouds(tmp_path)
     assert player.times == [100, {'index': 1, 'ms': 106}, {'index': 2, 'ms': 106}, 200,
                             {'index': 3, 'ms': 211}]
     assert frames == 2+3*10
+    assert player.aligned == [instant for instant in player.times if isinstance(instant, dict)]
     data = target.read_bytes()
     assert unpack_from('<I', data, data.index(b'avih')+8+16)[0] == frames
     start = data.index(b'movi')
