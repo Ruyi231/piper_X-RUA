@@ -38,6 +38,11 @@ async def verify():
 asyncio.run(verify())
 for module in ('legacy_targets', 'grasp_planner', 'local_grasps', 'placement_planner', 'skill_executor'):
     assert 'sim.' + module not in sys.modules, module
+# Even an explicit old HTTP action must not cold-load the entire signal stack
+# on a live server, where the import competes with four render feeds.
+before = set(sys.modules)
+from sim import skill_executor
+assert 'scipy.signal' not in sys.modules.keys() - before
 """
     subprocess.run([sys.executable, '-B', '-X', 'utf8', '-c', program, str(tmp_path)], cwd=ROOT,
                    check=True, timeout=40)

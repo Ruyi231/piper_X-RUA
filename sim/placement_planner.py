@@ -2,8 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import ndimage
-from scipy.signal import fftconvolve
+from scipy import fft, ndimage
 from scipy.spatial import ConvexHull, QhullError
 
 from .perception import MAX_HEIGHT, MAX_SUPPORT, VisionError
@@ -55,6 +54,18 @@ def _footprint(xy):
     return np.all(grid @ hull[:, :2].T + hull[:, 2] <= 3., axis=1).reshape(2*n+1, 2*n+1)
 
 
+def _fits(free, kernel):
+    """All cells of the odd footprint must fit, including asymmetric edges."""
+    # Same zero-padded correlation as before. Use the existing FFT backend
+    # directly: loading scipy.signal during the first legacy request can
+    # stall the live camera feeds. No wraparound into unobserved space.
+    shape = tuple(fft.next_fast_len(n+k-1, real=True) for n, k in zip(free.shape, kernel.shape))
+    spectrum = fft.rfft2(free, shape) * fft.rfft2(kernel[::-1, ::-1], shape)
+    overlap = fft.irfft2(spectrum, shape)
+    x, y = (k//2 for k in kernel.shape)
+    return overlap[x:x+free.shape[0], y:y+free.shape[1]] > kernel.sum()-.5
+
+
 def choose(head, side, uv, points, center):
     u, v = uv
     origin = head[v, u]
@@ -94,8 +105,7 @@ def choose(head, side, uv, points, center):
     # A small flat object top is not a container floor.
     if free.sum()*PITCH**2 < max(6000., 1.2*kernel.sum()*PITCH**2):
         _reject('可见支撑面太小')
-    overlap = fftconvolve(free, kernel[::-1, ::-1], mode='same')
-    fits = overlap > kernel.sum()-.5
+    fits = _fits(free, kernel)
     indices = np.rint((visible[:, :2]-origin[:2])/PITCH).astype(int)+half
     distance = np.linalg.norm(visible[:, :2]-origin[:2], axis=1)
     valid = (fits[tuple(indices.T)] & (distance <= SEARCH) &

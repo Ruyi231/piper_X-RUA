@@ -89,6 +89,21 @@ def test_same_support_relocation_and_no_room():
     assert caught.value.code == 'INVALID_DESTINATION'
 
 
+def test_footprint_fit_preserves_orientation_and_unknown_borders():
+    from sim.placement_planner import _fits
+
+    rng = np.random.default_rng(382)
+    for shape in ((3, 5), (7, 7), (9, 13), (17, 19)):
+        kernel = rng.random(shape) > .6
+        kernel[0, 0], kernel[-1, -1] = True, False
+        for free in (np.ones((35, 46), bool), rng.random((37, 49)) > .03):
+            # Independent discrete oracle: every True offset has to land on
+            # a visible support cell, including near the edges of the image.
+            expected = ndimage.binary_erosion(free, structure=kernel, border_value=0)
+            assert expected.any() and not expected.all()
+            np.testing.assert_array_equal(_fits(free, kernel), expected)
+
+
 def test_raised_support_and_tall_unlabelled_item():
     y, x = np.mgrid[-120:121, -120:121]
     z = np.where((abs(x) < 30) & (abs(y) < 20), 155., 55.)
