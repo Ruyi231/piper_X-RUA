@@ -329,6 +329,41 @@ def spatial_samples(points_mm, pitch=1.5):
     return points_mm[np.unique(keys, return_index=True)[1]]
 
 
+def _visible_sample_count(views, indices, local):
+    """Count observed support, not contact or a measured grasp width.
+
+    A coarse fusion voxel can contain several genuinely distinct rays of a
+    close view. In that case require one *single* calibrated image to resolve
+    a patch, never pooling repeats from other views or unorganized points.
+    """
+    count = len(spatial_samples(local))
+    if count >= 6 or len(local) < 6:
+        return count
+    offset = 0
+    for depth, params in views[:2]:
+        if depth is None:
+            break
+        pixels = indices-offset
+        mask = (pixels >= 0) & (pixels < depth.size)
+        offset += depth.size
+        if mask.sum() < 6:
+            continue
+        rays = pixels[mask]
+        v, u = np.divmod(rays, depth.shape[1])
+        # A line of pixels or a speck provides no two-dimensional patch.
+        if min(np.ptp(u), np.ptp(v)) < 2 or np.linalg.matrix_rank(
+                np.column_stack((u-u.mean(), v-v.mean()))) < 2:
+            continue
+        k = np.asarray(params['K'])
+        pitch = np.median(depth[v, u])*1000/min(abs(k[0, 0]), abs(k[1, 1]))
+        if not 0 < pitch < 1.5:
+            continue
+        cells = spatial_samples(local[mask], pitch=max(.75, pitch))
+        if len(cells) >= 6:
+            count = max(count, len(cells))
+    return count
+
+
 def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, *, cloud=None):
     """Check the visible closing corridor, not an inferred connected component."""
     points, excluded = grasp_cloud(views) if cloud is None else cloud
@@ -366,11 +401,12 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, 
                                  tcp_bounds_mm=np.array([hits.min(0), hits.max(0)]).round(2).tolist())
     # A top surface just above the pads is useful evidence when one side is occluded.
     inside = (a <= 12) & (b <= inner+3) & (z >= -10) & (z <= 55)
-    visible = spatial_samples(np.column_stack((x[inside], y[inside], z[inside])))
-    if len(visible) < 6:
+    local = np.column_stack((x[inside], y[inside], z[inside]))
+    visible = _visible_sample_count(views, nearby[inside], local)
+    if visible < 6:
         raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
     return dict(xyz_mm=list(xyz_mm), rpy_deg=rotation.as_euler('xyz', degrees=True).tolist(),
                 width_mm=expected_width_mm, width_source='rgbd' if inferred else 'hint',
-                opening_mm=opening_mm, visible_samples=len(visible),
+                opening_mm=opening_mm, visible_samples=visible,
                 excluded_arm_samples=excluded,
                 visible_y_span_mm=float(np.ptp(y[inside])))

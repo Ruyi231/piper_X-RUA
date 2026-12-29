@@ -170,3 +170,37 @@ def test_duplicate_pixel_cannot_verify_an_explicit_pose(width_hint):
     with pytest.raises(perception.ClearanceError) as blocked:
         perception.evaluate_grasp([(None, {})], center, orientation, 70., 36., cloud=(hits, 0))
     assert blocked.value.detail['samples'] == len(hits)
+
+
+@pytest.mark.parametrize('mirror', [1, -1])
+def test_close_view_distinguishes_resolved_pixels_from_replayed_specks(mirror):
+    # A small but spatially resolved patch fits in only four coarse voxels.
+    # This checks optical presence with an externally supplied width only.
+    depth = np.full((5, 5), .4)
+    pose = np.eye(4)
+    pose[2, 3] = -.4
+    camera = dict(K=[[mirror*1000., 0, 2], [0, 1000., 2], [0, 0, 1]], T_world_cam=pose)
+    xyz = perception.point_cloud(depth, camera).reshape(-1, 3)
+    assert len(perception.spatial_samples(xyz)) < 6
+
+    def verify(*views, width=34., cloud=None):
+        return perception.evaluate_grasp(views, np.zeros(3), Rotation.identity(), 62., width, cloud=cloud)
+
+    result = verify((depth, camera))
+    assert result['visible_samples'] >= 6 and result['width_source'] == 'hint'
+    assert result['visible_y_span_mm'] == pytest.approx(1.6)
+    # The same tiny patch cannot establish an inferred width. Points without
+    # their original rays and multiple copies of an incomplete view do not
+    # become a resolved optical surface.
+    with pytest.raises(perception.VisionError, match='缺少可见'):
+        verify((depth, camera), width=None)
+    with pytest.raises(perception.VisionError, match='缺少可见'):
+        verify((None, {}), cloud=(np.tile(xyz, (5,1)), 0))
+    depth[1:4] = np.nan
+    depth[:, 1:4] = np.nan
+    with pytest.raises(perception.VisionError, match='缺少可见'):
+        verify((depth, camera), (depth, camera))
+    line = np.full((12, 12), np.nan)
+    np.fill_diagonal(line, .4)
+    with pytest.raises(perception.VisionError, match='缺少可见'):
+        verify((line, camera))
