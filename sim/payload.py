@@ -7,6 +7,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shared.feedback import Hold
+from .depth_evidence import stereo
 from .perception import MAX_HEIGHT, MAX_SPAN, spatial_samples
 from .safety import reject
 
@@ -188,6 +189,23 @@ def _masked_bridge(world, reference, origin, axes, patches):
     return bridges.any()
 
 
+def _anchored_tangents(reference, points, normals):
+    """Check each measured tangent against independent *pickup* samples.
+
+    The current photo can explain a grazing edge, not grow the fixed anchor.
+    A single nearby point or line, even repeated, does not establish a plane.
+    """
+    for point, normal in zip(points, normals):
+        delta = reference.data[reference.query_ball_point(point, .008)]-point
+        plane = delta[abs(delta @ normal) <= .0002]
+        if not len(plane) or np.linalg.norm(plane, axis=1).min() > .005:
+            return False
+        cells = spatial_samples(plane*1000, pitch=1.)
+        if len(cells) < 6 or np.linalg.svd(cells-cells.mean(0), compute_uv=False)[1] < 2.:
+            return False
+    return True
+
+
 @dataclass(frozen=True)
 class Payload:
     arm: str
@@ -356,6 +374,33 @@ class Payload:
                 # continuous one-pixel fringe of the current primary patch.
                 if (previous.query(patch)[0].max() <= .004 and
                         world.adjacent_silhouette(world.points[ids[member]], world.points[ids[labels == primary]])):
+                    matched[member] = True
+        # A grazing view may sample the same facet in columns >4 mm apart.
+        # Do not expand the metric graph. Only try isolated fragments after
+        # establishing identity; no recovered pixel can vouch for another.
+        pending = np.bincount(labels[~matched], minlength=len(count)) > 0
+        eligible = pending & (count >= 3) & (support >= 2) & ((count < 25) | (tight >= .8*count))
+        if stereo(self.eyes) and 0 < np.count_nonzero(eligible) <= 8:
+            raw, _ = reference.query(local)
+            witness = ((labels == primary) | exact[labels]) & (raw <= .002)
+            for label in np.flatnonzero(eligible):
+                member = labels == label
+                if raw[member].max() > .005 or raw[member].min() > .002:
+                    continue
+                test = member
+                if count[label] >= 25:
+                    # A larger disconnected patch also needs a measured
+                    # occluder and tight registration of its dense core.
+                    test = member & (raw > .002)
+                    edges = pairs[components[pairs[:, 0]] == label]
+                    if (np.mean(raw[member] <= .001) < .8 or not _single_core(samples, edges) or
+                            not _masked_bridge(world, reference.data, origin, axes, (visible, cKDTree(local[member])))):
+                        continue
+                if not 0 < test.sum() <= 24:
+                    continue
+                normals = world.fringe_normals(world.points[ids[test]], world.points[ids[witness]],
+                                               labels[witness] == primary)
+                if normals is not None and _anchored_tangents(reference, local[test], normals @ axes):
                     matched[member] = True
         return ids[matched]
 
