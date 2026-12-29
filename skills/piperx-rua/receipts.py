@@ -100,6 +100,13 @@ def check_home_evidence(request, result):
             return
 
 
+def _load_evidence(row):
+    payload = (row.get('grasp') or {}).get('payload')
+    if not payload:
+        return {}
+    return dict(payload={k: payload[k] for k in ('mode', 'samples') if k in payload})
+
+
 def _failure_evidence(row):
     """Keep measured causes for the agent, not a prescribed replacement motion."""
     fields = ('obstruction', 'collision', 'pos_err_mm', 'rot_err_deg')
@@ -129,6 +136,7 @@ def summarize(command, result):
                                         and not result.get('verification')):
         executed = False
     brief = dict(ok=ok, code=code, executed=executed)
+    brief.update(_load_evidence(result))
     if result.get('preflight'):
         brief['preflight'] = result['preflight']
     if result.get('selected_arm'):
@@ -167,7 +175,7 @@ def summarize(command, result):
                       'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase',
                       'reused_prefix_steps', 'duplicate_of', 'similar_pickup_to', 'pickup_arm')
             brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}
-                                    | _failure_evidence(row) for row in evaluations]
+                                    | _failure_evidence(row) | _load_evidence(row) for row in evaluations]
     if (result.get('inspection') or {}).get('frame_id'):
         brief['frame_id'] = result['inspection']['frame_id']
     if command == 'analyze-region':

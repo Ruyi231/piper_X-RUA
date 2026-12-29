@@ -39,6 +39,7 @@ r = batch.compare(receipt_id=rid)
 
 - `compare-programs --frame-id ID --programs JSON [--brief]`，`-` 从 stdin 读 JSON。数组容量 1–4，每项 `{arm?, actions, finish?, hold_reason?}` 是同一阶段的一套候选动作。各项从同一初态独立预检，不串接、不实动、不自动选案。
 - `duplicate_of` 表示重复方案，`similar_pickup_to` 只表示起手夹姿相近，不说明路径相同或夹姿有错。`reused_prefix_steps` 是同批复用的预检步数，不是实动。
+- 首次抓取看每行 `payload`（预览/执行摘要在顶层）。`tracked` 表示按 `samples` 个可见表面样本验证负载，不能保证背面净空。`static` 或缺失不证明负载可穿过狭口或在下一段被追踪；若路线依赖这些证据，不能仅凭 `ok` 执行。先在同帧核对轮廓与净空，无法证实就停。
 - 定位冲突看失败行的 `collision.kind`、`parts` 和 `xyz_mm`（如有）。`clearance_mm` 为有符号间隙，负值表示重叠；`kind=tcp` 时是相对 TCP 下限的余量。TCP 间距充足也可能有连杆碰撞。`normal_0_to_1` 是接触法向，不是可行路径。按 [诊断](recovery.md) 自主改案。
 
 ## 仅限空中交接的可选工具

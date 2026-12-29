@@ -47,6 +47,21 @@ def comparison(*rows):
     return dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=list(rows))
 
 
+def test_payload_evidence_in_each_brief_does_not_choose_a_candidate(sdk):
+    summarize = importlib.import_module('receipts').summarize
+    tracked = dict(mode='tracked', samples=137)
+    static = dict(mode='static', samples=0)
+    result = comparison(*[dict(index=i, ok=True, code='OK', grasp={'payload': p, 'xyz_mm': [1, 2, 3]})
+                          for i, p in enumerate([static, tracked])])
+    brief = summarize('compare-programs', result)
+    assert brief['passed_indices'] == [0, 1] and not brief['executed']
+    assert [row['payload'] for row in brief['evaluations']] == [static, tracked]
+    assert all('grasp' not in row for row in brief['evaluations'])
+    for action in ('preview', 'execute-program'):
+        detail = dict(ok=True, code='OK', steps=[dict(stage='close', arm='right')], grasp={'payload': tracked})
+        assert summarize(action, detail)['payload'] == tracked
+
+
 def test_same_handwritten_plan_from_preview_through_explicit_choice(sdk):
     rua, send = sdk
     rpy = [-28.5, 47, -116]
