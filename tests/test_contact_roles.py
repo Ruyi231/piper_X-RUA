@@ -14,7 +14,7 @@ from tests.rua_trials import OfflineRobot
 from tests.test_segmented_program import photo, segment
 
 
-def _anonymous(tag):
+def _anonymous(tag, size_mm=(62, 32, 40), mass_g=45):
     root = ET.parse(MODEL).getroot()
     for node in root.findall('asset/*[@file]'):
         node.set('file', (OUT/node.get('file')).as_posix())
@@ -26,8 +26,11 @@ def _anonymous(tag):
     piece = root.find("worldbody/body[@name='cube']")
     # An adversarial label resembling a robot link is still not part of it.
     piece.set('name', 'left_part')
-    piece.find('geom').set('name', 'right_part')
-    piece.find('geom').set('size', '.031 .016 .020')
+    geom = piece.find('geom')
+    geom.set('name', 'right_part')
+    geom.set('type', 'cylinder' if len(size_mm) == 2 else 'box')
+    geom.set('size', ' '.join(str(s/2000) for s in size_mm))
+    geom.set('mass', str(mass_g/1000))
     if tag is None:
         piece.attrib.pop('user', None)
     else:
@@ -128,13 +131,13 @@ def _lift(image):
     return arm, actions, uv
 
 
-def _place(robot, x, y, angle):
-    m = _anonymous('2')
+def _place(robot, x, y, angle, size_mm=(62, 32, 40), mass_g=45):
+    m = _anonymous('2', size_mm, mass_g)
     robot._cache_model('classic', m)
     robot.reset('unknown')
     d = robot._live
     a = np.radians(angle)/2
-    d.joint('object').qpos[:] = [x/1000, y/1000, .022, np.cos(a), 0, 0, np.sin(a)]
+    d.joint('object').qpos[:] = [x/1000, y/1000, (size_mm[-1]/2+2)/1000, np.cos(a), 0, 0, np.sin(a)]
     d.joint('bin_joint').qpos[1] = -np.sign(y)*.125
     mj.mj_step(m, d, nstep=260)
     frame = photo(robot)
