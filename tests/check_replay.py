@@ -181,7 +181,8 @@ def check_inspection(page, event, index, screenshot):
                 settled()
             screenshot(f'inspection-{width}')
     page.locator('#events button').nth(index+1).click()
-    assert not page.is_visible('#viewpoints') and not page.locator('.viewStats').count()
+    assert not page.locator('#optics,.viewStats').count()
+    assert page.is_visible('#viewpoints') == page.is_visible('#pickupSelect')
     print('inspection views, measured baseline, synchronization, gaps, toggles and 8 sizes PASS; calibrated:', tagged)
 
 
@@ -262,6 +263,91 @@ def check_load(page, history, screenshot):
     page.locator('#events button').first.click()
     assert not page.locator('#loadFit').count() and not page.locator('.loadSummary').count()
     print('passive registration, same-time raw toggle, local zoom, incomplete checks and 8 sizes PASS')
+
+
+def check_pickups(page, history, screenshot):
+    def settle():
+        page.wait_for_function('() => !pendingDraw && cloudSlot.ready() && cameras.every(c=>c.frame.ready())')
+
+    rows = [(i,e) for i,e in enumerate(history['events']) if e.get('pickup_checks')]
+    assert rows
+    for i, event in rows:
+        checks = event['pickup_checks']
+        page.locator('#events button').nth(i).click()
+        settle()
+        assert page.is_visible('#pickupSelect') and '初抓' in page.inner_text('.loadSummary')
+        assert page.evaluate('pickupChecks.length') == len(checks)
+        for check in checks:
+            key = str(check['cloud'])
+            page.select_option('#pickupSelect', key)
+            settle()
+            assert page.input_value('#pickupSelect') == key
+            assert page.evaluate('shownCloud') == check['cloud']
+            assert int(page.input_value('#seek')) == check['t_ms']
+            assert page.evaluate('loadCheck.s.candidates') == check['candidates']
+            assert page.evaluate('loadCheck.s.stage') == check['stage']
+            assert page.is_visible('.loadLegend') and not page.is_disabled('#loadFit')
+            assert page.is_disabled('.loadLegend .matched') != check['matched']
+            assert '不代表' in page.inner_text('.loadSummary')
+            assert page.is_visible('#pickupHint')
+            page.click('#layers button[data-layer=preview]')
+            settle()
+            assert not page.is_visible('#pickupHint')
+            page.click('#layers button[data-layer=preview]')
+            settle()
+            assert page.is_visible('#pickupHint')
+            page.click('#loadFit')
+            settle()
+            assert page.evaluate('localFit')
+            if check['shown_matched']:
+                page.click('.loadLegend .matched')
+                settle()
+                assert page.evaluate('!loadCheck.show[0] && loadCheck.show[1]')
+                page.click('.loadLegend .matched')
+            if event['action'] == 'compare_programs':
+                screenshot(f'pickup-mask-{i}-{key}')
+            raw = page.evaluate('loadCheck.raw.index')
+            page.select_option('#pickupSelect', str(raw))
+            settle()
+            assert page.evaluate('shownCloud') == raw and not page.is_visible('.loadLegend')
+            assert page.is_disabled('#loadFit') and not page.evaluate('localFit')
+            assert not page.is_visible('#pickupHint') and '预检夹姿 ·' not in page.inner_text('.loadSummary')
+        assert page.evaluate("""() => {
+            const event = take.events[selected], rows = take.clouds;
+            for (const change of [s=>s.t_ms++,s=>s.stage++,s=>s.matched_points++,
+                      s=>s.arm='other', s=>s.tcp_mm[1]+=5, s=>s.candidates.push(s.candidates[0])]) {
+                const fake = structuredClone(event);
+                change(fake.pickup_checks[0]);
+                if (pickupReports(fake,rows).length) return false;
+            }
+            const altered = structuredClone(rows);
+            const mask = altered.find(c=>c.index===event.pickup_checks[0].cloud);
+            mask.pickup_view.candidate++;
+            if (pickupReports(event,altered).length) return false;
+            const mixed = structuredClone(event);
+            if (mixed.pickup_checks.length > 1) {
+                const [a,b] = mixed.pickup_checks;
+                [a.cloud,b.cloud] = [b.cloud,a.cloud];
+                if (pickupReports(mixed,rows).length) return false;
+            }
+            return !pickupReports({...event, preflight:'physics'},rows).length;
+        }""")
+    page.locator('#events button').nth(rows[0][0]).click()
+    page.select_option('#pickupSelect', str(rows[0][1]['pickup_checks'][0]['cloud']))
+    settle()
+    for width, height in [(1920,1080), (1366,768), (1280,720), (960,720),
+                          (768,864), (640,720), (390,844), (320,680)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        settle()
+        assert page.locator('html,.card,#viewpoints,.loadSummary,.loadLegend').evaluate_all(
+            'els => els.every(e=>e.scrollWidth<=e.clientWidth+2)'), (width,height)
+        assert page.locator('#plot').bounding_box()['height'] > 120
+        if width in (1920,390):
+            screenshot(f'pickup-{width}')
+    page.set_viewport_size(dict(width=1536,height=864))
+    page.locator('#events button').first.click()
+    assert not page.locator('#pickupSelect').count()
+    print(len(rows),'initial assignments: shared and distinct candidates, actual timing, layers, 8 sizes PASS')
 
 
 def check_keyframes(page, history):
@@ -418,6 +504,11 @@ def check_viewer(http, uid, out, *, folder=None):
 
             check_keyframes(page, history)
             checked = False
+            if any(e.get('pickup_checks') for e in history['events']):
+                check_pickups(page, history, screenshot)
+                # The three-option demonstration also exercises the full set
+                # of pose, timing, projection, feedback and measurement controls.
+                checked = not any(len(e.get('evaluations', [])) == 3 for e in history['events'])
             for index, event in enumerate(history['events'][:-1]):
                 views = event.get('inspection', {}).get('views', [])
                 if len(views) == 4 and event.get('geometry'):

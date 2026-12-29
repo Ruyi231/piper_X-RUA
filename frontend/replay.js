@@ -402,12 +402,27 @@ function showLinks(event) {
   if (links.childElementCount) detail.append(links);
 }
 let inspection, measurement, showOptics = true, shownCloud, pinnedCloud, loadCheck, localFit = false;
+let pickupChecks = [];
 function jumpCloud(frame) {
   play(false);
   if (!layers.cloud) $('#layers [data-layer=cloud]').click();
   renderTime(frame.t_ms, true, selected, take.clouds.indexOf(frame));
 }
 function markExposure() {
+  const pick = pickupChecks.find(v => v.frame.index === shownCloud);
+  if (pick && pick !== loadCheck) {
+    loadCheck = pick;
+    showViewpoints();
+    detail.querySelector('.loadSummary')?.replaceWith(loadDetail(pick));
+  }
+  const picker = $('#pickupSelect');
+  if (picker) {
+    picker.value = (pick || loadCheck?.raw?.index === shownCloud) ? String(shownCloud) : '';
+    const summary = detail.querySelector('.loadSummary');
+    if (summary && summary.dataset.mask !== String(Boolean(pick))) {
+      summary.replaceWith(loadDetail(loadCheck, Boolean(pick)));
+    }
+  }
   for (const button of document.querySelectorAll('#viewpoints [data-cloud], .viewStats [data-cloud]')) {
     button.classList.toggle('active', Number(button.dataset.cloud) === shownCloud);
   }
@@ -430,7 +445,7 @@ function showViewpoints() {
       markExposure();
       fitData();
       resetView();
-    });
+    }, pickupChecks);
     return;
   }
   row.hidden = !inspection?.wrists.length;
@@ -526,7 +541,7 @@ function showDetail(event) {
     if (frame === inspection.fusion && !showOptics) $('#optics')?.click();
     jumpCloud(frame);
   }));
-  if (loadCheck) detail.append(loadDetail(loadCheck));
+  if (loadCheck) detail.append(loadDetail(loadCheck, loadCheck.frame?.index === shownCloud));
   if (measurement) detail.append(measurementDetail(measurement));
   const hit = eventHit(event);
   if (hit) detail.append(el('p', collisionText(hit), 'bad'));
@@ -590,7 +605,8 @@ function selectEvent(index) {
   localFit = false;
   inspection = inspectionReport(event, take.clouds);
   measurement = measurementReport(event, take.events);
-  loadCheck = loadReport(event, take.clouds);
+  pickupChecks = pickupReports(event, take.clouds);
+  loadCheck = loadReport(event, take.clouds) || pickupChecks[0];
   showCandidates(event);
   showViewpoints();
   showDetail(event);
@@ -649,6 +665,8 @@ function fitData() {
   if (!take) return;
   if (localFit && cloud.length && loadCheck?.frame?.index === shownCloud) {
     for (const q of cloud) include(q.xyz);
+    const glyph = jawGlyph(loadCheck.pose);
+    if (glyph) [...glyph.tips, glyph.tail].forEach(include);
     return;
   }
   if (measurement) {
@@ -696,6 +714,13 @@ function fitData() {
 function matchesCloud(frame, data) {
   if (!Array.isArray(data?.points) || data.points.length !== frame.count || !data.points.every(point)) return false;
   if (!['source','index','event','color','t_ms','count'].every(k => data[k] === frame[k])) return false;
+  if (frame.color === 'pickup' || data.pickup_view) {
+    const a = frame.pickup_view, b = data.pickup_view;
+    if (!a || !b || !['stage','arm','candidate','tcp_mm','shown_matched'].every(
+      k => JSON.stringify(a[k]) === JSON.stringify(b[k]))) return false;
+    return data.points.every((p,i) => i < a.shown_matched ?
+      p[3] === 0 && p[4] === 133 && p[5] === 118 : p[3] === 199 && p[4] === 92 && p[5] === 26);
+  }
   const a = frame.inspection_view, b = data.inspection_view;
   if (!a || !b) return !a && !b;
   return ['ordinal','camera','width','height','K','T_world_cam'].every(k =>
@@ -703,6 +728,10 @@ function matchesCloud(frame, data) {
 }
 const cloudSlot = mediaSlot(async (index, signal) => {
   const frame = take.clouds[index];
+  if (frame.color === 'pickup') {
+    const event = take.events.find(e=>e.number === frame.event);
+    if (!pickupReports(event,take.clouds).some(r=>r.frame === frame)) throw new Error('初抓点云与候选不符');
+  }
   const data = await source.cloud(frame.index, signal);
   if (!matchesCloud(frame,data)) throw new Error('点云与录制索引不符');
   return data.points.map(p => {
@@ -716,7 +745,7 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   shownCloud = frame.index;
   markExposure();
   const info = $('#cloudInfo');
-  const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色', registration: '采样归属'}[frame.color];
+  const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色', registration: '采样归属', pickup: '预检划分'}[frame.color];
   info.textContent = join(cloud.length.toLocaleString('zh-CN') + ' 点', stamp(frame.event) && '#' + frame.event, mode, frame.source);
   info.title = join(info.textContent, clock(frame.t_ms));
   info.classList.remove('bad');
@@ -908,6 +937,13 @@ function draw() {
     if (group.visible) for (const path of group.paths) curve(ink, project, path, group.color);
   }
   let showHint = false;
+  const showPickup = layers.preview && loadCheck?.pose && loadCheck.frame.index === shownCloud &&
+    loadCheck.s.candidates.some(i => candidates.get(i)?.visible);
+  $('#pickupHint').hidden = !showPickup;
+  if (showPickup) {
+    drawJaw(ink, project, loadCheck.pose, '#8b36bd');
+    showHint = true;
+  }
   for (const group of candidates.values()) {
     if (layers.request && group.visible && group.pose) {
       drawJaw(ink, project, group.pose, group.color);
@@ -957,12 +993,13 @@ function syncCloud(jump) {
   const index = pinnedCloud ?? indexAt(take.clouds, position);
   const single = event?.action === 'pixel_to_3d';
   const region = ['get_pointcloud','measure_geometry'].includes(event?.action);
-  const foreign = region && (!stamp(event.number) || event.number !== take.clouds[index]?.event);
+  const partition = ['registration','pickup'].includes(take.clouds[index]?.color);
+  const foreign = (region || partition) && (!stamp(event?.number) || event.number !== take.clouds[index]?.event);
   cloudSlot(layers.cloud && !single && !foreign ? index : -1, jump);
   if (single || foreign || pinnedCloud === -1) {
     const info = $('#cloudInfo');
     const label = measurement?.xyz ? '像素 '+measurement.uv.join(', ')+' · Z '+number(measurement.xyz[2])+' mm' :
-      single ? '无有效反投影' : foreign ? '无对应选区点云' : '本次请求无点云';
+      single ? '无有效反投影' : foreign && region ? '无对应选区点云' : '本次请求无点云';
     info.textContent = info.title = layers.cloud ? label : '点云已隐藏';
   }
 }
@@ -1127,6 +1164,7 @@ function reset(title) {
   play(false);
   take = source = null;
   measurement = loadCheck = inspection = shownCloud = pinnedCloud = undefined;
+  pickupChecks = [];
   localFit = false;
   showOptics = true;
   signals(null, 0, -1);
