@@ -264,6 +264,66 @@ def check_load(page, history, screenshot):
     print('passive registration, same-time raw toggle, local zoom, incomplete checks and 8 sizes PASS')
 
 
+def check_measurements(page, history, jump, screenshot):
+    """A single-pixel return must never look like the preceding request's cloud."""
+    def settle():
+        page.wait_for_function('() => !pendingDraw && cloudSlot.ready() && cameras.every(c=>c.frame.ready())')
+
+    for index in (1, 3):
+        jump(index)
+        settle()
+        row = history['events'][index]
+        assert page.evaluate('measurement.span') == row['span_mm']
+        assert page.evaluate('measurement.median') == row['median_mm']
+        assert page.evaluate('cloudEvent') == row['number']
+        assert f"{row['valid_count']:,}" in page.inner_text('.measurement')
+        assert "不是物体尺寸" in page.inner_text('.measurement')
+        assert page.evaluate("""() => {
+            const original = take.events[selected];
+            const copy = structuredClone(original);
+            copy.span_mm[0] += 5;
+            return !measurementReport(copy,take.events) &&
+              !measurementReport({...original,valid_count:0},take.events);
+        }""")
+        if index == 3:
+            screenshot('replay-extents')
+    jump(2)
+    settle()
+    event = history['events'][2]
+    assert page.evaluate('measurement.xyz') == event['xyz_mm']
+    assert page.evaluate('measurement.eye.map(Math.round)') == [190, 0, 600]
+    assert str(event['request']['u']) in page.inner_text('#cloudInfo')
+    assert page.is_hidden('#ply') and page.evaluate('shownCloud === undefined && !cloud.length')
+    assert f"{event['depth_m']*1000:.1f} mm" in page.inner_text('.measurement')
+    assert page.evaluate("""() => {
+        const p = take.events[selected];
+        for (const bad of [{valid:false},{ok:false},{xyz_mm:[0,0,0,0]},{depth_m:0}]) {
+            if (measurementReport({...p,...bad},take.events)) return false;
+        }
+        for (const changed of [{depth_m:p.depth_m+.05},{request:{...p.request,u:0}}]) {
+            if (measurementReport({...p,...changed},take.events)?.eye) return false;
+        }
+        const later = {...take.events[0], end_ms:p.t_ms+1};
+        return !measurementReport(p,[]).eye && !measurementReport(p,[later]).eye &&
+               !measurementReport(p,[...take.events,take.events[0]]).eye;
+    }""")
+    screenshot('replay-ray')
+    old = page.locator('#plot').screenshot()
+    page.click('#layers button[data-layer=cloud]')
+    settle()
+    assert page.locator('#plot').screenshot() != old
+    page.click('#layers button[data-layer=cloud]')
+    settle()
+    assert page.locator('#plot').screenshot() == old and page.is_hidden('#ply')
+    # At the start of a measurement a previous request's cloud may exist,
+    # but its own cloud has not been sampled yet.
+    page.evaluate('() => renderTime(take.events[3].t_ms,true,3)')
+    settle()
+    if history['events'][3]['t_ms'] < history['clouds'][1]['t_ms']:
+        assert page.is_hidden('#ply') and '无对应' in page.inner_text('#cloudInfo')
+    print('pixel ray, calibrated origin, ROI statistics, empty/stale views and layer isolation PASS')
+
+
 def check_viewer(http, uid, out, *, folder=None):
     if folder:
         url = (Path(__file__).resolve().parents[1]/'frontend'/'replay.html').as_uri()
@@ -323,7 +383,9 @@ def check_viewer(http, uid, out, *, folder=None):
                 return
             assert len(history['events']) == 8
             check_timing(page, history, screenshot)
+            check_measurements(page, history, jump, screenshot)
             jump(1)
+            settled()
             page.get_by_text('查看观测选点', exact=True).click()
             page.wait_for_function("document.querySelector('#photo span').textContent.includes('ROI')")
             screenshot('replay-roi')

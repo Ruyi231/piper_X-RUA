@@ -15,6 +15,86 @@ function recordedProjector(calibration) {
   };
 }
 
+// Inspect the reported numbers, not the extrema of the downsampled preview.
+// Only draw a ray if this exact exposure confirms both pixel and optical Z.
+function measurementReport(event, events) {
+  if (event?.ok !== true) return null;
+  const xyz = p => point(p) && p.length === 3;
+  const {cam_id:id, u, v} = event.request || {};
+  if (event.action === 'pixel_to_3d') {
+    const {xyz_mm:p, depth_m:z, observation} = event;
+    if (!xyz(p) || event.valid !== true || !finite(z) || z <= 0 ||
+        !stamp(u) || u >= 640 || !stamp(v) || v >= 480) return null;
+    const result = {xyz:p, depth:z*1000, uv:[u,v]};
+    const matches = events.filter(e => stamp(observation) && e.number === observation);
+    const shot = matches.length === 1 ? matches[0] : null;
+    const meta = shot?.calibration?.[id];
+    const uv = recordedProjector(meta)?.(p);
+    if (!uv || shot.ok !== true || !stamp(shot.end_ms) || shot.end_ms > event.t_ms ||
+        !list(shot.snapshots).includes(id) ||
+        Math.hypot(uv[0]-u-.5, uv[1]-v-.5) > .01) return result;
+    const t = meta.T_world_cam;
+    const eye = p.map((_,i) => t[i][3]*1000);
+    const depth = p.reduce((d,n,i) => d+(n-eye[i])*t[i][2],0);
+    if (Math.abs(depth-result.depth) <= .05 && opticalFrame({...meta,width:640,height:480},eye)) {
+      result.eye = eye;
+    }
+    return result;
+  }
+  if (!['get_pointcloud','measure_geometry'].includes(event.action)) return null;
+  const {min_mm:lo,max_mm:hi,median_mm:median,span_mm:span,valid_count:count} = event;
+  if (!stamp(count) || !count || ![lo,hi,median,span].every(xyz) ||
+      span.some((n,i) => n < 0 || Math.abs(hi[i]-lo[i]-n) > .01 ||
+        median[i] < lo[i] || median[i] > hi[i])) return null;
+  return {lo, hi, median, span, count};
+}
+
+function measurementDetail(m) {
+  const box = el('div','','measurement');
+  const triple = p => p.map(number).join(' / ')+' mm';
+  if (m.xyz) {
+    box.append(el('strong','像素 '+m.uv.join(', ')+' → XYZ '+triple(m.xyz)));
+    box.append(el('p','光学深度 '+number(m.depth)+' mm · '+
+      (m.eye ? '虚线连接原相机光心与回波，不是轨迹' : '无匹配标定，仅显示测量点'),'meta'));
+  } else {
+    box.append(el('strong','ROI · '+m.count.toLocaleString('zh-CN')+' 个有效样本'));
+    box.append(el('p','XYZ 跨度 '+triple(m.span)), el('p','逐轴中位数 '+triple(m.median)));
+    box.append(el('p','虚框仅为所测点的坐标范围，不是物体尺寸或净空。','meta'));
+  }
+  return box;
+}
+
+function drawMeasurement(ctx, project, m) {
+  ctx.save();
+  ctx.lineWidth = 1.75;
+  ctx.strokeStyle = '#173b67';
+  ctx.setLineDash([5,4]);
+  ctx.beginPath();
+  if (m.xyz) {
+    const q = project(m.xyz);
+    if (m.eye) {
+      const eye = project(m.eye);
+      segment(ctx, eye, q);
+      ctx.stroke();
+      ctx.fillStyle = '#345677';
+      ctx.fillRect(eye[0]-4, eye[1]-4, 8, 8);
+    }
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(q[0],q[1],7,0,Math.PI*2);
+    ctx.fillStyle = '#ffda74'; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(q[0],q[1],2,0,Math.PI*2);
+    ctx.fillStyle = '#173b67'; ctx.fill();
+  } else {
+    const corners = Array.from({length:8}, (_,i) =>
+      project(m.lo.map((v,k) => i & (1<<k) ? m.hi[k] : v)));
+    for (const [i,q] of corners.entries()) {
+      for (const bit of [1,2,4]) if (!(i & bit)) segment(ctx,q,corners[i|bit]);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function projectionCameras(exposure) {
   // A moving wrist during action is not a fixed observer.
   return cameras.filter(({ id }) => ['head_overview', 'table_side'].includes(id) &&

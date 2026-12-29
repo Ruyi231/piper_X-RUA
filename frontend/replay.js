@@ -401,7 +401,7 @@ function showLinks(event) {
   }
   if (links.childElementCount) detail.append(links);
 }
-let inspection, showOptics = true, shownCloud, loadCheck, localFit = false;
+let inspection, measurement, showOptics = true, shownCloud, loadCheck, localFit = false;
 function jumpCloud(frame) {
   play(false);
   if (!layers.cloud) $('#layers [data-layer=cloud]').click();
@@ -528,6 +528,7 @@ function showDetail(event) {
     jumpCloud(frame);
   }));
   if (loadCheck) detail.append(loadDetail(loadCheck));
+  if (measurement) detail.append(measurementDetail(measurement));
   const hit = eventHit(event);
   if (hit) detail.append(el('p', collisionText(hit), 'bad'));
   for (const group of candidates.values()) candidateDetail(group);
@@ -589,6 +590,7 @@ function selectEvent(index) {
   $('#next').disabled = index + 1 >= take.events.length;
   localFit = false;
   inspection = inspectionReport(event, take.clouds);
+  measurement = measurementReport(event, take.events);
   loadCheck = loadReport(event, take.clouds);
   showCandidates(event);
   showViewpoints();
@@ -649,6 +651,12 @@ function fitData() {
   if (localFit && cloud.length && loadCheck?.frame?.index === shownCloud) {
     for (const q of cloud) include(q.xyz);
     return;
+  }
+  if (measurement) {
+    include(measurement.xyz);
+    include(measurement.eye);
+    include(measurement.lo);
+    include(measurement.hi);
   }
   if (showOptics && inspection?.wrists.some(v => v.origin)) {
     for (const v of inspection.wrists) {
@@ -923,6 +931,9 @@ function draw() {
   $('.poseHint').hidden = !showHint;
   const optics = showOptics && inspection?.wrists.some(v => v.origin);
   if (optics) drawInspection(ink, project, inspection, shownCloud);
+  if (measurement && layers.cloud && (measurement.xyz || cloudEvent === event.number)) {
+    drawMeasurement(ink, project, measurement);
+  }
   failure(ink, project, eventHit(event)?.xyz_mm);
   for (const group of candidates.values()) {
     if (group.visible) failure(ink, project, group.row?.collision?.xyz_mm, '#' + group.index);
@@ -943,7 +954,18 @@ $('#jawView').onclick = () => {
   repaint();
 };
 function syncCloud(jump) {
-  cloudSlot(layers.cloud ? indexAt(take.clouds, position) : -1, jump);
+  const event = take.events[selected];
+  const index = indexAt(take.clouds, position);
+  const single = event?.action === 'pixel_to_3d';
+  const region = ['get_pointcloud','measure_geometry'].includes(event?.action);
+  const foreign = region && (!stamp(event.number) || event.number !== take.clouds[index]?.event);
+  cloudSlot(layers.cloud && !single && !foreign ? index : -1, jump);
+  if (single || foreign) {
+    const info = $('#cloudInfo');
+    const label = measurement?.xyz ? '像素 '+measurement.uv.join(', ')+' · Z '+number(measurement.xyz[2])+' mm' :
+      single ? '无有效反投影' : '无对应选区点云';
+    info.textContent = info.title = layers.cloud ? label : '点云已隐藏';
+  }
 }
 for (const button of document.querySelectorAll('#layers button')) {
   const key = button.dataset.layer;
@@ -1006,7 +1028,6 @@ function renderTime(ms, jump = false, preferred) {
   seek.style.setProperty('--progress', (take.duration_ms ? position/take.duration_ms*100 : 0) + '%');
   $('#now').textContent = clock(position);
   for (const { id, frame } of cameras) frame(indexAt(take.cameras[id], position), jump);
-  syncCloud(jump);
   const sample = indexAt(take.samples, position);
   const stale = sample >= 0 && position - take.samples[sample].t_ms > SAMPLE_GAP_MS;
   feedback(stale ? MISSING_SAMPLE : sample);
@@ -1015,6 +1036,7 @@ function renderTime(ms, jump = false, preferred) {
   // Simultaneous requests remain independently selectable.
   if (!jump && selected >= 0 && take.events[index]?.t_ms === take.events[selected].t_ms) index = selected;
   selectEvent(preferred ?? index);
+  syncCloud(jump);
 }
 function play(on) {
   cancelAnimationFrame(playFrame);
@@ -1102,7 +1124,7 @@ function reset(title) {
   session = new AbortController();
   play(false);
   take = source = null;
-  loadCheck = inspection = shownCloud = undefined;
+  measurement = loadCheck = inspection = shownCloud = undefined;
   localFit = false;
   showOptics = true;
   signals(null, 0, -1);
