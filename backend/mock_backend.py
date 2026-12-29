@@ -7,7 +7,7 @@ from time import monotonic
 
 from PIL import Image, ImageDraw, ImageFont
 
-from shared.objects import GSO_BINS, GSO_LAYOUTS
+from shared.objects import GSO_BINS, GSO_LAYOUTS, WORK_ITEMS
 from shared.schemas import (
     ActionResult, ArmState, Camera, CameraView, GripperRequest, RobotBackend, RobotState,
     Scene, StepRequest, TaskObject,
@@ -29,9 +29,10 @@ STATIONS = {
 def _items(scene):
     if scene in STATIONS:
         return [TaskObject(id=k, name=name, xyz_mm=p) for k, name, p in STATIONS[scene]]
-    if scene in GSO_LAYOUTS:
+    if scene in GSO_LAYOUTS or scene in WORK_ITEMS:
+        layout = WORK_ITEMS.get(scene) or GSO_LAYOUTS[scene]
         return [TaskObject(id=k, name=name, xyz_mm=(1000*x, 1000*y, 25))
-                for k, (name, x, y) in GSO_LAYOUTS[scene].items()]
+                for k, (name, x, y) in layout.items()]
     y = 180 if scene == 'single_pick_place' else 100
     return [TaskObject(id='cube', name='橙色积木', xyz_mm=(60, y, 20))]
 
@@ -53,7 +54,7 @@ def _draw_table(draw, state):
     elif state.scene == 'rail_slider':
         draw.rectangle(bounds(-39, 70, 86, 39), fill='#344561', outline='#aabdd1')
         draw.rectangle(bounds(RAIL_END, 70, 22, 39), fill=green)
-    elif state.scene not in STATIONS:
+    elif state.scene not in STATIONS and state.scene not in WORK_ITEMS:
         draw.rectangle(bounds(*_bin(state.scene), 75, 75), fill='#614b37', outline='#efcf9f', width=3)
     colors = {'puck': '#f65249', 'slider': '#ffc431', 'button_blue': '#287eff',
               'button_orange': '#ff8821', 'blue_mug': '#43caca', 'teal_bowl': '#48c1da',
@@ -92,7 +93,7 @@ class MockRobotBackend(RobotBackend):
                 left=ArmState(xyz_mm=(0, 180, 200), rpy_deg=(0, 0, 0), jaw_mm=100),
                 right=ArmState(xyz_mm=(0, -180, 200), rpy_deg=(0, 0, 0), jaw_mm=100),
                 objects=items,
-                object_mm=None if scene in STATIONS else items[0].xyz_mm,
+                object_mm=None if scene in STATIONS or scene in WORK_ITEMS else items[0].xyz_mm,
                 scene=scene,
                 camera_views={
                     "head_overview": CameraView(right=(0, -.5, 0), down=(-.27, 0, 0)),
@@ -192,6 +193,9 @@ class MockRobotBackend(RobotBackend):
                     pose.jaw_mm = start + (target - start) * i / 8
                 else:
                     setattr(pose, field, tuple(a + (b - a) * i / 8 for a, b in zip(start, target)))
+                if self._state.scene in WORK_ITEMS:
+                    # A mock cannot verify support, insertion or lid alignment.
+                    continue
                 if self._state.scene not in STATIONS:
                     self._place(arm, jaw)
                 elif field == 'xyz_mm':

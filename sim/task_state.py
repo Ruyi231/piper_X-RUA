@@ -1,5 +1,5 @@
 """Simulator-only task scoring for Web/episodes. No target poses enter RUA planning."""
-from shared.objects import GSO_LAYOUTS
+from shared.objects import GSO_LAYOUTS, WORK_ITEMS
 from shared.schemas import TaskObject
 from .scene_builder import BIN_HALF, RIM
 from .task_stations import STATIONS
@@ -7,10 +7,11 @@ from .task_stations import STATIONS
 
 def task_state(d, scene, score):
     if score is not None:
-        progress, success = score
+        progress, success, checks = score
+        names = ({k: v[0] for k, v in WORK_ITEMS[scene].items()} if scene in WORK_ITEMS else STATIONS[scene])
         objects = [TaskObject(id=name, name=label, xyz_mm=d.body(name).xipos*1000)
-                   for name, label in STATIONS[scene].items()]
-        return dict(objects=objects, task_progress=progress, task_success=success)
+                   for name, label in names.items()]
+        return dict(objects=objects, task_progress=progress, task_success=success, task_checks=checks)
 
     m, box = d.model, d.body('bin')
     objects = []

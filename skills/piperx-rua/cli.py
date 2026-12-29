@@ -238,7 +238,7 @@ def send(method, route, body=None, *, timeout):
         # simulator-only object poses, completion flags or collision contacts.
         for payload in (result, result.get('state')):
             if isinstance(payload, dict):
-                for key in ('objects', 'object_mm', 'task_success', 'task_progress', 'in_box'):
+                for key in ('objects', 'object_mm', 'task_success', 'task_progress', 'task_checks', 'in_box'):
                     payload.pop(key, None)
         return result
     except (OSError, HTTPException, ValueError) as exc:

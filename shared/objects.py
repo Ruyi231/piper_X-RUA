@@ -18,3 +18,16 @@ GSO_HOMES = {
     'gso_semantic_sorting': {'left': (0., .20, .17), 'right': (.02, -.055, .17)},
     'gso_relayout': {'left': (-.040, .025, .175), 'right': (.015, -.255, .180)},
 }
+
+# Physical task layouts, never inputs to the planning or skill layer.
+# Labels and initial table XY (metres) are shared with the display-only mock.
+WORK_ITEMS = {
+    'kitchen_breakfast': {
+        'blue_mug': ('蓝绿马克杯', .030, .110),
+        'chocolates': ('巧克力礼盒', .010, -.140),
+    },
+    'kitchen_canister': {
+        'tea_tin': ('青瓷茶罐', -.045, .170),
+        'tea_lid': ('木盖', -.050, -.175),
+    },
+}

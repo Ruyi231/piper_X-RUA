@@ -4,6 +4,7 @@ from typing import get_args
 import numpy as np
 
 from shared.scenes import SCENES
+from shared.objects import WORK_ITEMS
 from shared.schemas import CAMERAS, Scene
 from sim.task_stations import STATIONS
 from tests.rua_trials import OfflineRobot
@@ -11,11 +12,13 @@ from tests.rua_trials import OfflineRobot
 
 def test_catalog_reset_round_trip():
     assert set(get_args(Scene)) == set(SCENES)
-    assert {k for k, v in SCENES.items() if v['kind'] != 'place'} == set(STATIONS)
+    assert {k for k, v in SCENES.items() if v['kind'] != 'place'} == set(STATIONS) | set(WORK_ITEMS)
+    assert set(STATIONS).isdisjoint(WORK_ITEMS)
     robot = OfflineRobot()
     try:
         for scene in (*STATIONS, 'gso_relayout', 'single_pick_place', *STATIONS):
             assert robot.reset(scene).ok
+            assert len(robot._models) <= 4 and robot._arm_views.keys() == robot._models.keys()
             for _ in range(125):
                 robot._tick()
             state = robot.state()

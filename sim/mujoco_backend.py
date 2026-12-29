@@ -1,5 +1,6 @@
 """Real-time MuJoCo driver. Only the physics thread advances the live scene."""
 from copy import copy
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from threading import Event, Lock, Thread
 from uuid import uuid4
@@ -10,7 +11,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from shared.feedback import CONTACT_N, JawReading
-from shared.objects import GSO_LAYOUTS
+from shared.objects import GSO_LAYOUTS, WORK_ITEMS
 from shared.guarded_contact import TouchGate
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
@@ -65,7 +66,7 @@ class MuJoCoBimanualBackend(RobotBackend):
 
     def __init__(self):
         self.model = None
-        self._models = {}
+        self._models = OrderedDict()
         self._arm_views = {}
         self._renderer = None
         self._lock = Lock()
@@ -94,22 +95,28 @@ class MuJoCoBimanualBackend(RobotBackend):
         # The options refer to render groups assigned on this exact model.
         self._arm_views[variant] = arm_depth_options(model)
         self._models[variant] = model
+        # Keep a small hot set rather than accumulating every scanned mesh
+        # and every room texture after a tour of the entire catalogue.
+        if len(self._models) > 4:
+            evicted, _ = self._models.popitem(last=False)
+            del self._arm_views[evicted]
 
     def reset(self, scene: Scene) -> ActionResult:
         # Compile off-lock. The old scene keeps running until the complete new
         # model, controller and contact map can be swapped in together.
-        variant = scene if scene in GSO_LAYOUTS or scene in STATIONS else 'classic'
+        variant = scene if scene in GSO_LAYOUTS or scene in STATIONS or scene in WORK_ITEMS else 'classic'
         if variant not in self._models:
             self._cache_model(variant, load_scene(scene))
+        self._models.move_to_end(variant)
         m = self._models[variant]
         d = mj.MjData(m)
         mj.mj_resetDataKeyframe(m, d, m.key(scene).id)
         mj.mj_forward(m, d)
         changed = self.model is not m
         if changed:
-            items = STATIONS.get(scene) or GSO_LAYOUTS.get(scene, ('cube',))
+            items = WORK_ITEMS.get(scene) or STATIONS.get(scene) or GSO_LAYOUTS.get(scene, ('cube',))
             solvers = {arm: ArmIK(m, arm, d.qpos) for arm in ARMS}
-            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS)
+            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS, worksite=scene in WORK_ITEMS)
             pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
             targets = {m.body(key).id for key in items}
             # Pad-only fixtures cannot be confirmed as payloads, even if both
@@ -117,6 +124,10 @@ class MuJoCoBimanualBackend(RobotBackend):
             payloads = set() if scene in STATIONS else targets
             from .legacy_contact import legacy_capabilities
             legacy = legacy_capabilities(m, targets - payloads)
+        station = StationMonitor(scene, m) if scene in STATIONS else None
+        if scene in WORK_ITEMS:
+            from .objectives import WorksiteMonitor
+            station = WorksiteMonitor(scene, m)
         with self._lock:
             if self._motion is not None:
                 self._finish(_stopped())
@@ -126,7 +137,7 @@ class MuJoCoBimanualBackend(RobotBackend):
                 self._payloads = payloads
                 self.contact_capabilities = legacy | {'move_guarded'}
             self._live, self.scene = d, scene
-            self._station = StationMonitor(scene, m) if scene in STATIONS else None
+            self._station = station
             self._generation = object()
             self._carry = None
             self._carry_misses = 0
@@ -141,7 +152,8 @@ class MuJoCoBimanualBackend(RobotBackend):
     def state(self) -> RobotState:
         with self._lock:
             d, scene = copy(self._live), self.scene
-            score = (self._station.progress, self._station.success) if self._station else None
+            score = (self._station.progress, self._station.success,
+                     getattr(self._station, 'checks', {})) if self._station else None
             motion = self._motion
             progress = None
             if motion and motion.trajectory:

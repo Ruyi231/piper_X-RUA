@@ -33,4 +33,12 @@ SCENES = {
         'title': '顺序按键', 'kind': 'press',
         'goal': '先按蓝色按钮，再按橙色按钮，每次都要等按钮弹回。',
     },
+    'kitchen_breakfast': {
+        'title': '厨房 · 早餐摆盘', 'kind': 'arrange', 'environment': 'kitchen',
+        'goal': '马克杯直立放上绿杯垫，巧克力放上白盘，避开中间的调味架。',
+    },
+    'kitchen_canister': {
+        'title': '厨房 · 茶罐合盖', 'kind': 'stack', 'environment': 'kitchen',
+        'goal': '将茶罐放到圆形隔热垫，把带钮的盖子对中盖稳。',
+    },
 }

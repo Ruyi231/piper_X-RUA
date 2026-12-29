@@ -6,7 +6,8 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.objects import GSO_BINS, GSO_HOMES, GSO_LAYOUTS
+from shared.objects import GSO_BINS, GSO_HOMES, GSO_LAYOUTS, WORK_ITEMS
+from shared.scenes import SCENES
 from .ik_solver import arm_slice, solve
 from .safety import neighbor_pairs
 from .task_stations import STATIONS, add_station
@@ -31,6 +32,20 @@ DOWN = Rotation.identity()
 GSO = ROOT.parent / 'objects' / 'gso'
 
 
+def _add_scan(root, key, x, y):
+    folder = GSO/key
+    fragment = ET.parse(folder/'model.xml')
+    for node in fragment.find('asset'):
+        if 'file' in node.attrib:
+            node.set('file', (folder/node.get('file')).as_posix())
+        root.find('asset').append(node)
+    body = fragment.find('worldbody/body')
+    z = body.get('pos').split()[2]
+    body.set('pos', f'{x} {y} {z}')
+    root.find('worldbody').append(body)
+    return z
+
+
 def load_scene(scene='single_pick_place'):
     if scene in LAYOUTS:
         return mj.MjModel.from_xml_path(str(MODEL))
@@ -44,36 +59,36 @@ def load_scene(scene='single_pick_place'):
     keys = root.find('keyframe')
     home = keys.find("key[@name='bimanual_handover']").get('ctrl')
     keys.clear()
-    if scene in STATIONS:
+    if scene in STATIONS or scene in WORK_ITEMS:
         world.remove(world.find("body[@name='bin']"))
-        add_station(root, scene)
+        if scene in STATIONS:
+            add_station(root, scene)
+        else:
+            from .furnishings import add_worksite
+            from .interiors import add_interior
+            add_interior(root, SCENES[scene]['environment'])
+            add_worksite(root, scene, _add_scan)
         # Default key qpos inherits each mechanism's MJCF rest pose. Override
         # only the 16 robot joints using the unobstructed two-arm home.
         ET.SubElement(keys, 'key', name=scene, ctrl=home)
         model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
         model.key_qpos[0, :model.nu] = model.key_ctrl[0]
-        return model
-    bx, by = GSO_BINS.get(scene, (0., -.2))
-    qpos = [home, f'{bx} {by} 0 1 0 0 0']  # 16 actuated joints, then the free bin
-    for key, (_, x, y) in GSO_LAYOUTS[scene].items():
-        folder = GSO/key
-        fragment = ET.parse(folder/'model.xml')
-        for node in fragment.find('asset'):
-            if 'file' in node.attrib:
-                node.set('file', (folder/node.get('file')).as_posix())
-            assets.append(node)
-        body = fragment.find('worldbody/body')
-        z = body.get('pos').split()[2]
-        body.set('pos', f'{x} {y} {z}')
-        world.append(body)
-        qpos.append(f'{x} {y} {z} 1 0 0 0')
-    ET.SubElement(keys, 'key', name=scene, qpos=' '.join(qpos), ctrl=home)
-    model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
-    if scene in GSO_HOMES:
-        # Raise the wrists above tall scans and frame the outer two targets.
+    else:
+        bx, by = GSO_BINS.get(scene, (0., -.2))
+        qpos = [home, f'{bx} {by} 0 1 0 0 0']  # 16 actuated joints, then the free bin
+        for key, (_, x, y) in GSO_LAYOUTS[scene].items():
+            z = _add_scan(root, key, x, y)
+            qpos.append(f'{x} {y} {z} 1 0 0 0')
+        ET.SubElement(keys, 'key', name=scene, qpos=' '.join(qpos), ctrl=home)
+        model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
+    targets = GSO_HOMES.get(scene)
+    if scene in WORK_ITEMS:
+        # Leave the two centre lanes visible for the fixed overhead camera.
+        targets = {'left': (-.060, .260, .185), 'right': (-.060, -.260, .185)}
+    if targets:
         d = mj.MjData(model)
         mj.mj_resetDataKeyframe(model, d, 0)
-        for arm, xyz in GSO_HOMES[scene].items():
+        for arm, xyz in targets.items():
             if not solve(model, d, arm, np.array(xyz), DOWN).ok:
                 raise RuntimeError(f'Invalid {scene} home: {arm}')
         model.key_qpos[0] = d.qpos

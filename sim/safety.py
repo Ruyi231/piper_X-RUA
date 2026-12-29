@@ -114,7 +114,7 @@ def contact_error(model, data, index):
                   f'（下限 {SEPARATION*1000:g}mm）', 'SELF_COLLISION', collision=collision)
 
 
-def allowed_contacts(model, objects=('cube',), *, pad_only=False):
+def allowed_contacts(model, objects=('cube',), *, pad_only=False, worksite=False):
     """Allow task-object interactions and only the same-arm MJCF neighbors."""
     allowed = np.zeros((model.ngeom, model.ngeom), dtype=bool)
     table = model.geom('table').id
@@ -127,7 +127,16 @@ def allowed_contacts(model, objects=('cube',), *, pad_only=False):
             allowed[np.ix_(parts, ids)] = allowed[np.ix_(ids, parts)] = True
         else:
             allowed[parts, :] = allowed[:, parts] = True
-    if not pad_only:
+    if worksite:
+        # Loose parts may rest on furniture and one another. Even manual
+        # interaction with them is restricted to the actual fingertip pads.
+        pads = {a+'_pad'+n for a in LABEL for n in ('1', '2')}
+        robot = [i for i, b in enumerate(model.geom_bodyid)
+                 if model.body(b).name.startswith(('left_', 'right_')) and
+                 model.geom(i).name not in pads]
+        items = np.isin(model.geom_bodyid, [model.body(o).id for o in objects])
+        allowed[np.ix_(robot, items)] = allowed[np.ix_(items, robot)] = False
+    elif not pad_only:
         # The free bin may rest, slide or tip onto the table, never onto an arm.
         box = model.geom_bodyid == model.body('bin').id
         allowed[table, box] = allowed[box, table] = True

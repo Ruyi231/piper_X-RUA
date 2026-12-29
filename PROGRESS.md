@@ -1,5 +1,8 @@
 # 项目进度
 ## 当前阶段
+### 2026-12-29 · 多环境与组合任务
+- `72b9288`：三套厨房、餐边柜和工坊室内外观，13 张脚本生成的贴图约 438 KiB；8 项物理、视野、渲染检查通过。各环境装饰不参与接触，任务区家具使用独立实体碰撞几何。
+- 厨房摆盘、茶罐合盖：独立自由物体和机架、易失效的支撑与稳定评分、4 项模型缓存。独立测试夹具走分段 RGB-D 预检、真实 PD、松手复核与逐臂回位；含挡架、盖子移位反例，相关测试 **32 通过**（`.tmp/worksite-kitchen03.log`）。不代表外部模型决策。
 - `ecc9cec` 修复同帧并发。只读 CLI 与预拍区分未连上（CONNECT_TIMEOUT/CONNECT_FAILED）和已连接后超时或响应异常；本机连接最多等 2 s，`look` 渲染保留 8 s，不自动重发。CLI、SDK、预拍和回执回归 **135 通过**（`.tmp/read-connection01.log`）。
 ### 2026-12-29 · RUA 同帧并发与只读诊断
 - 现场 `63dfb433…` 只存 BUSY，无法追溯当时占用者。复现旧单感知槽会拒绝重叠测量；现同帧支持 8 个只读请求、2 个计算槽，按相机复用冻结深度，实时复核不走缓存。急停取消整批，令牌失效丢结果；照片/复位仍互斥。失败回执有执行标志和阶段，忙时指出占用来源，不重发。
@@ -56,29 +59,8 @@
 - 轨迹 `e97d80a`、`00d318e`、`6972281`：仅过冲轴切换 PCHIP，中点 IK 最多细化 3 次；前后向速度包络和本地共同时间平滑，500 Hz 指令差分复核（3/24/1200 rad/s、rad/s²、rad/s³），不使用云端 Ruckig。合成瓶颈 7.809→3.388 s。全量 256 通过（`.tmp/path-all01.log`），急停 16.05 ms，另测抬高 340 mm 第 4 轴原过冲 0.011503° 现已到位（`.tmp/path-p304.log`）。`.tmp/path-stream01.log`：隔离 GSO 单臂抓杯把入盒 8.55 s，四路 640×480 HTTP 各均值 14.10–14.20 Hz，最低窗口 14 Hz；未单独验证 MX350、未重启现场服务。`6400123` 每功能验证后独立提交；`9e11e45`、`62f8694` 批量评估与授权近拍。
 - `7955965`、`52bb2c2`：逐动作 `arm`，串行 PD 预演，显式 `receive_from`、持续监测原物接触。持物旋转不再将段初冻结负载误作障碍，同臂与已夹负载强制动态预演及实动检查。隔离 CLI 积木交接、杯把斜夹后转水平通过。
 - `a282c5b`、`24d81df`、`752ae2b`、`582a195`：区分预检和实动，报告阶段、臂、航点、部件，CLI 兼容 PowerShell 5.1 数字字符串。离线改案合计最多三轮、实动不重发，回执和技能同步等 47 项通过（`.tmp/rua-adapter05.log`）。
-## 2026-12-25 · 抓取高度与反馈闭爪
-- `sim/grasp_planner.py`、`sim/active_perception.py`、`sim/skill_executor.py`：原先用整件宽度预检，忽略指垫高度处较窄的罐身和外扩上沿。比较夹爪局部截面，`auto` 证据不足时双视点近拍，`off` 可在固定视图中另选上部夹姿，不按物品名或位置特判。
-- `sim/motion_program.py`、`sim/mujoco_backend.py`、`sim/jaw_feedback.py`：原先预检停在估宽，实际按空爪曲线朝零开度推进，复现 31.46 mm 时左指杆碰撞。带估宽闭爪统一预检与执行行程，检查找正余量、限速、按同物双指反馈预紧，稳定 20 ms 后才搬运；指杆碰撞仍拦截。`steps[].contact` 见 `contracts/api_contract.md`、`README.md`。
-- `tests/test_grasp_feedback.py`：斜姿截面、真实指杆碰撞及空夹拒绝、隔离 HTTP/CLI 原像素复测。自动双视点、一次闭爪，开度 36.02 mm，指垫 9.574/9.415 N，指杆 0 N，目标独立释放入盒；请求 15.346 s（含近拍、不含 Agent 时间）。
-## 2026-12-25 · 渐进式入口与主动感知
-- `5bd8123`：`AGENTS.md`、技能和按需参考分层，开发资料见 `docs/development.md`。`launch.py` 仅预附网格；`prefetch.py` 开发时跳过。`--brief` 文档和 `diagnostics` 在 `skills/piperx-rua/`，诊断文件仅保存在本地 `logs/rua/`。
-- `shared/schemas.py`、`backend/app.py`、`skills/piperx-rua/` 和项目技能副本：旧快捷抓放一次 `tidy-item --scan auto`；`off`（省略时兼容默认）或 `always` 可选。`look`、`observe`、`preview` 不运动。显式手臂约束全程，指定把手不换部位。`frontend/panel.js` 显示观察、回位、融合阶段。接口见 `contracts/api_contract.md`。
-- `sim/active_perception.py`、`sim/camera_renderer.py`、`sim/mujoco_backend.py`：按分辨率、几何证据和任务部位决定是否近拍。观察臂从实时手眼外参规划两个视点，先预检完整往返，在 PD 到位后采深度，不从物体真值读取位姿。回位后检查头侧变化；`steps` 保留已经执行的观察，失败不重发。
-- `sim/local_fusion.py`、`sim/local_grasps.py`、`sim/skill_executor.py`、`sim/motion_program.py`：按请求融合头、侧、两次腕部深度（1.5 mm 体素），过滤双臂投影与不一致观测；搜索多方向、高度、开度，筛查扫掠净空、Mink IK 和完整路径。近拍不是全物体补全；不可见、紧贴或动态目标仍可能拒绝，松爪后遮挡可导致验收未确认。
-- `tests/test_active_perception.py`、`tests/test_local_fusion.py`、`tests/test_local_grasps.py`：新增 30 项。隔离测试远端积木头图 454 个目标点、腕部 7298/7384；右臂从盒内夹杯把放右侧桌面通过。跨臂冲突落点仍被拒绝。实时 CLI 杯把入盒用时 16.89 s（观察运动计划 4.96 s），左腕两次近拍基线 104.74 mm，筛出 27 个候选，右臂一次闭爪，验收通过。
-- 全量 pytest 179/179，465.43 s（`.tmp/ap_suite01.log`），GSO 分拣/交接渲染 13.53/18.29 Hz。`python -m tests.benchmark --scan --scene gso_semantic_sorting` 强制近拍罐头入盒 16.54 s，24 s 四路 640×480 HTTP 每路平均 14.08 Hz，最低 2 s 窗口 13 Hz，峰值 471 MiB，服务 Python C 盘写入审计通过（`.tmp/ap_bench_final.log`）；未单独验证 MX350。
-## 2026-12-25 · 选区测量、点云返回上限与自身深度过滤
-- `shared/schemas.py`、`sim/perception.py`：原先在 Z 过滤前把 4096 点限制应用到了所有测量请求。现在允许最大 640×480，按指定步长和有效深度完整统计；仅 `cloud` 对返回数组做保留极值的确定性抽样，返回 `valid_count/count/downsampled`。`backend/app.py`、`sim/mujoco_backend.py` 将统计移出 GL 线程。测量参数非法仍为 422，CLI 透传 `INVALID_REQUEST` 与明确诊断。接口与操作见 `contracts/api_contract.md` 和 `skills/piperx-rua/advanced.md`。
-- `tests/test_program.py`：4096 边界、细沿保留、镜像反投影、Z 过滤、避让后新帧大区测量、无效参数和过期帧。隔离 CLI 全图 307200 点，点云返回 4096，213×171 选区实测盒沿 52 mm，未执行左臂抓放。未操作用户服务，重启会重置场景。
-- 对照 08:12 的头、侧照片，在独立 GSO 分拣仿真重现相同画面。旧 `evaluate_grasp` 把悬空的右指当作下降后掌部范围内的障碍。`sim/camera_renderer.py`、`sim/mujoco_backend.py`、`sim/perception.py` 仅在抓取检查中排除与所选臂同帧 FK 投影深度差 ≤0.5 mm 的像素，不补遮挡、不使用物体位姿，不修改原始帧配准或物理碰撞判据。
-- `backend/app.py`、`shared/schemas.py`、技能文档和 CLI：独立 `evaluate-grasp` 指明 `--arm right` 或 `--arm left`；未传时保守保留两臂。程序预览与执行使用程序指定的手臂。未重启或操作用户服务。
-- `tests/test_program.py` 新增前景与自身证据隔离、真实 HTTP+CLI 桌面抓取回归：同一夹姿未指定臂/指定左臂均保留右臂障碍，右臂夹持开度 42.46 mm，玩偶上升 95.02 mm。全量 pytest 144/144 通过，401.07 s（`.tmp/arm-depth-suite-01.log`）；GSO 四路 640×480 渲染分拣/交接 11.98/16.91 Hz。
-## 2026-12-24 · Agent 自主轨迹与运动程序
-- `sim/motion_program.py` 从 `sim/skill_executor.py` 提取共用编译和执行内核。`execute_program` 不调用语义分割、容器策略或自动选臂，严格按 Agent 给出的单臂动作、姿态、速度和样条航点执行。整组先用独立数据做 Mink 和接触预检；`preview_trajectory` 返回实际关节路径 FK 采样。动作边界有物理稳定等待，连续过点使用一个 `move_spline`。
-- `sim/perception.py`、`sim/frame_guard.py`、`sim/mujoco_backend.py`、`sim/safety.py`：同帧像素选区点云和测量、指定姿态可见净空评估、头侧复拍、执行消耗帧。空载防推挤，夹持按预计开度预检而非穿过实物扫至零；物理闭爪要求同一物体双指稳定接触 20 ms 并核对宽度，滑落中止。不会按物品名称改路，不保证遮挡区安全、负载动力学或语义正确性，完成后 Agent 须看新图。
-- `shared/schemas.py`、`backend/app.py`、`frontend/panel.js`、`skills/piperx-rua/`、`.agents/skills/piperx-rua/SKILL.md`：新增 `cloud`、`measure`、`evaluate-grasp`、`preview`、`execute-program`，支持 PowerShell `--actions -`；规程和契约见 `README.md`、`contracts/api_contract.md`。原 `tidy-item`/`pick-place` 为可选快捷技能，不作自动回退。
-- `tests/test_program.py` 12 项；全量 `python -X utf8 -u -m pytest -p no:cacheprovider -q -s --tb=short --basetemp=.tmp/program-all-01`：142/142 通过，395.58 s（`.tmp/program-all-01.log`）。隔离 GSO 嵌套测试用 RGB-D 代替 VLM 选点，直达路径跨臂碰撞预检拒绝、无运动；调用方指定侧绕后一次 9 项取出并转移玩偶，杯子位移 <3 mm。实拍 `docs/cameras/program_extraction.jpg`（左至右：初始、提离、放下；上头图下侧图）。不等于任意堆叠物体均可操作。
-- `tests/benchmark.py`：`python -m tests.benchmark --program` 与追加 `--scene gso_semantic_sorting`，10 s 四路 640×480 实时空载样条往返，经典/GSO 每路均值 14.0/13.3 Hz，最小 2 s 窗口 13.5/12.5 Hz，最大阶段**调度间隔** 0.056/0.060 ms（不含伺服稳定或 Agent 推理）。服务 C 盘 Python 写入审计通过，`.tmp/program-bench-{classic,gso}.log`。未单独验证 MX350。
+- 12/24–25 历史验收（详见 `30fc51c:PROGRESS.md`）：程序/像素选区、双指反馈、局部融合、可选腕拍。测量按完整区域统计，仅返回的点云限 4096 点；标定深度与机器人投影相差 ≤0.5 mm 的像素可按当前臂剔除。无不可见空间保证。
+- `5bd8123`：技能入口精简与按需参考；亮度、局部视点与视觉确认曾跑 179 项。早期快捷抓放仅留 HTTP 兼容，Agent 改为分段自选姿态，见本页最新记录。
 ## 2026-12-24 · Git 基线与 RUA 通用抓放
 - Git 基线 `9b320c0`，虚拟环境、日志和缓存不入库。D 盘 Python 3.13、MuJoCo、Mink + DAQP，`run_sim.ps1` 默认 MuJoCo，Mock 仅用于 UI 测试。
 - `sim/frame_guard.py` 以 RGB-D 配准，旧名称规则仅在 `sim/legacy_targets.py`。历史 `tests.rua_trials --trials 200 --seed 1217` 用图像选点替代 VLM，方块/圆柱物理入盒 200/200，视觉确认 196/200，不代表新场景成功率。
@@ -90,15 +72,7 @@
 - `AGENTS.md`、`.agents/skills/piperx-rua/SKILL.md`、`skills/piperx-rua/`：项目技能通过 quick_validate；仅操作跳过开发资料，复用本轮预拍，无预拍先 `look`；高级用法见 `advanced.md`。`.codex/hooks.json` → `prefetch.py` 本地筛选短指令，只读拍照并返回路径与 ID，不执行动作、传递提示文本或解锁。需用户在 Settings → Hooks 或 CLI `/hooks` 审阅信任。`run_rua.ps1` + `launch.py` 另提供 CLI 先附图 low / 开发 high 启动参数；未修改桌面推理配置。
 - `backend/app.py`、`sim/mujoco_backend.py`、`sim/perception.py`、`contracts/api_contract.md`、`README.md`：`GET /api/look` 合并忙碌/急停检查和同步头侧图 + 头部网格，共用最近帧，旧四路 `observe` 兼容。`tests/test_fast_rua.py`：脚本子进程、真实 CLI 抓放、旧帧、急停和互斥通过，启动器验证参数，不启动外部模型。未重启用户服务或验证桌面自动触发、模型实际首图耗时。
 - `.tmp/ruafast-bench.log`：独立服务预热后各 7 次 HTTP 中位数，GSO `observe` 221.30 → `look` 99.94 ms，3227 → 619 字节；经典 182.83 → 74.82 ms。四路同时推流，每秒一次预拍，含 Python 启动 10 次脚本中位数分别 446.7 / 482.7 ms，5×2 s 最低 13.0 / 13.5 Hz。服务 Python C 盘写入审计通过，未单独验证 MX350。
-## 2026-12-24 · 低盒内感知与取出
-- `sim/perception.py`：旧版从桌面以上 3 mm 开始分割，把高约 6 mm 的盒底、盒壁与黄罐合并成 166 mm 的连通域，超过 125 mm 上限。现按头图周围可见平面估高，再融合头/侧深度分离物体、保留障碍点、估计盒沿。未放宽尺寸门限，未读取仿真物体坐标定位。
-- `sim/grasp_planner.py`、`sim/skill_executor.py`、`sim/placement_check.py`：按支撑面修正抓放高度，检查指垫和指杆净空，抬升越过盒沿；头图复核改查原支撑面是否露出。`shared/schemas.py`、`contracts/api_contract.md`、`skills/piperx-rua/SKILL.md`、`README.md`：区分 `SEGMENTATION_FAILED`、`GRIPPER_CLEARANCE`、`INVALID_DESTINATION`。仅适用可见低平面，不保证贴墙、堆叠、遮挡下成功。
-- `tests/test_container_perception.py`：6/12/20 mm 支撑面、低净空、无效选点和真实 CLI/HTTP。独立服务先入盒，再移开右臂拍照，一次 `tidy-item` 取黄罐放到木盒右侧，8.00 s，估计夹宽 35.58 mm、盒沿 52 mm、原支撑面露出率 91.5%，验收通过；[前后图](docs/cameras/container_extract.jpg)。未操作用户实例。
-- `python -m tests.benchmark --tidy`（GSO 加 `--scene gso_semantic_sorting`），四路 640×480、5×2 s：GSO 入盒均值 14.4–14.5 Hz、最低 13.5 Hz；经典均值 14.1–14.2 Hz、最低 14 Hz。服务 Python C 盘写入审计通过，未单独验证 MX350。
-## 2026-12-24 · 早期抓放（历史，仅 HTTP 兼容）
-- 旧像素整理、名称抓放与预演已退出技能入口。用头/侧 RGB-D 分离、PCA 和指垫净空排序；双指接触和开度监控失夹，不焊接。`tests/test_tidy.py`、`tests/test_placement_check.py`、`tests/test_skills.py` 曾验证积木、杯把和黄罐入盒与急停（10.11/13.66 ms）。图 `docs/cameras/tidy_item.jpg`、`docs/cameras/handle_pick.jpg`。当时四路实测最低 11.5 Hz，不含外部推理。
-- `frontend/panel.js`、`tests/check_panel.py`：node 语法和真实 Edge 两组 14 视口、单轨迹与任务进度、ESC 抢占、50 次回撤及三场景鼠标自动化通过。`sim/ik_solver.py`：复测曾出现右臂 IK 26.46 ms；新增点动平移候选缓存，复核起点、FK、限位和碰撞，复位清空，未改门禁。最终左右 50 步峰值 9.55/10.09 ms；双臂各 625/625 和 855/855 网格通过。
-- `backend/streams.py`、`sim/camera_renderer.py`：原基准部分窗口不足，改为单 GL + 并行 JPEG、定时漂移补偿，仅腕部实时流略去阴影，所有拍照与主侧实时保留阴影。`tests.benchmark --skill` 4×640×480、5×2 s：积木自动抓放回位 8.45 s，每路均值 14.0–14.1 Hz、最低 13.5，峰值 298.1 MiB；GSO 杯把 12.72 s，14.5–14.6 Hz、最低 14.0，420.7 MiB。Python 服务 C 盘写入审计通过；未单独验证 MX350，不含外部大模型推理。
+- 低盒历史：局部可见平面估高，再融合头/侧深度分离物品，仍保留障碍；不保证贴墙、堆叠和遮挡。早期抓放及并行 JPEG 验收见 `30fc51c:PROGRESS.md`。
 ## 2026-12-24 · Robot-Use Agent
 - `sim/trajectory_planner.py`、`sim/mujoco_backend.py`：单段五次最小加加速度，多航点三次 Hermite 样条、S 形时间律和四元数 SLERP，弧线带竖直段及平滑转角。独立 MjData + Mink QP 预检整条路径，复核关节样条中点、指尖高度、真实接触和跨臂间距；失败返回航点索引、原因及残差，不下发部分路径。500 Hz 物理线程逐 tick 写 ctrl；预检不预测携带物未来运动，仍启用在线碰撞拦截。
 - `sim/perception.py`：同一快照输出 4×640×480 原图、可选 80 px 网格、真实 GL 视锥 K 和右手 T_world_cam（m）；头图负 fx 表示镜像。`frame_id` 绑定最近一次观测的延迟深度渲染，默认取 5×5 有效深度中值，反投影只使用深度和相机参数。照片默认在 `logs/observations/`；示例 `docs/cameras/rua_head_grid.png`。

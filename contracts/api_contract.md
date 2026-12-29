@@ -10,9 +10,14 @@
 
 ## HTTP
 
-JSON 请求，非法字段/类型 422。GET `/api/state` → State：`online,control_mode,estop,busy,fps,last_step_ms,command_age_s,scene,left,right,trajectory,last_action,object_mm,objects,in_box,task_success,task_progress,camera_views`。左右臂均为 `{xyz_mm:[x,y,z],rpy_deg:[roll,pitch,yaw],jaw_mm}`；命令年龄单位秒，未操作为 null。在入盒类场景，`objects` 按场景定义顺序返回可抓取物品数组，每项为 `{id,name,xyz_mm,in_box,released_in_box}`，对应稳定标识、中文名称、实时质心、质心在活动盒内、落在盒底且只与盒体接触。`object_mm` 兼容旧客户端，始终指第一件物体的质心。顶层 `in_box`、`task_success` 分别表示任一物品在盒内、任一物品已释放入盒；语义分拣需根据指定物体的 `id` 核对 `released_in_box`，不能仅凭顶层标志判断选对。last_action 为 `{ok,code,message,pos_err_mm,rot_err_deg,limit_joints}`。
+JSON 请求，非法字段/类型 422。GET `/api/state` → State：`online,control_mode,estop,busy,fps,last_step_ms,command_age_s,scene,left,right,trajectory,last_action,object_mm,objects,in_box,task_success,task_progress,task_checks,camera_views`。左右臂均为 `{xyz_mm:[x,y,z],rpy_deg:[roll,pitch,yaw],jaw_mm}`；命令年龄单位秒，未操作为 null。在入盒类场景，`objects` 按场景定义顺序返回可抓取物品数组，每项为 `{id,name,xyz_mm,in_box,released_in_box}`，对应稳定标识、中文名称、实时质心、质心在活动盒内、落在盒底且只与盒体接触。`object_mm` 兼容旧客户端，始终指第一件物体的质心。顶层 `in_box`、`task_success` 分别表示任一物品在盒内、任一物品已释放入盒；语义分拣需根据指定物体的 `id` 核对 `released_in_box`，不能仅凭顶层标志判断选对。last_action 为 `{ok,code,message,pos_err_mm,rot_err_deg,limit_joints}`。
 
-GET `/api/scenes` → `{场景ID:{title,kind,goal}}`，`kind` 为 `place/push/slide/press`。仅描述任务，不提供坐标或运动权限。`state.task_progress` 取值 0–1。`place` 按释放入盒返回 0/1；其他场景 `objects` 是机构或圆盘，`object_mm=null`，入盒字段为 false，`task_success` 按下述规则判定。任务分数和物体真值仅供仿真面板与日志，RUA `state` 不返回这些字段。
+GET `/api/scenes` → `{场景ID:{title,kind,goal}}`，基础场景 `kind` 为 `place/push/slide/press`。仅描述任务，不提供坐标或运动权限。`state.task_progress` 取值 0–1。`place` 按释放入盒返回 0/1；其他场景 `objects` 是机构、圆盘或独立工作件，`object_mm=null`，入盒字段为 false，`task_success` 按下述规则判定。任务分数和物体真值仅供仿真面板与日志，RUA `state` 不返回这些字段。
+
+扩展工位另有 `environment`，`state.task_checks` 是面板用的「验收项→布尔值」（普通场景为空），不属于 Agent 观测。扩展工位不使用旧版 `in_box`；`task_progress` 为当前满足的项目占比，所有项目同时满足才成功，可随物体移动回退。静置判定要求指定支撑接触、松爪、位置与直立姿态正确、速度收敛至少 180 ms。
+
+- `kitchen_breakfast`（arrange）：马克杯在杯垫、礼盒在白盘。
+- `kitchen_canister`（stack）：茶罐在隔热垫，木盖在罐体上对中。
 
 - `push_target`：圆盘从圈外沿桌面进入、整盘在圈内且落桌停稳 ≥180 ms；`rail_slider`：滑块距末端 ≤4 mm 且停稳 ≥180 ms。移动或离开目标后撤销完成状态。
 - `button_sequence`：按下 ≥8 mm，回弹至 ≤1.5 mm。蓝按→蓝松→橙按→橙松各占 25%；错序或重叠后须先释放两键，完成锁存至复位。进度按物理步更新，与浏览器轮询频率无关。
@@ -29,7 +34,7 @@ GET `/api/scenes` → `{场景ID:{title,kind,goal}}`，`kind` 为 `place/push/sl
 |---|---|
 |`/api/step`|arm: left/right，mode: translate/rotate，axis: x/y/z，delta: 有符号数值|
 |`/api/gripper`|arm，action: open/close/set；仅 set 需要 opening_mm；仿真 close 限速限力，空夹返回 GRASP_FAILED，单纯调开度用 set|
-|`/api/reset`|scene 可省略（当前场景），`single_pick_place`（默认）、`bimanual_handover`、`gso_semantic_sorting`、`gso_bimanual_handover`、`gso_relayout`、`push_target`、`rail_slider`、`button_sequence`|
+|`/api/reset`|scene 可省略（当前场景），`single_pick_place`（默认）、`bimanual_handover`、`gso_semantic_sorting`、`gso_bimanual_handover`、`gso_relayout`、`push_target`、`rail_slider`、`button_sequence` 或 `/api/scenes` 中的扩展工位|
 |`/api/estop`|active: 布尔值，true 立即中断并锁存，false 显式解锁|
 |`/api/mode`|control_mode: manual/skydive，仅标记控制方|
 
