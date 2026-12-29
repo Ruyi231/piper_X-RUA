@@ -1,6 +1,7 @@
 """In-process RUA client. No shell, implicit retries, plan selection or execution."""
 from copy import deepcopy
 import json
+from threading import Lock
 from uuid import uuid4
 
 import cli
@@ -115,11 +116,18 @@ class Batch:
         self._frame_id = frame_id
         self._programs = deepcopy(programs)
         self._passed = None
+        self._lock = Lock()
+
+    def __reduce_ex__(self, protocol):
+        # Both copying and pickling would duplicate a live admission.
+        raise TypeError('Batch is single-use; copy plans or receipts instead')
 
     def compare(self, *, receipt_id=None):
-        if self._passed is not None:
-            raise RuntimeError('batch already compared')
-        self._passed = set()
+        with self._lock:
+            if self._passed is not None:
+                raise RuntimeError('batch already compared')
+            self._passed = set()
+        # Never queue a submission behind a network call.
         report = compare(self._frame_id, self._programs, receipt_id=receipt_id)
         rows = report.get('evaluations')
         if (report.get('ok') is True and report.get('code') == 'OK' and not report.get('diagnostic_only')
@@ -127,17 +135,19 @@ class Batch:
                 and isinstance(rows, list) and len(rows) == len(self._programs)
                 and all(isinstance(row, dict) and type(row.get('index')) is int and row['index'] == i
                         for i, row in enumerate(rows))):
-            self._passed = {i for i, row in enumerate(rows) if row.get('ok') is True and row.get('code') == 'OK'
-                            and i in report.get('passed_indices', [])}
+            with self._lock:
+                self._passed.update(i for i, row in enumerate(rows) if row.get('ok') is True
+                                    and row.get('code') == 'OK' and i in report.get('passed_indices', []))
         return report
 
     def submit(self, index, *, authorized):
         """The caller must check live authority and choose a passed original index."""
         if authorized is not True:
             raise PermissionError('explicit motion authorization required')
-        if type(index) is not int or not self._passed or index not in self._passed:
-            raise ValueError('expected an unsubmitted passing plan from this comparison')
-        self._passed.clear()  # Consume the whole batch before dispatch, including on timeout.
+        with self._lock:
+            if type(index) is not int or not self._passed or index not in self._passed:
+                raise ValueError('expected an unsubmitted passing plan from this comparison')
+            self._passed.clear()  # Consume before dispatch, including on timeout.
         return _program('execute-program', self._frame_id, **self._programs[index])
 
 

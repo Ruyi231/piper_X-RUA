@@ -294,6 +294,66 @@ def test_payload_downgrade_removes_only_that_index_even_in_full_and_archived_rep
     assert send.call_count == 2
 
 
+@pytest.mark.parametrize('phase', ['fresh', 'compared'])
+def test_live_comparison_cannot_be_cloned_or_serialized(sdk, phase):
+    import copy
+    import pickle
+
+    rua, send = sdk
+    plan = rua.plan([rua.move_pose([0, 0, 100], [15, 0, 2])], arm='left')
+    batch = rua.Batch('f', [plan])
+    if phase == 'compared':
+        send.return_value = comparison(dict(index=0, ok=True, code='OK'))
+        assert batch.compare()['passed_indices'] == [0]
+    for clone in (copy.copy, copy.deepcopy, pickle.dumps):
+        with pytest.raises(TypeError, match='Batch'):
+            clone(batch)
+    assert send.call_count == (phase == 'compared')
+
+
+def test_concurrent_submission_neither_queues_nor_consumes_a_future_comparison(sdk):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    rua, send = sdk
+    plans = [rua.plan([rua.move_pose([x, 0, 100], [0, 0, 0])], arm='right') for x in (0, 5)]
+    batch = rua.Batch('f', plans)
+    entered, release = Event(), Event()
+
+    def blocked(method, route, *args, **kwargs):
+        entered.set()
+        assert release.wait(6), 'client admission must not hold a lock over HTTP'
+        if route == 'compare_programs':
+            return comparison(*(dict(index=i, ok=True, code='OK') for i in (0, 1)))
+        raise TimeoutError('no acknowledgement')
+
+    send.side_effect = blocked
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(batch.compare)
+        try:
+            assert entered.wait(3)
+            with pytest.raises(RuntimeError):
+                batch.compare()
+            with pytest.raises(ValueError):
+                batch.submit(1, authorized=True)
+        finally:
+            release.set()
+        assert pending.result()['passed_indices'] == [0, 1]
+        entered.clear()
+        release.clear()
+        pending = pool.submit(batch.submit, 0, authorized=True)
+        try:
+            assert entered.wait(3)
+            with pytest.raises(ValueError):
+                batch.submit(1, authorized=True)
+        finally:
+            release.set()
+        assert pending.result()['executed'] is None
+        with pytest.raises(ValueError):
+            batch.submit(0, authorized=True)
+    assert [c.args[1] for c in send.call_args_list] == ['compare_programs', 'execute_program']
+
+
 def test_selection_requires_explicit_authority_and_timeout_consumes_batch(sdk):
     rua, send = sdk
     plan = rua.plan([rua.move_pose([21, 22, 23], [13, 14, 15], arm='right')])
