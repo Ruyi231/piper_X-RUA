@@ -255,16 +255,18 @@ def _masked_bridge(world, reference, origin, axes, patches):
     return bridges.any()
 
 
-def _anchored_tangents(reference, points, normals):
+def _anchored_tangents(reference, points, normals, *, reach=.008, gap=.005):
     """Check each measured tangent against independent *pickup* samples.
 
     The current photo can explain a grazing edge, not grow the fixed anchor.
     A single nearby point or line, even repeated, does not establish a plane.
     """
+    if len(points) != len(normals):
+        return False
     for point, normal in zip(points, normals):
-        delta = reference.data[reference.query_ball_point(point, .008)]-point
+        delta = reference.data[reference.query_ball_point(point, reach)]-point
         plane = delta[abs(delta @ normal) <= .0002]
-        if not len(plane) or np.linalg.norm(plane, axis=1).min() > .005:
+        if not len(plane) or np.linalg.norm(plane, axis=1).min() > gap:
             return False
         cells = spatial_samples(plane*1000, pitch=1.)
         if len(cells) < 6 or np.linalg.svd(cells-cells.mean(0), compute_uv=False)[1] < 2.:
@@ -388,6 +390,49 @@ class Payload:
             if not primary and not self._shadowed(reference.data, patch[fringe]):
                 return False
         return world.motion_supported(self.before, xyz[fringe], witnesses)
+
+    def _check_facets(self, world, data, graph, reference, primary, visible, xyz, raw, matched):
+        """Corroborate narrow native strips without growing a metric component."""
+        if not self.before or not stereo(self.eyes) or matched.all():
+            return
+        samples, pairs, components, labels = graph
+        count = np.bincount(components)
+        far = np.bincount(labels, weights=raw > .004, minlength=len(count))
+        pending = ~matched & ((count >= 3) & (far == 0))[labels]
+        size = pending.sum()
+        if not 0 < size <= 128:
+            return
+        pieces = np.unique(labels[pending])
+        if len(pieces) > 8:
+            return
+        # A separate dense patch or one beyond two native intervals must
+        # be joined by a measured part of the anchor behind the gripper.
+        origin, axes = tcp_frame(data, self.arm)
+        bridges = [visible]
+        anchored = labels == primary
+        for label in pieces:
+            patch = (xyz[labels == label]-origin) @ axes
+            if count[label] >= 25:
+                edges = pairs[components[pairs[:, 0]] == label]
+                if not _single_core(samples, edges):
+                    return
+            elif visible.query(patch, distance_upper_bound=.012)[0].min() < .012:
+                continue
+            bridges.append(cKDTree(patch))
+            anchored |= labels == label
+        if len(bridges) > 1 and not _masked_bridge(world, reference.data, origin, axes, bridges):
+            return
+        # Only the original primary or a measured occlusion bridge can
+        # supply roots. An unbridged strip must prove even its near end.
+        tight = anchored & (raw <= .002)
+        if (pending & ~tight).sum() > 64:
+            return
+        roots = tight | ((labels == primary) & (raw <= .0025))
+        near = raw <= .004
+        normals = world.reobserved_facets(self.before, xyz[near], pending[near], tight[near], roots[near])
+        if normals is not None and _anchored_tangents(
+                reference, (xyz[pending & ~tight]-origin) @ axes, normals @ axes, reach=.010, gap=.004):
+            matched[pending] = True
 
     def match(self, world, data):
         """Recover only fresh returns supported by the previous TCP-local surface.
@@ -540,6 +585,7 @@ class Payload:
                     member = labels == label
                     if self._moved_piece(world, reference, local[member], xyz[member], raw[member], witnesses):
                         matched[member] = True
+        self._check_facets(world, data, graph, reference, primary, visible, xyz, raw, matched)
         return ids[matched]
 
     def receiver_contact(self, data, arm):

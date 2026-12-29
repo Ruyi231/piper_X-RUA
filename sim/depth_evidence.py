@@ -203,6 +203,117 @@ def motion_supported(before, views, patch, registered):
     return False
 
 
+def _registered_plane(delta, tight):
+    """Find one facet at a corner. The tested pixel is NOT in the fit."""
+    if len(delta) < 6:
+        return None
+    # A bounded 7×7 window. Pairs of measured directions nominate a
+    # tangent; re-fit it from independent returns without the test point.
+    i, j = np.triu_indices(len(delta), 1)
+    cross = np.cross(delta[i], delta[j])
+    area = np.linalg.norm(cross, axis=1)
+    broad = area > 5e-6
+    if not broad.any():
+        return None
+    normals = cross[broad]/area[broad, None]
+    votes = abs(normals @ delta.T) <= .00005
+    use = votes[votes.sum(axis=1).argmax()]
+    if use.sum() < 6 or tight[use].sum() < 3:
+        return None
+    fit = delta[use]
+    centre = fit.mean(axis=0)
+    _, span, basis = np.linalg.svd(fit-centre, full_matrices=False)
+    if span[1] < .002 or span[2] > .00005:
+        return None
+    return centre, basis[-1]
+
+
+def _supported_rays(pixel, index, xyz, roots, tight, eye):
+    """Two directions, each ending at an independently registered pixel."""
+    u, v = pixel
+    if index[v, u] < 0:
+        return None
+    patch = index[v-3:v+4, u-3:u+4]
+    dy, dx = np.nonzero(patch >= 0)
+    ids = patch[dy, dx]
+    center = xyz[index[v, u]]
+    delta = xyz[ids]-center
+    fit = roots[ids] & (np.linalg.norm(delta, axis=1) <= .016)
+    plane = _registered_plane(delta[fit], tight[ids[fit]])
+    if plane is None:
+        return None
+    offset, normal = plane
+    rays = xyz[ids]-eye
+    # At grazing angles normal distance alone can hide a large range step.
+    residual = abs((delta-offset) @ normal)
+    consistent = ((residual <= .00005) &
+                  (residual*np.linalg.norm(rays, axis=1) <= .0001*abs(rays @ normal)))
+    surface = np.full_like(patch, -1)
+    surface[dy[consistent], dx[consistent]] = ids[consistent]
+    if surface[3, 3] < 0:
+        return None
+    x, y = _NEIGHBORS.T
+    a, b = surface[3+y, 3+x], surface[3+2*y, 3+2*x]
+    near = (a >= 0) & (np.linalg.norm(xyz[a]-center, axis=1) <= .006)
+    far = near & (b >= 0) & (np.linalg.norm(xyz[b]-xyz[a], axis=1) <= .006)
+    # A second pixel may corroborate the edge only across a real first
+    # return. An intermediate return never becomes a witness by inference.
+    ends = (near & roots[a]) | (far & roots[b])
+    if not ((near & tight[a]) | (far & tight[b])).any():
+        return None
+    if ends.sum() < 2 or np.linalg.matrix_rank(_NEIGHBORS[ends]) < 2:
+        return None
+    return normal
+
+
+def reobserved_facets(before, views, xyz, proposed, tight, roots):
+    """Check a complete, newly occupied strip in one native exposure.
+
+    Input contains only fixed-anchor neighbours. The caller nominates
+    detached components together; neither order nor a new match grows
+    the set of independent witnesses.
+    """
+    tested = proposed & ~tight
+    if not before or not tested.any() or not _compatible(views, xyz[proposed]):
+        return None
+    if not appeared(before, xyz[proposed]).all():
+        return None
+    for view in views:
+        depth, params = view
+        ids, uv = _returns(view, xyz, exclude_robot=True)
+        if proposed[ids].sum() != proposed.sum():
+            continue
+        pixels = uv[tested[ids]]
+        if (pixels < 3).any() or (pixels >= np.array(depth.shape[::-1])-3).any():
+            continue
+        # Count each native ray once; repeated entries cannot vote.
+        u, v = uv.T
+        keys = v*depth.shape[1]+u
+        single = np.bincount(keys)[keys] == 1
+        if not single[proposed[ids]].all():
+            continue
+        # Check past first returns and other-view vetoes only where a
+        # witness could actually be used, not over the full wrist image.
+        window = np.zeros(depth.shape, bool)
+        for x, y in pixels:
+            window[y-3:y+4, x-3:x+4] = True
+        keep = np.flatnonzero(single & window[v, u])
+        neighbours = xyz[ids[keep]]
+        keep = keep[appeared(before, neighbours) & ~visibility(views, neighbours)[1]]
+        index = np.full(depth.shape, -1, np.int32)
+        index[v[keep], u[keep]] = ids[keep]
+        eye = np.asarray(params['T_world_cam'])[:3, 3]
+        normals = []
+        for pixel in pixels:
+            normal = _supported_rays(pixel, index, xyz, roots, tight, eye)
+            if normal is None:
+                break
+            normals.append(normal)
+        else:
+            return np.asarray(normals)
+    return None
+
+
 def adjacent_silhouette(views, patch, body, *, registered=None):
     """One camera must see the entire strip next to two registered pixels
     with a continuing depth slope. A step to another surface is not a strip.

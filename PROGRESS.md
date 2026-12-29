@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- 跨段掠视：相邻像素相隔约 5 mm，在 4 mm 图中断成多列。仅按已测旧射线、两条原生像素带、独立切面与固定锚点核实，大片另需已测遮挡桥；不改 4 mm 配准和 2 mm 防撞。10 个拒绝样本中 6 次复核到连续表面，另 4 次保留障碍。新门禁原 4 失败，首轮有 1 个反证夹具投影越界，修正并断言可见后 138 通过。镜像、随机换系、缺行、错层等 1,728 个扰动均符合预期（`.tmp/{ray-remainder01,oblique-before,oblique01,oblique02,oblique03,oblique-fuzz02}.log`）。
 - 修复自然播放和整批回执默认显示最后一案初抓掩码。现显示原场景，只有按编号明确选择的关键帧会切到对应掩码。新增门禁原失败。双姿、共享起手、跨段实录各 8 尺寸，断网和隔离 HTTP 的 14+14+21 个关键帧全通过（`.tmp/decision-before-offline.log`、`.tmp/neutral0{1,2,3}-{offline,http}.log`）。
 - [初抓归属对照](docs/cameras/rua_pickup.jpg) 可按候选看拟抓、保留作静态的回波与预检夹姿，不假定选案或夹稳。新增门禁原失败；初轮旧场景默认图与近拍收尾断言各 1 失败，恢复原图默认并单独验证近拍控件清除。双姿态、三方案、跨段实录各断网及隔离 HTTP、旧档两份断网，各 8 尺寸通过。两份新录像 52 个文件 SHA256 一致，1461 帧零丢弃，仅本地（`.tmp/{pickup02,presplit02,trip02}-{offline,http}.log`、`.tmp/pickup-{old,legacy}03-offline.log`）。
 - 录像旁路增加初抓负载与静态保留点，不跟着计划移动、不合成点；相同前缀共用，四案总计最多 12000 点。同毫秒同点数不同姿态用 `pickup_view` 绑定首个候选、臂和阶段。新增 6 例原失败，含双姿态、三案复用、跨段对照等 39 通过，文件关联门禁新增 1 失败修后 20 通过，空档复核 11 通过（`.tmp/pick-{trace-before,trace01,binding-before,trace02,trace03}.log`）。

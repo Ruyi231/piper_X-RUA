@@ -129,6 +129,9 @@ class ObservedWorld:
     def motion_supported(self, before, patch, registered):
         return depth_evidence.motion_supported(before, self._views, patch, registered)
 
+    def reobserved_facets(self, before, xyz, proposed, tight, roots):
+        return depth_evidence.reobserved_facets(before, self._views, xyz, proposed, tight, roots)
+
     def pickup(self, data, arm, width_mm, *, evidence=None):
         scene = copy(self)
         scene.support = Support.detect(self, data, arm)
