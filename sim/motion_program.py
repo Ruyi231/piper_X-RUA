@@ -14,7 +14,7 @@ from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProg
                             ProgramResult, SkillProgress, Spline, Waypoint)
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
-from .kinematics import Kinematics, ObservedWorld
+from .kinematics import Kinematics, ObservedWorld, unverified_payload
 from .payload import Payload
 from .task_finish import END_STAGES, expand, exit_paths, measured_finish
 from .contact_motion import stroke
@@ -92,7 +92,9 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
         if geometry and robot.loaded and robot.world.payload is None and (
                 donor or (carrying and name not in ('open', 'assert_grasp'))):
-            return None, i, reject('新帧无法核实在手负载表面，禁止搬运或接手', 'NO_GRASP')
+            program.obstruction = dict(part='payload', arm=donor or arm, holding=True,
+                                       reason='unmatched' if robot.anchor else 'no_anchor')
+            return None, i, unverified_payload()
         if evidence and isinstance(action, Linear):
             tcp, rot = pose(d, arm)
             evidence.start_pose = (tcp*1000, rot, pose(d, other)[0]*1000)
@@ -205,6 +207,11 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             evidence.save(i, d, holds, program, duration, prepared[-1], robot.world)
     if geometry and prepared:
         prepared[-1].payload = robot.world.payload
+        # A sensor-only assertion (or moving the empty arm) can succeed
+        # during occlusion. Don't discard the stationary holder's reference:
+        # the next frame must still match it before transport is permitted.
+        if robot.world.payload is None and robot.anchor and robot.anchor.arm in holds:
+            prepared[-1].payload = robot.anchor
     return prepared, None, None
 
 

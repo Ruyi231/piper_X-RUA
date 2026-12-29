@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 from shared.feedback import GripperFeedback, Hold
 from . import perception
 from .ik_solver import arm_slice
-from .payload import Carry, Payload, pickup_indices, tcp_frame
+from .payload import Carry, Payload, Support, pickup_indices, tcp_frame
 from .safety import contact_error, neighbor_pairs, reject, unsafe
 from .scene_builder import ARMS, MODEL, OUT
 
@@ -26,6 +26,10 @@ class JointSample:
 
 class PlanningSource(GripperFeedback, Protocol):
     def sample_joints(self) -> JointSample: ...
+
+
+def unverified_payload():
+    return reject('夹持反馈有效，但新帧无法核实负载表面，禁止搬运或接手', 'PAYLOAD_UNVERIFIED')
 
 
 @lru_cache(maxsize=1)
@@ -54,12 +58,15 @@ def robot_model():
 
 class ObservedWorld:
     """Keep measured surfaces (including wrist evidence), never fill unseen space."""
-    def __init__(self, points):
+    def __init__(self, points, *, eyes=None):
         points = np.asarray(points, float)
         inside = (np.abs(points[:, :2]) < [430, 510]).all(axis=1)
         inside &= (points[:, 2] > 1.) & (points[:, 2] < 550.)
         # Fixed risers already have exact collision geometry in the robot model.
         self.payload = None
+        self.support = None
+        self.eyes = eyes
+        self._views = ()
         self._index(points[inside] / 1000.)
 
     def _index(self, points):
@@ -85,22 +92,50 @@ class ObservedWorld:
         wrist = views[0][1].get('wrist_points_mm')
         if wrist is not None:
             clouds.append(wrist)
-        return cls(np.vstack(clouds))
+        eyes = np.array([np.asarray(params['T_world_cam'])[:3, 3] for _, params in views[:2]])
+        scene = cls(np.vstack(clouds), eyes=eyes)
+        scene._views = tuple(views[:2])  # current frame only; never stored in Carry
+        return scene
+
+    def robot_occlusion(self, xyz):
+        """Which predicted samples are hidden by measured robot pixels?"""
+        hidden = np.zeros(len(xyz), bool)
+        contradicted = np.zeros(len(xyz), bool)
+        for depth, params in self._views:
+            t = np.asarray(params['T_world_cam'])
+            cam = (xyz-t[:3, 3]) @ t[:3, :3]
+            ids = np.flatnonzero(cam[:, 2] > 0)
+            uv = (cam[ids] @ np.asarray(params['K']).T)[:, :2] / cam[ids, 2:]
+            u, v = np.rint(uv).astype(int).T
+            valid = (u >= 0) & (v >= 0) & (u < depth.shape[1]) & (v < depth.shape[0])
+            ids, u, v = ids[valid], u[valid], v[valid]
+            measured = depth[v, u]
+            projected = params['robot_depth_m'][v, u]
+            with np.errstate(invalid='ignore'):
+                hidden[ids] |= ((measured > 0) & (abs(measured-projected) <= .0005) &
+                                (measured < cam[ids, 2]))
+            # Another camera seeing through the predicted surface vetoes it.
+            contradicted[ids] |= np.isfinite(measured) & (measured > cam[ids, 2]+.004)
+        return hidden & ~contradicted
 
     def pickup(self, data, arm, width_mm):
-        ids = pickup_indices(self, data, arm, width_mm)
+        scene = copy(self)
+        scene.support = Support.detect(self, data, arm)
+        ids = pickup_indices(scene, data, arm, width_mm)
         if ids is None:
             return self
-        scene = copy(self)
-        scene.payload = Payload.bind(data, arm, self.points[ids])
+        origin, axes = tcp_frame(data, arm)
+        eyes = None if self.eyes is None else (self.eyes-origin) @ axes
+        scene.payload = Payload.bind(data, arm, self.points[ids], eyes=eyes)
         scene._index(np.delete(self.points, ids, axis=0))
         return scene
 
     def resume(self, data, payload):
-        ids = payload.match(self, data)
+        scene = copy(self)
+        scene.support = Support.detect(self, data, payload.arm)
+        ids = payload.match(scene, data)
         if ids is None:
             return self
-        scene = copy(self)
         scene.payload = payload.refreshed(data, self.points[ids])
         scene._index(np.delete(self.points, ids, axis=0))
         return scene
@@ -109,6 +144,7 @@ class ObservedWorld:
         if self.payload is None or arm != self.payload.arm:
             return self
         scene = copy(self)
+        scene.support = None
         if holds:  # Explicit same-load transfer: re-express, don't re-segment.
             scene.payload = self.payload.rebind(data, next(iter(holds)))
         else:
@@ -216,8 +252,11 @@ class Kinematics:
             if self.loaded != {h.arm for h in carry.holds} or any(not h.valid(jaws[h.arm]) for h in carry.holds):
                 raise perception.VisionError('上段夹持已丢失或开度漂移', 'GRASP_LOST')
             self.holds = {h.arm: h for h in carry.holds}
-        if carry and carry.payload:
-            self.world = self.world.resume(self.initial, carry.payload)
+        # An anchor remains evidence for *registration*, never clearance by
+        # itself. A failed match must not cause a new segmentation at the TCP.
+        self.anchor = carry.payload if carry else None
+        if self.anchor:
+            self.world = self.world.resume(self.initial, self.anchor)
         elif len(self.loaded) == 1:
             arm, = self.loaded
             self.world = self.world.pickup(self.initial, arm, jaws[arm].opening_mm)
@@ -233,6 +272,9 @@ class Kinematics:
     def guard(self, arm, source=None, width=None, *, pad_contacts=()):
         if self.world.payload is not None:
             return self.world.guard(self.model, arm, pad_contacts=pad_contacts)
+        if arm in self.loaded and arm in pad_contacts:
+            # A standalone trajectory also needs a verified moving surface.
+            return lambda _: unverified_payload()
         contact = None
         if source is not None:
             tcp = source.site(arm+'_tcp')

@@ -16,9 +16,72 @@ def tcp_frame(data, arm):
     return site.xpos, site.xmat.reshape(3, 3)
 
 
+@dataclass(frozen=True)
+class Support:
+    """Observed horizontal support at the start of this plan, never carried."""
+    level: float
+    origin: np.ndarray
+    axes: np.ndarray
+
+    @classmethod
+    def detect(cls, world, data, arm):
+        origin, axes = tcp_frame(data, arm)
+        ids = world.tree.query_ball_point(origin, .14)
+        xyz = world.points[ids]
+        x, y, dz = (xyz-origin).T
+        r = np.hypot(x, y)
+        below = (dz < -.012) & (r >= .05) & (r <= .11)
+        if below.sum() < 200:
+            return None
+        # A narrow rim, shelf edge, or a second compact article is not a
+        # support. Require area in both directions well beyond a grasp patch.
+        heights = xyz[below, 2]
+        bins = np.rint(heights*1000).astype(int)
+        level = np.median(heights[bins == np.bincount(bins).argmax()])
+        flat = below & (abs(xyz[:, 2]-level) <= .0005)
+        counts, _, _ = np.histogram2d(np.arctan2(y[flat], x[flat]), r[flat], bins=(12, 4),
+                                      range=((-np.pi, np.pi), (.05, .11)))
+        if (np.count_nonzero((counts >= 4).all(axis=1)) < 9 or
+                np.ptp(xyz[flat, :2], axis=0).min()*1000 <= MAX_SPAN):
+            return None
+        return cls(float(level), origin.copy(), axes.copy())
+
+    def separating(self, obstacles, local, origin, axes, margin):
+        # Allow only pre-existing support proximity while separating normally.
+        # A new contact, sideways drag, tip or penetration is still a collision.
+        start = local @ self.axes.T + self.origin
+        delta = local @ axes.T + origin - start
+        return ((abs(obstacles[:, 2]-self.level) <= .0005) &
+                (start[:, 2] > self.level+.0005) & (np.linalg.norm(start-obstacles, axis=1) < margin) &
+                (delta[:, 2] >= -1e-6) & (np.linalg.norm(delta[:, :2], axis=1) <= .0001))
+
+
+def _nearby(world, origin, radius):
+    ids = np.asarray(world.tree.query_ball_point(origin, radius), dtype=int)
+    # Partition for connectivity only. All support returns remain obstacles.
+    if world.support:
+        ids = ids[abs(world.points[ids, 2]-world.support.level) > .0005]
+    return ids
+
+
 def _components(count, pairs):
     graph = coo_matrix((np.ones(len(pairs), bool), tuple(pairs.T)), shape=(count, count))
     return connected_components(graph, directed=False, return_labels=True)[1]
+
+
+def _single_core(samples, edges, *, registered=None):
+    # Four millimetres connects sparse silhouettes, but must not bridge two
+    # well sampled bodies across a gap. Require a single dense core as well.
+    delta = samples[edges[:, 0]] - samples[edges[:, 1]]
+    core = _components(len(samples), edges[np.sum(delta*delta, axis=1) <= 3.25**2])
+    sizes = np.bincount(core)
+    if registered is not None:
+        # A previously measured patch may split/rejoin at a silhouette.
+        # It is not a competing core if *every* sample registers tightly.
+        exact = np.bincount(core, weights=registered) == sizes
+        exact[sizes.argmax()] = False
+        sizes = sizes[~exact]
+    return np.count_nonzero(sizes >= 25) == 1
 
 
 def pickup_indices(world, data, arm, width_mm):
@@ -29,7 +92,7 @@ def pickup_indices(world, data, arm, width_mm):
     """
     origin, axes = tcp_frame(data, arm)
     radius = .12
-    ids = np.asarray(world.tree.query_ball_point(origin, radius), dtype=int)
+    ids = _nearby(world, origin, radius)
     if len(ids) < 25:
         return None
     points = world.points[ids]*1000
@@ -50,25 +113,30 @@ def pickup_indices(world, data, arm, width_mm):
     if (votes.sum()-votes[label] >= 3 or np.count_nonzero(components == label) < 25 or
             min(np.count_nonzero(chosen & face & (y*sign > 0)) for sign in (-1, 1)) < 3):
         return None
-    # Four millimetres connects sparse silhouettes, but must not bridge two
-    # well sampled bodies across a gap. Require a single dense core as well.
     edges = pairs[components[pairs[:, 0]] == label]
-    delta = samples[edges[:, 0]] - samples[edges[:, 1]]
-    core = _components(len(samples), edges[np.sum(delta*delta, axis=1) <= 3.25**2])
-    if np.count_nonzero(np.bincount(core) >= 25) != 1:
+    if not _single_core(samples, edges):
         return None
     target = points[chosen]
     span = np.ptp(target, axis=0)
+    base = world.support.level*1000 if world.support else 0.
     if (np.linalg.norm(local[chosen], axis=1).max() >= radius*1000-4 or
-            span.max() > MAX_SPAN or span[:2].min() > 100 or target[:, 2].max() > MAX_HEIGHT):
+            span.max() > MAX_SPAN or span[:2].min() > 100 or target[:, 2].min() < base or
+            target[:, 2].max()-base > MAX_HEIGHT):
         return None
     # A fragmented silhouette or a surrounding lower rim may be a different
     # instance (e.g. picking a protruding object out of an enclosure). Never
     # convert an uncertain grouping into clearance for a return path.
-    fragments = ((points[~chosen] >= target.min(axis=0)-4) &
-                 (points[~chosen] <= target.max(axis=0)+4)).all(axis=1)
-    if fragments.sum() >= 12:
-        return None
+    others = points[~chosen]
+    fragments = others[((others >= target.min(axis=0)-4) & (others <= target.max(axis=0)+4)).all(axis=1)]
+    if len(fragments) >= 12:
+        # Do not add isolated silhouette specks on opposite sides together.
+        # Veto even a loosely connected rival, or substantial fragmentation.
+        # None of these points (even a single pixel) ever leaves the static tree.
+        if len(fragments) > .02*np.count_nonzero(components == label):
+            return None
+        nearby = cKDTree(fragments).query_pairs(8., output_type='ndarray')
+        if np.bincount(_components(len(fragments), nearby)).max() >= 12:
+            return None
     dx, dy, dz = (target-origin*1000).T
     lower = (dz < -12) & (np.hypot(dx, dy) > width_mm/2+5)
     sectors, _ = np.histogram(np.arctan2(dy[lower], dx[lower]), 12, (-np.pi, np.pi))
@@ -80,6 +148,8 @@ def pickup_indices(world, data, arm, width_mm):
 def _surface_graph(points):
     # Bound memory with 1 mm voxels. Use a metric graph rather than joining
     # diagonally adjacent, potentially distant points in large voxels.
+    if len(points) < 25:
+        return None
     cells = np.floor(points).astype(int)
     cells -= cells.min(axis=0)
     keys = np.ravel_multi_index(cells.T, cells.max(axis=0)+1)
@@ -92,30 +162,83 @@ def _surface_graph(points):
     return samples, pairs, components, components[inverse]
 
 
+def _masked_bridge(world, reference, origin, axes, patches):
+    """Separate exact patches need a measured explanation for the split."""
+    hidden = world.robot_occlusion(reference @ axes.T + origin)
+    graph = _surface_graph(reference[hidden]*1000)
+    if graph is None:
+        return False
+    samples, _, labels, _ = graph
+    # One continuous part of the pickup surface, now behind the robot,
+    # must join every patch. Never interpolate across a hole in the anchor.
+    bridges = np.bincount(labels) >= 25
+    for patch in patches:
+        gap, _ = patch.query(samples/1000, distance_upper_bound=.004)
+        bridges &= np.bincount(labels, weights=np.isfinite(gap)) >= 3
+    return bridges.any()
+
+
 @dataclass(frozen=True)
 class Payload:
     arm: str
     tree: cKDTree  # observed points in the holder's TCP frame, metres
     radius: float
     anchor: int = 0  # original samples lead the array, never grow the registration target
+    eyes: np.ndarray | None = None  # fixed RGB-D optical centres at pickup, TCP-local metres
 
     def refreshed(self, data, xyz):
         original = self.points_at(data)[:self.anchor or self.tree.n]
-        return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original))
+        return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original), self.eyes)
 
     def rebind(self, data, arm):
-        return Payload.bind(data, arm, self.points_at(data), self.anchor)
+        eyes = self.eyes
+        if eyes is not None:
+            origin, axes = tcp_frame(data, self.arm)
+            dest, basis = tcp_frame(data, arm)
+            eyes = (eyes @ axes.T + origin - dest) @ basis
+        return Payload.bind(data, arm, self.points_at(data), self.anchor, eyes)
 
     @classmethod
-    def bind(cls, data, arm, xyz, anchor=0):
+    def bind(cls, data, arm, xyz, anchor=0, eyes=None):
         origin, axes = tcp_frame(data, arm)
         local = (xyz-origin) @ axes
         local.setflags(write=False)
-        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()), anchor)
+        if eyes is not None:
+            eyes.setflags(write=False)
+        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()), anchor, eyes)
 
     def points_at(self, data):
         origin, axes = tcp_frame(data, self.arm)
         return self.tree.data @ axes.T + origin
+
+    def _shadowed(self, reference, points):
+        """A change in viewpoint can reveal the far side of the same surface.
+
+        Only consider returns inside the fixed pickup extents, behind a patch
+        of measured foreground along a calibrated pickup ray. This is a test
+        on real samples, not a volume to fill or to carve from the scene.
+        """
+        if self.eyes is None or (points < reference.min(axis=0)-.004).any() or (
+                points > reference.max(axis=0)+.004).any():
+            return False
+        # Repeated pixels in one voxel are not independent occluders.
+        _, keep = np.unique(np.floor(reference*1000), axis=0, return_index=True)
+        if len(keep) < 3:
+            return False
+        for eye in self.eyes:
+            if not np.isfinite(eye).all():
+                return False
+            rays = reference[keep]-eye
+            ranges = np.linalg.norm(rays, axis=1)
+            new = points-eye
+            depth = np.linalg.norm(new, axis=1)
+            if ranges.min() <= 0 or depth.min() <= 0:
+                continue
+            tree = cKDTree(rays/ranges[:, None])
+            gap, idx = tree.query(new/depth[:, None], k=3)
+            if (gap*depth[:, None] <= .00325).all() and (ranges[idx] < depth[:, None]-.004).all():
+                return True
+        return False
 
     def match(self, world, data):
         """Recover only fresh returns supported by the previous TCP-local surface.
@@ -126,14 +249,14 @@ class Payload:
         """
         origin, axes = tcp_frame(data, self.arm)
         radius = self.radius+.024
-        ids = np.asarray(world.tree.query_ball_point(origin, radius), dtype=int)
+        ids = _nearby(world, origin, radius)
         if len(ids) < 25:
             return None
         local = (world.points[ids]-origin) @ axes
         graph = _surface_graph(local*1000)
         if graph is None:
             return None
-        samples, _, components, labels = graph
+        samples, pairs, components, labels = graph
         reference = cKDTree(self.tree.data[:self.anchor]) if self.anchor else self.tree
         dist, _ = reference.query(samples/1000)
         # Allow a changed viewpoint to reveal the contiguous silhouette, not
@@ -146,18 +269,31 @@ class Payload:
         candidates = np.flatnonzero((count >= 25) & (support >= .80*count))
         if len(candidates) > 8:
             return None
-        primary = None
+        patches = {}
         for label in candidates:
             core = components == label
             candidate = cKDTree(samples[core]/1000)
             back, _ = candidate.query(reference.data, distance_upper_bound=.004)
             if np.isfinite(back).mean() < .15:
                 continue
-            if primary is not None or np.median(dist[core]) > .0025 or dist[core].max() > .018:
+            if np.median(dist[core]) > .0025:
                 return None
-            primary, visible = label, candidate
-        if primary is None:
+            far = core & (dist > .018)
+            if far.any():
+                edges = pairs[core[pairs[:, 0]]]
+                if (not _single_core(samples, edges, registered=dist <= .002) or
+                        not self._shadowed(reference.data, samples[far]/1000)):
+                    return None
+            patches[label] = candidate
+        if not patches:
             return None
+        primary = max(patches, key=lambda label: patches[label].n)
+        visible = patches[primary]
+        if len(patches) > 1:
+            if any((dist[components == label] > .001).any() for label in patches):
+                return None
+            if not _masked_bridge(world, reference.data, origin, axes, patches.values()):
+                return None
         # A sparse silhouette can skip a pixel. Accept a fragment only
         # with direct anchors and an unbroken narrow band along the core.
         edge_dist, _ = visible.query(samples/1000, distance_upper_bound=.005)
@@ -204,9 +340,13 @@ class Payload:
         if not nearby:
             return None
         xyz = world.points[nearby]
-        dist, _ = self.tree.query((xyz-origin) @ axes, distance_upper_bound=margin)
-        idx = dist.argmin()
-        if dist[idx] < margin:
+        dist, which = self.tree.query((xyz-origin) @ axes, distance_upper_bound=margin)
+        hits = np.flatnonzero(dist < margin)
+        if len(hits) and world.support:
+            local = self.tree.data[which[hits]]
+            hits = hits[~world.support.separating(xyz[hits], local, origin, axes, margin)]
+        if len(hits):
+            idx = hits[dist[hits].argmin()]
             return reject('负载与可见障碍物冲突', 'OBSTACLE_COLLISION',
                           collision=dict(kind='payload', parts=[self.arm+'_payload', 'RGB-D'],
                                          xyz_mm=(xyz[idx]*1000).round(2).tolist()))
