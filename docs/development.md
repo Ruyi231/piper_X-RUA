@@ -34,6 +34,7 @@
 ## 环境、证据与录制边界
 
 - 房间材质与远景在 `sim/interiors.py`，仅作视觉背景。新工位在 `shared/objects.py`、`sim/furnishings.py` 配置工作件和实体家具；`sim/objectives.py` 根据支撑、方向与静置更新面板，不向 Agent 供位姿或选动作。加入场景不应要求改动 Skill。基于具体布局的动作和测评答案只放 `tests/`。
+- 仿真接触权限由可信资产声明，见 `sim/safety.py::Surface`。MJCF `body.user[0]`：0 或缺省是障碍，1 仅指垫接触，2 允许双指夹持的自由物体，3 仅允许落在桌上的自由支撑体，4 指垫接触且允许落在桌面。5 仅兼容原有手动点动，程序仍限制到指垫；新物体用 2。权限按该刚体生效，不传给子节点。不在 UI 目录中查找物品决定可夹性，也不从 `freejoint`、颜色、名称或前缀推断。未知值、机器人或世界节点授权、非自由体的移动权限会拒绝加载。权限只限制驱动碰撞与同物联锁，不替代 RGB-D 预检或实测双侧夹持。
 - `analyze-region` 以已观测表面为输入；可选几何建议由 `sim/surface_grasps.py` 产生。指垫证据按独立空间格计数，重复射线不能当作多点支持。`payload.mode=static` 不是已验证的负载净空；`reason` 和 `pad_cells` 指出缺口。不要为了让预检通过而移除未归属点、用真值补齐或自动套用改案。
 - `backend/recordings.py` 订阅现有 JPEG 和实测反馈，`backend/replay_data.py` 只处理已发生的观测、测量、预检、提交和回执。`sim/control_trace.py` 只从已编译控制量抽样做 FK，不产生运动许可。回放只发 GET，未成功封口或缺测时不要将缺失项显示成成功。录像文件按服务日志所在盘存放，独立于 Episode 生命周期。
 - `sim/stream_scene.py` 仅在专用渲染模型上剔除不可见几何，保留可能投进画面的阴影；不得修改实时模型的显示组、观察标定或深度掩码。改动后验 `tests/test_stream_scene.py`。独占测 `python -m tests.benchmark_worksites`，区分每路每 2 秒的接收速率、录像丢弃数和任务稳定评分。测试夹具检验可执行性，不表示多模态模型独立解题成功率。

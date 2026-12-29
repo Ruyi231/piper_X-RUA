@@ -12,20 +12,18 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from shared.feedback import CONTACT_N, Hold, JawReading
-from shared.objects import GSO_LAYOUTS, WORK_ITEMS
 from shared.guarded_contact import TouchGate
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
                             GripperRequest, PixelRequest, RobotBackend, RobotState, Scene,
-                            StepRequest, TaskObject, TrajectoryProgress, TrajectoryRequest)
+                            StepRequest, TrajectoryProgress, TrajectoryRequest)
 from . import perception, trajectory_planner
 from .camera_renderer import CameraRenderer, arm_depth_options, camera_views
 from .jaw_feedback import JawFeedback
 from .ik_solver import ArmIK, arm_slice, pose, within_tolerance
-from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_depth,
+from .safety import (LABEL, MIN_GAP_SQ, arm_geoms, contact_error, contact_policy, finger_depth,
                      reject, separation_error, unsafe, workspace)
-from .scene_builder import ARMS, load_scene
-from .task_stations import STATIONS, StationMonitor
-from .task_state import task_state
+from .scene_builder import ARMS, load_scene, scene_variant
+from .task_state import make_monitor, task_state
 
 if TYPE_CHECKING:
     from .kinematics import ObservedWorld
@@ -116,7 +114,7 @@ class MuJoCoBimanualBackend(RobotBackend):
     def reset(self, scene: Scene) -> ActionResult:
         # Compile off-lock. The old scene keeps running until the complete new
         # model, controller and contact map can be swapped in together.
-        variant = scene if scene in GSO_LAYOUTS or scene in STATIONS or scene in WORK_ITEMS else 'classic'
+        variant = scene_variant(scene)
         if variant not in self._models:
             self._cache_model(variant, load_scene(scene))
         self._models.move_to_end(variant)
@@ -126,31 +124,18 @@ class MuJoCoBimanualBackend(RobotBackend):
         mj.mj_forward(m, d)
         changed = self.model is not m
         if changed:
-            items = WORK_ITEMS.get(scene) or STATIONS.get(scene) or GSO_LAYOUTS.get(scene, ('cube',))
             solvers = {arm: ArmIK(m, arm, d.qpos) for arm in ARMS}
-            handles = (np.flatnonzero(m.body_user[:, 0] == 1)
-                       if scene in WORK_ITEMS and m.nuser_body else ())
-            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS,
-                                       worksite=scene in WORK_ITEMS, handles=handles)
-            pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
-            targets = {m.body(key).id for key in items}
-            # Pad-only fixtures cannot be confirmed as payloads, even if both
-            # fingers press against them. Only the driver knows body identities.
-            payloads = set() if scene in STATIONS else targets.copy()
-            targets.update(map(int, handles))
+            policy = contact_policy(m)
             from .legacy_contact import legacy_capabilities
-            legacy = legacy_capabilities(m, targets - payloads)
-        station = StationMonitor(scene, m) if scene in STATIONS else None
-        if scene in WORK_ITEMS:
-            from .objectives import WorksiteMonitor
-            station = WorksiteMonitor(scene, m)
+            legacy = legacy_capabilities(m, policy.targets - policy.payloads)
+        station = make_monitor(scene, m)
         with self._lock:
             if self._motion is not None:
                 self._finish(_stopped())
             if changed:
-                self.model, self._ik, self._allowed = m, solvers, allowed
-                self._pads, self._targets = pads, targets
-                self._payloads = payloads
+                self.model, self._ik, self._allowed = m, solvers, policy.allowed
+                self._pads, self._targets = policy.pads, policy.targets
+                self._payloads = policy.payloads
                 self.contact_capabilities = legacy | {'move_guarded'}
             self._live, self.scene = d, scene
             self._station = station
@@ -462,9 +447,9 @@ class MuJoCoBimanualBackend(RobotBackend):
     def program_contacts(self, arm, allow_pads):
         """Unlike manual jog, a programmed approach must not push task objects."""
         mask = self._allowed.copy()
-        moving = [i for i in range(self.model.ngeom)
-                  if self.model.body(self.model.geom_bodyid[i]).name.startswith(arm+'_')
-                  and not (allow_pads and i in self._pads[arm])]
+        moving = arm_geoms(self.model, arm)
+        if allow_pads:
+            moving[list(self._pads[arm])] = False
         objects = np.flatnonzero(np.isin(self.model.geom_bodyid, list(self._targets)))
         mask[np.ix_(moving, objects)] = mask[np.ix_(objects, moving)] = False
         return mask

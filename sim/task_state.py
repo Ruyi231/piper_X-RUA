@@ -2,7 +2,17 @@
 from shared.objects import GSO_LAYOUTS, WORK_ITEMS
 from shared.schemas import TaskObject
 from .scene_builder import BIN_HALF, RIM
-from .task_stations import STATIONS
+from .task_stations import STATIONS, StationMonitor
+
+
+def make_monitor(scene, model):
+    """Build an optional display/episode observer, never a contact rule."""
+    if scene in STATIONS:
+        return StationMonitor(scene, model)
+    if scene in WORK_ITEMS:
+        from .objectives import WorksiteMonitor
+        return WorksiteMonitor(scene, model)
+    return None
 
 
 def task_state(d, scene, score):

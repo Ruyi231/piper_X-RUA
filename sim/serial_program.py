@@ -9,7 +9,7 @@ import numpy as np
 from shared.schemas import ProgramResult
 from .motion_program import _execute, _prepare
 from .mujoco_backend import MuJoCoBimanualBackend
-from .safety import reject
+from .safety import arm_geoms, reject
 from .rollout_cache import PrefixCache
 
 
@@ -51,7 +51,7 @@ class _Rollout(MuJoCoBimanualBackend):
         if body is not None:
             policy = policy.copy()
             load = np.flatnonzero(self.model.geom_bodyid == body)
-            moving = [i for i, b in enumerate(self.model.geom_bodyid) if self.model.body(b).name.startswith(arm+'_')]
+            moving = arm_geoms(self.model, arm)
             policy[np.ix_(moving, load)] = policy[np.ix_(load, moving)] = True
         return policy
 

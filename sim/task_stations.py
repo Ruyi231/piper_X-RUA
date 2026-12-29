@@ -2,6 +2,7 @@
 from math import hypot, pi
 from xml.etree.ElementTree import SubElement as add
 
+from .safety import Surface
 from .workcell import decor
 
 
@@ -38,7 +39,7 @@ def _push(world):
     for i in range(2):
         _chevron(ring, f'push_arrow{i}', (0, -.100+i*.019, .00025), 'graphite')
 
-    p = add(world, 'body', name='puck', pos=' '.join(map(str, PUCK_START)))
+    p = add(world, 'body', name='puck', pos=' '.join(map(str, PUCK_START)), user=str(Surface.PAD_AND_TABLE))
     add(p, 'freejoint', name='puck_joint')
     # Override the table's high sliding friction for this low-friction disk.
     add(p, 'geom', name='puck', type='cylinder', size=f'{PUCK_RADIUS} {PUCK_START[2]}',
@@ -78,7 +79,7 @@ def _rail(world):
 
     # The carriage clears the bed by 2 mm. A single passive slide constrains
     # transverse motion; its own end stops and dry friction hold the position.
-    s = add(base, 'body', name='slider', pos=f'{TRAVEL/2} 0 .033')
+    s = add(base, 'body', name='slider', pos=f'{TRAVEL/2} 0 .033', user=str(Surface.PAD_AND_TABLE))
     add(s, 'joint', name='slider_joint', type='slide', axis='-1 0 0', range=f'0 {TRAVEL}',
         frictionloss='.35', damping='3', solreflimit='.004 1')
     add(s, 'geom', name='slider', type='box', size='.022 .031 .015', mass='.09', material='sun')
@@ -94,7 +95,7 @@ def _buttons(world):
         name = 'button_'+color
         decor(base, name+'_rim', (0, y, .017), (.043, .001), 'alloy', 'cylinder')
         decor(base, name+'_seat', (0, y, .018), (.038, .001), 'rubber', 'cylinder')
-        b = add(base, 'body', name=name, pos=f'0 {y} .040')
+        b = add(base, 'body', name=name, pos=f'0 {y} .040', user=str(Surface.PAD_AND_TABLE))
         # 0.40 N preload balances the cap's weight; the spring and damper
         # alone return it after a press. Full travel leaves the cap above the bed.
         add(b, 'joint', name=name+'_joint', type='slide', axis='0 0 -1', range='0 .012',

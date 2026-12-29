@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT/'skills'/'piperx-rua'
 GENERIC = ('active_perception', 'contact_motion', 'control_trace', 'frame_guard', 'grasp_suggestions', 'ik_solver',
            'kinematics', 'local_fusion', 'motion_program', 'payload', 'perception', 'program_comparison',
-           'region_profile', 'surface_grasps', 'task_finish', 'trajectory_planner')
+           'region_profile', 'safety', 'surface_grasps', 'task_finish', 'trajectory_planner')
 
 
 def test_clean_controller_start_does_not_load_legacy_policies(tmp_path):
@@ -92,6 +92,15 @@ def test_no_test_fixtures_in_runtime():
                     assert (node.module or '').split('.')[0] != 'tests', file
                 elif isinstance(node, ast.Import):
                     assert not any(n.name.split('.')[0] == 'tests' for n in node.names), file
+
+
+def test_driver_does_not_derive_permissions_from_task_catalogues():
+    source = ast.parse((ROOT/'sim/mujoco_backend.py').read_text(encoding='utf8'))
+    for node in ast.walk(source):
+        if isinstance(node, ast.ImportFrom):
+            assert node.module not in {'shared.objects', 'shared.scenes', 'task_stations', 'objectives'}
+        if isinstance(node, ast.Name):
+            assert node.id not in {'GSO_LAYOUTS', 'WORK_ITEMS', 'STATIONS', 'SCENES'}
 
 
 def test_surface_hypotheses_ignore_legacy_classifiers_even_on_an_annulus(monkeypatch):

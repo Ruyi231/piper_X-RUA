@@ -1,4 +1,8 @@
 """Cartesian guards in metres. Contacts are also checked throughout dynamics."""
+from dataclasses import dataclass
+from enum import IntEnum
+
+import mujoco as mj
 import numpy as np
 
 from shared.schemas import ActionResult
@@ -98,15 +102,19 @@ def contact_error(model, data, index):
     contact = data.contact[index]
     pair = contact.geom
     parts = [model.geom(int(g)).name or model.body(model.geom_bodyid[g]).name for g in pair]
+    roots = model.body_rootid[model.geom_bodyid[pair]]
+    arms = {arm: model.body(arm+'_base_link').id for arm in LABEL}
     # Robot FK only. Never expose an obstacle's simulated pose as a target.
     collision = dict(kind='geometry', parts=parts,
                      clearance_mm=round(float(contact.dist)*1000, 4),
                      normal_0_to_1=contact.frame[:3].round(6).tolist(),
                      tcp_mm={arm: (data.site(arm+'_tcp').xpos*1000).round(2).tolist()
-                             for arm in LABEL if any(p.startswith(arm+'_') for p in parts)})
-    if 'table' in parts:
-        return reject(f'{parts[1-parts.index("table")]} 触及桌面 Z=0mm', 'TABLE_COLLISION', collision=collision)
-    if not all(name.startswith(('left_', 'right_')) for name in parts) or any(name.endswith('_riser') or name == 'floor' for name in parts):
+                             for arm, root in arms.items() if root in roots})
+    table = model.geom('table').id
+    if table in pair:
+        other = parts[1 if pair[0] == table else 0]
+        return reject(f'{other} 触及桌面 Z=0mm', 'TABLE_COLLISION', collision=collision)
+    if not all(root in arms.values() for root in roots):
         return reject(' 与 '.join(parts)+' 碰撞', 'OBSTACLE_COLLISION', collision=collision)
     distance = np.linalg.norm(data.site('left_tcp').xpos-data.site('right_tcp').xpos)
     collision['tcp_distance_mm'] = round(float(distance)*1000, 3)
@@ -114,39 +122,68 @@ def contact_error(model, data, index):
                   f'（下限 {SEPARATION*1000:g}mm）', 'SELF_COLLISION', collision=collision)
 
 
-def allowed_contacts(model, objects=('cube',), *, pad_only=False, worksite=False, handles=()):
-    """Allow task-object interactions and only the same-arm MJCF neighbors."""
-    allowed = np.zeros((model.ngeom, model.ngeom), dtype=bool)
-    table = model.geom('table').id
-    for name in objects:
-        parts = model.geom_bodyid == model.body(name).id
-        if pad_only:
-            # A mechanism is not a free payload: only the table and the four
-            # pad surfaces can touch it. Never whitelist the chassis or rails.
-            ids = [table, *(model.geom(f'{a}_pad{n}').id for a in LABEL for n in (1, 2))]
-            allowed[np.ix_(parts, ids)] = allowed[np.ix_(ids, parts)] = True
-        else:
-            allowed[parts, :] = allowed[:, parts] = True
-    if worksite:
-        # Loose parts may rest on furniture and one another. Even manual
-        # interaction with them is restricted to the actual fingertip pads.
-        pads = {a+'_pad'+n for a in LABEL for n in ('1', '2')}
-        robot = [i for i, b in enumerate(model.geom_bodyid)
-                 if model.body(b).name.startswith(('left_', 'right_')) and
-                 model.geom(i).name not in pads]
-        items = np.isin(model.geom_bodyid, [model.body(o).id for o in objects])
-        allowed[np.ix_(robot, items)] = allowed[np.ix_(items, robot)] = False
-        for handle in handles:
-            parts = model.geom_bodyid == handle
-            ids = [model.geom(pad).id for pad in pads]
-            allowed[np.ix_(parts, ids)] = allowed[np.ix_(ids, parts)] = True
-    elif not pad_only:
-        # The free bin may rest, slide or tip onto the table, never onto an arm.
-        box = model.geom_bodyid == model.body('bin').id
-        allowed[table, box] = allowed[box, table] = True
-    for arm in ('left', 'right'):
+class Surface(IntEnum):
+    """Trusted MJCF body.user[0]. A name, joint or catalogue entry grants nothing."""
+    BLOCKED = 0
+    PAD_ONLY = 1
+    PAYLOAD = 2
+    TABLE_SUPPORT = 3
+    PAD_AND_TABLE = 4
+    JOG_PAYLOAD = 5  # historical manual jog; programs still require pads
+
+
+@dataclass(frozen=True)
+class ContactPolicy:
+    allowed: np.ndarray
+    pads: dict[str, set[int]]
+    targets: frozenset[int]
+    payloads: frozenset[int]
+
+
+def arm_geoms(model, arm):
+    """Membership in the actual kinematic tree, not a name prefix."""
+    root = model.body(arm+'_base_link').id
+    return model.body_rootid[model.geom_bodyid] == root
+
+
+def contact_policy(model):
+    """Compile the driver interlocks once, separately from perception and scoring."""
+    roles = model.body_user[:, 0] if model.nuser_body else np.zeros(model.nbody)
+    if not np.isin(roles, list(Surface)).all():
+        raise ValueError('Unknown MJCF contact role')
+    roots = [model.body(a+'_base_link').id for a in LABEL]
+    if not np.array_equal(model.body_rootid[roots], roots):
+        raise ValueError('Cannot verify robot roots for contact roles')
+    robot = np.isin(model.body_rootid, roots)
+    if roles[0] or roles[robot].any():
+        raise ValueError('Cannot grant a contact role to the world or a robot link')
+    loose = np.isin(roles, [Surface.PAYLOAD, Surface.JOG_PAYLOAD])
+    for body in np.flatnonzero(loose | (roles == Surface.TABLE_SUPPORT)):
+        j = model.body_jntadr[body]
+        if j < 0 or model.jnt_type[j] != mj.mjtJoint.mjJNT_FREE:
+            raise ValueError('Mobile contact role requires a free joint')
+
+    targets = loose | np.isin(roles, [Surface.PAD_ONLY, Surface.PAD_AND_TABLE])
+    pads = {arm: {model.geom(arm+'_pad'+str(i)).id for i in (1, 2)} for arm in LABEL}
+    geom = model.geom_bodyid
+    # Loose pieces can contact supports and each other. Non-pad robot links
+    # remain protected, except for the original unrestricted manual jog mode.
+    env = ~robot[geom]
+    allowed = loose[geom, None] & env[None, :]
+    allowed[roles[geom] == Surface.JOG_PAYLOAD, :] = True
+    pad_ids = [i for pair in pads.values() for i in pair]
+    allowed[np.ix_(targets[geom], pad_ids)] = True
+    resting = np.isin(roles[geom], [Surface.TABLE_SUPPORT, Surface.PAD_AND_TABLE])
+    allowed[resting, model.geom('table').id] = True
+    for arm in LABEL:
         for a, b in neighbor_pairs(arm):
-            i = np.flatnonzero(model.geom_bodyid == model.body(a).id)
-            j = np.flatnonzero(model.geom_bodyid == model.body(b).id)
-            allowed[np.ix_(i, j)] = allowed[np.ix_(j, i)] = True
-    return allowed
+            i = np.flatnonzero(geom == model.body(a).id)
+            j = np.flatnonzero(geom == model.body(b).id)
+            allowed[np.ix_(i, j)] = True
+    return ContactPolicy(allowed | allowed.T, pads, frozenset(np.flatnonzero(targets).tolist()),
+                         frozenset(np.flatnonzero(loose).tolist()))
+
+
+def allowed_contacts(model):
+    """Matrix-only entry point for existing offline FK callers."""
+    return contact_policy(model).allowed

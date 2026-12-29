@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from math import cos, hypot, radians
 
 from shared.objects import WORK_ITEMS
+from .robot_assets import ARMS
 
 
 @dataclass(frozen=True)
@@ -72,8 +73,8 @@ class WorksiteMonitor:
     def __init__(self, scene, model):
         self.goals = GOALS[scene]
         self.cycle = StorageCycle(model, *CYCLES[scene]) if scene in CYCLES else None
-        self._robot = {i for i in range(model.nbody)
-                       if model.body(i).name.startswith(('left_', 'right_'))}
+        roots = {model.body(a+'_base_link').id for a in ARMS}
+        self._robot = {i for i, root in enumerate(model.body_rootid) if root in roots}
         self._ids = {}
         for seat in self.goals:
             item = model.body(seat.item).id

@@ -218,11 +218,11 @@
         </body>
       </body>
     </body>
-    <body name="cube" pos="0 .1 0.02">
+    <body name="cube" pos="0 .1 0.02" user="5">
       <freejoint name="object" />
       <geom name="orange" type="box" size="0.02 0.02 0.02" material="orange" mass=".045" friction=".65 .003 .0001" solref=".005 .85" />
     </body>
-    <body name="bin" pos="0 -.1 0">
+    <body name="bin" pos="0 -.1 0" user="3">
       <freejoint name="bin_joint" />
       <geom name="floor" pos="0 0 .003" size="0.08299999999999999 0.08299999999999999 .003" type="box" material="kraft" density="550" friction=".65 .003 .0001" />
       <geom pos="-0.079 0 0.028999999999999998" size=".004 0.08299999999999999 0.023" type="box" material="kraft" density="550" friction=".65 .003 .0001" />

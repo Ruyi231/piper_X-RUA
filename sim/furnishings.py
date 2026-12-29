@@ -7,6 +7,7 @@ from math import radians
 from xml.etree.ElementTree import SubElement as add
 
 from shared.objects import WORK_ITEMS
+from .safety import Surface
 from .workcell import decor
 
 
@@ -33,7 +34,7 @@ def _inlay(parent, name, pos, half, mat, **attrs):
 
 def _loose(world, items, name, z):
     _, x, y = items[name]
-    body = add(world, 'body', name=name, pos=f'{x} {y} {z/1000}')
+    body = add(world, 'body', name=name, pos=f'{x} {y} {z/1000}', user=str(Surface.PAYLOAD))
     add(body, 'freejoint', name=name+'_free')
     return body
 
@@ -110,7 +111,7 @@ def _drawer(root, items, scan):
         _solid(tray, f'pull_post{side}', (93, 29*side, 86), (4, 4, 15), 'alloy', grams=6)
     # Worksite MJCF body.user[0]=1 marks a pad-only contact surface.
     # The joint, brackets and parent are not contact targets or payloads.
-    pull = add(tray, 'body', name='drawer_pull', pos='.093 0 .109', user='1')
+    pull = add(tray, 'body', name='drawer_pull', pos='.093 0 .109', user=str(Surface.PAD_ONLY))
     _solid(pull, 'drawer_grip', (0, 0, 0), (7, 37, 10), 'clay', grams=26)
     _inlay(pull, 'grip_inlay', (0, 0, 10.1), (2, 21, .1), 'gold')
     box = _loose(world, items, 'biscuit_box', 24)

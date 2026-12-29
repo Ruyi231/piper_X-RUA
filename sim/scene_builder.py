@@ -10,7 +10,7 @@ from shared.objects import GSO_BINS, GSO_HOMES, GSO_LAYOUTS, WORK_ITEMS
 from shared.scenes import SCENES
 from .ik_solver import arm_slice, solve
 from .robot_assets import ARMS, MODEL, OUT, ROOT
-from .safety import neighbor_pairs
+from .safety import Surface, neighbor_pairs
 from .task_stations import STATIONS, add_station
 from .workcell import BASE_X, decor, studio, textures
 
@@ -29,7 +29,12 @@ DOWN = Rotation.identity()
 GSO = ROOT.parent / 'objects' / 'gso'
 
 
-def _add_scan(root, key, x, y):
+def scene_variant(scene):
+    """Cache key only. Both original layouts share the same compiled rig."""
+    return scene if scene in GSO_LAYOUTS or scene in STATIONS or scene in WORK_ITEMS else 'classic'
+
+
+def _add_scan(root, key, x, y, *, role=Surface.PAYLOAD):
     folder = GSO/key
     fragment = ET.parse(folder/'model.xml')
     for node in fragment.find('asset'):
@@ -39,6 +44,7 @@ def _add_scan(root, key, x, y):
     body = fragment.find('worldbody/body')
     z = body.get('pos').split()[2]
     body.set('pos', f'{x} {y} {z}')
+    body.set('user', str(role))
     root.find('worldbody').append(body)
     return z
 
@@ -74,7 +80,7 @@ def load_scene(scene='single_pick_place'):
         bx, by = GSO_BINS.get(scene, (0., -.2))
         qpos = [home, f'{bx} {by} 0 1 0 0 0']  # 16 actuated joints, then the free bin
         for key, (_, x, y) in GSO_LAYOUTS[scene].items():
-            z = _add_scan(root, key, x, y)
+            z = _add_scan(root, key, x, y, role=Surface.JOG_PAYLOAD)
             qpos.append(f'{x} {y} {z} 1 0 0 0')
         ET.SubElement(keys, 'key', name=scene, qpos=' '.join(qpos), ctrl=home)
         model = mj.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
@@ -224,13 +230,13 @@ def build():
     add = ET.SubElement
     for arm, side in zip(ARMS, (1, -1)):
         _arm(root, source, arm, side)
-    cube = add(world, 'body', name='cube', pos=f'0 .1 {CUBE}')
+    cube = add(world, 'body', name='cube', pos=f'0 .1 {CUBE}', user=str(Surface.JOG_PAYLOAD))
     add(cube, 'freejoint', name='object')
     add(cube, 'geom', name='orange', type='box', size=' '.join([str(CUBE)] * 3), material='orange',
         mass='.045', friction='.65 .003 .0001', solref='.005 .85')
     # Keep free DOFs after the 16 scalar actuator joints. MuJoCo integrates the
     # inertia of the non-overlapping plywood panels (6 mm base, 8 mm walls).
-    box = add(world, 'body', name='bin', pos='0 -.1 0')
+    box = add(world, 'body', name='bin', pos='0 -.1 0', user=str(Surface.TABLE_SUPPORT))
     add(box, 'freejoint', name='bin_joint')
     outer = BIN_HALF + .008
     panel = dict(type='box', material='kraft', density='550', friction='.65 .003 .0001')
