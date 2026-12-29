@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from functools import partial
+from itertools import count
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -364,10 +365,12 @@ class Controller:
         self.recordings.depth(start, '固定双视角', views)
         scan = None
         if isinstance(req, InspectGraspsRequest) or (isinstance(req, (TidyRequest, AnalyzeRegionRequest)) and req.scan != 'off'):
+            exposures = count()
+
             def scan(camera):
                 image = self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
                 label = '近拍' if camera.endswith('_wrist') else '观察基准'
-                self.recordings.depth(start, label+' · '+camera, [image])
+                self.recordings.depth(start, label+' · '+camera, [image], inspection=(next(exposures), camera))
                 return image
         if action in PROGRAMS:
             def release_views():

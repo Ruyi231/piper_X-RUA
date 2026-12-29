@@ -94,11 +94,11 @@ class Recordings:
         if take and start >= take.start:
             take.observation(replay_data.exposure, start, frame)
 
-    def depth(self, start, source, views, *, region=None):
+    def depth(self, start, source, views, *, region=None, inspection=None):
         take = self.active
         if take and start >= take.start and views:
             # Use only registered colour, not a nearby JPEG from a live feed.
-            take.observation(replay_data.depth, start, take.ms(), source, views, region)
+            take.observation(replay_data.depth, start, take.ms(), source, views, region, inspection)
 
     def previews(self, start, trace):
         take = self.active

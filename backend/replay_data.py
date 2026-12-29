@@ -211,7 +211,7 @@ def _palette(points):
     return np.rint([65, 133, 170]+z*[146, 63, -68]).astype(np.uint8)
 
 
-def _save_cloud(take, event, t, source, points, rgb=None, *, color=None):
+def _save_cloud(take, event, t, source, points, rgb=None, *, color=None, inspection_view=None):
     if not len(points):
         return
     if len(points) > 12000:
@@ -226,11 +226,13 @@ def _save_cloud(take, event, t, source, points, rgb=None, *, color=None):
     data = np.column_stack((np.round(points, 2), rgb)).tolist()
     index = len(take.clouds)
     meta = dict(index=index, event=event['number'], t_ms=t, count=len(data), source=source, color=color)
+    if inspection_view is not None:
+        meta['inspection_view'] = inspection_view
     take.bytes += save_json(take.folder / f'cloud-{index}.json', dict(**meta, points=data))
     take.clouds.append(meta)
 
 
-def depth(take, start, t, source, views, region=None):
+def depth(take, start, t, source, views, region=None, inspection=None):
     row = take.events.get(start)
     if row is None or not views:
         return
@@ -246,7 +248,16 @@ def depth(take, start, t, source, views, region=None):
         source += ' + 腕部'
     points, colors = map(np.vstack, zip(*samples))
     color = 'height' if rgb is None else 'rgb' if len(samples) == 1 else 'mixed'
-    _save_cloud(take, row, t, source, points, colors, color=color)
+    view = None
+    if inspection is not None and len(views) == 1:
+        # Associate by acquisition order, not the number of clouds saved:
+        # an empty or dropped exposure must never shift W2 into W1's slot.
+        ordinal, camera = inspection
+        (image, params), = views
+        height, width = image.shape
+        view = dict(ordinal=ordinal, camera=camera, width=width, height=height,
+                    K=np.asarray(params['K']).tolist(), T_world_cam=np.asarray(params['T_world_cam']).tolist())
+    _save_cloud(take, row, t, source, points, colors, color=color, inspection_view=view)
 
 
 def ply(path):

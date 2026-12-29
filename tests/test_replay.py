@@ -145,12 +145,43 @@ def test_capture_reports_wrist_reconnaissance_and_curved_fk_without_granting_mot
         scan, check, arc = history['events']
         assert scan['executed'] and scan['inspection']['baseline_mm'] >= 30
         assert sum('近拍' in c['source'] for c in history['clouds']) == 2
+        scans = [frame for frame in history['clouds'] if 'inspection_view' in frame]
+        assert len(scans) == len(scan['inspection']['views']) == 4
+        for i, frame in enumerate(scans):
+            assert frame['event'] == scan['number'] and scan['t_ms'] <= frame['t_ms'] <= scan['end_ms']
+            meta = frame['inspection_view']
+            recorded = scan['inspection']['views'][i]
+            assert meta['ordinal'] == i and meta['camera'] == recorded['camera']
+            assert (meta['width'], meta['height']) == (640, 480)
+            assert np.asarray(meta['K']).shape == (3, 3)
+            matrix = np.asarray(meta['T_world_cam'])
+            np.testing.assert_allclose(matrix[:3, 3]*1000, recorded['origin_mm'], atol=.0051)
+            np.testing.assert_allclose(matrix[:3, :3].T @ matrix[:3, :3], np.eye(3), atol=1e-5)
+            assert 'frame_id' not in meta
         assert not check['executed'] and arc['executed']
         request, preview = arc['paths']
         assert request['kind'] == 'request' and preview['kind'] == 'preview'
         assert len(request['xyz_mm']) == 2 < len(preview['xyz_mm'])
         assert max(p[2] for p in preview['xyz_mm']) > target[2]+20
         assert abs(history['samples'][-1]['left']['xyz_mm'][2]-target[2]) < 4
+
+
+def test_missing_scan_depth_never_renumbers_later_views(tmp_path):
+    from types import SimpleNamespace
+    from backend import replay_data
+    take = SimpleNamespace(events={123: dict(number=1)}, clouds=[], folder=tmp_path, bytes=0)
+    # The first wrist cloud has no valid rays. The second retains the
+    # capture counter, not its position in the filtered list of files.
+    params = dict(T_world_cam=np.eye(4).tolist(), K=[[25, 0, 5], [0, 25, 5], [0, 0, 1]],
+                  frame_id='must-not-leak', rgb_path='never-export')
+    for index, z in [(2, np.nan), (3, .1)]:
+        replay_data.depth(take, 123, 10*index, 'renamed', [(np.full((10, 10), z), params)],
+                          inspection=(index, 'left_wrist'))
+    row, = take.clouds
+    assert (row['index'], row['t_ms']) == (0, 30)
+    assert row['inspection_view'] == dict(ordinal=3, camera='left_wrist', width=10, height=10,
+                                          K=params['K'], T_world_cam=params['T_world_cam'])
+    assert json.loads((tmp_path/'cloud-0.json').read_bytes())['inspection_view'] == row['inspection_view']
 
 
 def test_submission_links_require_an_exact_unique_same_frame_match():
