@@ -85,6 +85,57 @@ def _single_core(samples, edges, *, registered=None):
     return np.count_nonzero(sizes >= 25) == 1
 
 
+def _radial_coverage(dx, dy):
+    """Can nine of twelve 30° sectors each contain three observations?
+
+    Sweep the phase rather than starting at a fixed world angle. A sector
+    loses its own returns and gains the next sector's. Only its final three
+    losses and first three gains can change the three-return predicate.
+    """
+    if len(dx) < 27:
+        return False
+    angles = np.sort((np.arctan2(dy, dx)*(6/np.pi)) % 12.)
+    edges = np.arange(13)
+    cuts = np.searchsorted(angles, edges)
+    # Sample the open intervals between simultaneous crossings. Rounding
+    # only groups numerical ties on an angular scale below 1e-7 degrees.
+    index = cuts[:, None]+np.arange(-3, 3)
+    phases = (angles[index.clip(0, len(angles)-1)] % 1.).round(9)
+    bounds = np.unique(np.r_[0., phases.ravel(), 1.])
+    phase = (bounds[1:]+bounds[:-1])/2
+    bins = edges + phase[:, None]
+    counts = np.diff(np.searchsorted(np.r_[angles, angles+12.], bins), axis=1)
+    return np.any((counts >= 3).sum(axis=1) >= 9)
+
+
+def _within_faces(local, dz, axes, half_width):
+    """Are both measured sides continuous down to the lowest returns?
+
+    Long corners can extend radially beyond half the gap while remaining
+    *between* the pads. Do not use this interpretation for tilted closing
+    axes, overhangs, missing profiles or an enclosing lower ledge.
+    """
+    x, y = local[:, :2].T
+    if abs(axes[2, 1]) > .05 or np.max(abs(y)) > half_width+1.:
+        return False
+    # Independent samples on both sides in every <=4 mm height interval,
+    # from the pad centre down. One vertical line cannot establish width.
+    low = dz.min()
+    bands = np.linspace(low, 0., int(np.ceil(-low/4.))+1)
+    for sign in (-1, 1):
+        # Compare a protrusion to the actual contact-level outline, not
+        # the percentile width inside the narrower optical pad corridor.
+        side = sign*y
+        if side[dz < -12].max() > side[abs(dz) <= 10].max(initial=0.)+.5:
+            return False
+        face = (abs(x) <= 12.) & (abs(y*sign-half_width) <= 1.) & (dz <= 0.)
+        # Count distinct transverse cells, never pixels along the same line.
+        cells, _, _ = np.histogram2d(x[face], dz[face], bins=(np.linspace(-12., 12., 17), bands))
+        if np.any((cells > 0).sum(axis=0) < 3):
+            return False
+    return True
+
+
 def pickup_indices(world, data, arm, width_mm, *, evidence=None):
     """Require one compact connected surface at BOTH jaw faces, not a TCP crop.
 
@@ -150,8 +201,7 @@ def pickup_indices(world, data, arm, width_mm, *, evidence=None):
             return unresolved('fragmented_surface')
     dx, dy, dz = (target-origin*1000).T
     lower = (dz < -12) & (np.hypot(dx, dy) > width_mm/2+5)
-    sectors, _ = np.histogram(np.arctan2(dy[lower], dx[lower]), 12, (-np.pi, np.pi))
-    if np.count_nonzero(sectors >= 3) >= 9:
+    if _radial_coverage(dx[lower], dy[lower]) and not _within_faces(local[chosen], dz, axes, width_mm/2):
         return unresolved('surrounding_surface')
     return ids[chosen]
 
