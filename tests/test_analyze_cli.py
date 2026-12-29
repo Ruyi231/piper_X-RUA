@@ -161,3 +161,22 @@ def test_sensor_busy_receipt_on_legacy_or_current_server(client, args, stage):
     uid = result.pop('diagnostics_id')
     assert run('diagnostics', uid)['result'] == result
     conn.request.assert_called_once()
+
+
+@pytest.mark.parametrize('operation,error,code,phase,sent', [
+    ('connect', TimeoutError(), 'CONNECT_TIMEOUT', 'connect', False),
+    ('connect', ConnectionRefusedError(), 'CONNECT_FAILED', 'connect', False),
+    ('request', ConnectionResetError(), 'SENSOR_TRANSPORT', 'send', None),
+    ('getresponse', TimeoutError(), 'SENSOR_TIMEOUT', 'response', True),
+])
+def test_look_connection_and_capture_failures_are_distinct(client, operation, error, code, phase, sent):
+    run, conn = client
+    getattr(conn, operation).side_effect = error
+    result = run('look')
+    assert result['code'] == code and result['failure_phase'] == phase
+    assert result['sent'] is sent and not result['executed'] and result['failed_stage'] == 'look'
+    assert run('diagnostics', result['diagnostics_id'])['result']['code'] == code
+    conn.connect.assert_called_once()
+    assert conn.request.call_count == int(sent is not False)
+    if sent:
+        conn.sock.settimeout.assert_called_once_with(8)

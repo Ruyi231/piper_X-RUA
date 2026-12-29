@@ -41,7 +41,9 @@ def look():
         result = send('GET', 'look', timeout=3)
         if result.get('ok') is not True or result.get('busy') is not False or result.get('estop') is not False:
             code = result.get('code')
-            return {'code': code if code in ('BUSY', 'ESTOP_ACTIVE', 'SENSOR_ERROR', 'UNSUPPORTED') else 'UNAVAILABLE'}
+            known = ('BUSY', 'ESTOP_ACTIVE', 'SENSOR_ERROR', 'UNSUPPORTED', 'CONNECT_TIMEOUT',
+                     'CONNECT_FAILED', 'SENSOR_TIMEOUT', 'SENSOR_TRANSPORT')
+            return {'code': code if code in known else 'UNAVAILABLE'}
         uid = result['frame_id']
         if not re.fullmatch('[a-f0-9]{32}', uid) or result.get('code') != 'OK':
             raise ValueError

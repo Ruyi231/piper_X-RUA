@@ -6,6 +6,9 @@ import os
 import sys
 
 
+SENSOR_ROUTES = {'look', 'observe', 'measure_geometry', 'get_pointcloud', 'pixel_to_3d'}
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError(message)
@@ -189,7 +192,7 @@ def request(argv=None):
         return receipts.receipt(cmd, result)
     if cmd == 'analyze-region':
         return receipts.archive(result, dict(result, executed=receipts.analysis_executed(result)))
-    if cmd in ('measure', 'cloud', 'pixel2world', 'look', 'observe') and not result.get('ok'):
+    if route.partition('?')[0] in SENSOR_ROUTES and not result.get('ok'):
         import receipts
         # These endpoints have no motion authority, even on older services
         # which only reported {ok: false, code: BUSY}. Never infer this for scans.
@@ -204,9 +207,20 @@ def request(argv=None):
 
 
 def send(method, route, body=None, *, timeout):
-    conn = HTTPConnection('127.0.0.1', int(os.environ.get('PIPERX_PORT', '8000')), timeout=timeout)
+    operation = route.partition('?')[0]
+    sensor = operation in SENSOR_ROUTES
+    # Bound loopback connection setup independently of a cold GL render. A
+    # missing response is NOT evidence that a request failed to reach the server.
+    conn = HTTPConnection('127.0.0.1', int(os.environ.get('PIPERX_PORT', '8000')),
+                          timeout=min(2, timeout) if sensor else timeout)
+    phase = 'connect'
     try:
+        if sensor:
+            conn.connect()
+            conn.sock.settimeout(timeout)
+        phase = 'send'
         conn.request(method, '/api/'+route, body, {'Content-Type': 'application/json'})
+        phase = 'response'
         response = conn.getresponse()
         result = json.loads(response.read())
         if response.status == 200 and not isinstance(result, dict):
@@ -227,6 +241,17 @@ def send(method, route, body=None, *, timeout):
                 for key in ('objects', 'object_mm', 'task_success', 'task_progress', 'in_box'):
                     payload.pop(key, None)
         return result
+    except (OSError, HTTPException, ValueError) as exc:
+        if not sensor:
+            raise
+        if phase == 'connect':
+            code = 'CONNECT_TIMEOUT' if isinstance(exc, TimeoutError) else 'CONNECT_FAILED'
+            hint = '未连接到本机仿真；检查服务、端口和本机网络访问权限'
+        else:
+            code = 'SENSOR_TIMEOUT' if isinstance(exc, TimeoutError) else 'SENSOR_TRANSPORT'
+            hint = '未收到完整观测，不能假定原帧仍有效'
+        return dict(ok=False, code=code, message=f'{hint}（{exc}）', failed_stage=operation,
+                    failure_phase=phase, executed=False, sent={'connect': False, 'response': True}.get(phase))
     finally:
         conn.close()
 

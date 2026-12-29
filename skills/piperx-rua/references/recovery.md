@@ -6,6 +6,8 @@
 
 `state` / `look` 为 `runtime=shadow` 时仅可只读观测、几何预检及急停，不发运动、复位、近拍或物理诊断。`motion_enabled=false` 不代表获准解除锁存。
 
+- `CONNECT_TIMEOUT` / `CONNECT_FAILED`：只读观测未连上服务（`sent=false`），核对项目端口和本机网络权限，不能归因于 IK 或相机。已连接但 `SENSOR_TIMEOUT` / `SENSOR_TRANSPORT` 时服务可能已更换帧。均停止，不复用旧帧，不自动重发。受限环境首次访问本机服务应通过宿主的权限申请，不能自行改安全配置。
+
 排障时 `diagnostics <diagnostics_id> --section steps` 只读本地回执。按需将 `steps` 替换为 `inspection`、`geometry`、`grasp`、`verification`；省略 section 返回完整响应。外层 ok 只说明读取成功。`diagnostics_unavailable` 表示未能存档。无记录不代表没动。
 
 上一段已成功且持物时，仅以新图与 `grip_state` 规划续段，勿补写前段动作。`GRASP_LOST`、接手失败或无法核实负载时不继续、不松爪。
