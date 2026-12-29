@@ -19,14 +19,14 @@ WINDOW = 2
 WINDOWS = 5
 
 
-def observe(port, camera, barrier, clock, windows=WINDOWS):
+def observe(port, camera, barrier, clock, windows=WINDOWS, *, until=None):
     connection = HTTPConnection('127.0.0.1', port, timeout=10)
     try:
         connection.request('GET', '/api/stream/' + camera)
         stream = connection.getresponse()
         assert stream.status == 200 and 'multipart/x-mixed-replace' in stream.getheader('Content-Type')
         counts = [0] * windows
-        for index in range(1000):
+        for index in range(max(1000, 20*windows*WINDOW)):
             assert stream.readline().startswith(b'--frame')
             headers = parse_headers(stream)
             assert headers.get_content_type() == 'image/jpeg'
@@ -42,7 +42,13 @@ def observe(port, camera, barrier, clock, windows=WINDOWS):
                     barrier.wait(timeout=30)
                 continue
             window = int((perf_counter() - clock[0]) / WINDOW)
+            if until is not None and until.is_set() and window > 0:
+                # Use complete, synchronized windows covering the entire task.
+                deadline = int((clock[1]-clock[0])/WINDOW)+1
+                if window >= deadline:
+                    return [n / WINDOW for n in counts[:deadline]]
             if window >= windows:
+                assert until is None, 'scenario exceeded the benchmark time budget'
                 return [n / WINDOW for n in counts]
             counts[window] += 1
         raise AssertionError('stream not throttled')
