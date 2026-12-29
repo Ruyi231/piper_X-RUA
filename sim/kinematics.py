@@ -117,6 +117,9 @@ class ObservedWorld:
         ids = self.tree.query_ball_point(origin, .15)
         return ObservedWorld(self.points[ids]*1000, eyes=self.eyes)
 
+    def face_crossings(self, xyz, origin, axes, offset, bottom):
+        return depth_evidence.face_crossings(self._views, xyz, origin, axes, offset, bottom)
+
     def adjacent_silhouette(self, patch, body, *, registered=None):
         return depth_evidence.adjacent_silhouette(self._views, patch, body, registered=registered)
 

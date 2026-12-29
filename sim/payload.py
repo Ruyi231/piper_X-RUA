@@ -108,7 +108,7 @@ def _radial_coverage(dx, dy):
     return np.any((counts >= 3).sum(axis=1) >= 9)
 
 
-def _within_faces(local, dz, axes, half_width):
+def _within_faces(local, dz, axes, half_width, *, world, origin):
     """Are both measured sides continuous down to the lowest returns?
 
     Long corners can extend radially beyond half the gap while remaining
@@ -121,7 +121,9 @@ def _within_faces(local, dz, axes, half_width):
     # Independent samples on both sides in every <=4 mm height interval,
     # from the pad centre down. One vertical line cannot establish width.
     low = dz.min()
-    bands = np.linspace(low, 0., int(np.ceil(-low/4.))+1)
+    # Prevent a rigid rotation's roundoff from adding an entire 4 mm bin.
+    bands = np.linspace(low, 0., int(np.ceil(round(-low, 9)/4.))+1)
+    sparse = None
     for sign in (-1, 1):
         # Compare a protrusion to the actual contact-level outline, not
         # the percentile width inside the narrower optical pad corridor.
@@ -131,9 +133,19 @@ def _within_faces(local, dz, axes, half_width):
         face = (abs(x) <= 12.) & (abs(y*sign-half_width) <= 1.) & (dz <= 0.)
         # Count distinct transverse cells, never pixels along the same line.
         cells, _, _ = np.histogram2d(x[face], dz[face], bins=(np.linspace(-12., 12., 17), bands))
-        if np.any((cells > 0).sum(axis=0) < 3):
-            return False
-    return True
+        missing = (cells > 0).sum(axis=0) < 3
+        if missing.any():
+            if sparse is not None:  # require one full independent metric profile
+                return False
+            sparse = sign
+    if sparse is None:
+        return True
+    # For one oblique face, consecutive valid pixels can straddle an entire
+    # band. Check the raw calibrated returns; never interpolate the surface.
+    offset = sparse*half_width
+    face = (abs(x) <= 12.) & (abs(y-offset) <= .25) & (dz <= 10.)
+    observed = (local[face]/1000.) @ axes.T + origin
+    return world.face_crossings(observed, origin, axes, offset/1000., origin[2]+low/1000.)
 
 
 def pickup_indices(world, data, arm, width_mm, *, evidence=None):
@@ -201,7 +213,8 @@ def pickup_indices(world, data, arm, width_mm, *, evidence=None):
             return unresolved('fragmented_surface')
     dx, dy, dz = (target-origin*1000).T
     lower = (dz < -12) & (np.hypot(dx, dy) > width_mm/2+5)
-    if _radial_coverage(dx[lower], dy[lower]) and not _within_faces(local[chosen], dz, axes, width_mm/2):
+    if _radial_coverage(dx[lower], dy[lower]) and not _within_faces(
+            local[chosen], dz, axes, width_mm/2, world=world, origin=origin):
         return unresolved('surrounding_surface')
     return ids[chosen]
 

@@ -77,6 +77,79 @@ def test_uncertain_lower_surface_is_not_assigned_to_the_wrist(fault):
     assert reasons == {'surrounding_surface'}
 
 
+def _grazing_face(yaw, mirror, at_floor, fault=None):
+    """Calibrated opposing views; one physical pixel spans more than one Z bin."""
+    from sim.perception import point_cloud
+    data = frames()
+    tcp = data.site('left_tcp')
+    tcp.xmat = rot = Rotation.from_euler('z', yaw, degrees=True).as_matrix()
+    if at_floor:
+        tcp.xpos[2] = .03605 if fault == 'table' else .03625
+    walls = _walls(36, 22, -35 if at_floor else -36, 16)
+    walls = walls[(walls[:, 1] < 20) | (abs(walls[:, 0]) > 16)]
+    focal = 200/1.5 * (-1 if mirror else 1)
+    pitch = 7. if fault == 'steep' else 5.5
+    views = []
+    for sign in (1, -1):
+        mat = np.eye(4)
+        mat[:3, :3] = rot @ np.array([[-sign, 0, 0], [0, 0, -sign], [0, -1, 0]])
+        mat[:3, 3] = tcp.xpos + rot[:, 1]*sign*.222
+        d = np.full((9, 25), .200)
+        k = [[focal, 0, 12], [0, 200/pitch, 8/pitch], [0, 0, 1]]
+        views.append((d, dict(K=k, T_world_cam=mat, robot_depth_m=np.zeros_like(d))))
+    d, camera = views[0]
+    raw = point_cloud(d, camera).reshape(-1, 3)
+    xyz = np.vstack((tcp.xpos*1000 + walls @ rot.T, raw))
+    if fault == 'hole':
+        d[4] = 0.
+    elif fault == 'robot':
+        camera['robot_depth_m'][4] = d[4]
+    elif fault == 'line':
+        d[:, :23] = np.nan
+    elif fault == 'staggered':
+        # Each missing height could be crossed separately, but no native
+        # strip remains unbroken across the whole profile.
+        d[3, :13] = d[6, 13:] = 0.
+    elif fault == 'step':
+        d[4] += .0009
+    elif fault == 'floor':
+        d[-1] = 0.
+    elif fault == 'repeat':
+        views[1] = views[0]
+    elif fault == 'contradiction':
+        views[1][0][:] = .300
+    elif fault == 'no_views':
+        views.clear()
+    world = ObservedWorld(xyz)
+    world._views = tuple(views[::-1] if mirror else views)
+    evidence = {}
+    picked = world.pickup(data, 'left', 44., evidence=evidence)
+    if picked.payload:
+        # A bottom pixel below the table filter only corroborates the profile.
+        assert picked.payload.tree.n == len(world.points) and not len(picked.points)
+        assert len(world.points) == len(xyz) - 25*int(at_floor)
+    else:
+        assert picked is world
+    return evidence.get('reason')
+
+
+@pytest.mark.parametrize('yaw', [0, 13, 86, -110])
+@pytest.mark.parametrize('mirror', [False, True])
+@pytest.mark.parametrize('at_floor', [False, True])
+def test_missing_metric_band_must_have_adjacent_native_rays(yaw, mirror, at_floor):
+    assert _grazing_face(yaw, mirror, at_floor) is None
+
+
+@pytest.mark.parametrize('fault', ['hole', 'robot', 'line', 'step', 'floor', 'repeat',
+                                   'contradiction', 'no_views', 'steep', 'staggered', 'table'])
+def test_invalid_profile_evidence_does_not_reclassify_obstacles(fault):
+    for mirror in (True, False):
+        for yaw, at_floor in ((33, True), (-143.5845446940782, False)):
+            if not at_floor and fault in ('floor', 'table'):
+                continue
+            assert _grazing_face(yaw, mirror, at_floor, fault) == 'surrounding_surface'
+
+
 def test_depth_only_reobservation_and_return_after_oblique_grasp():
     robot = OfflineRobot()
     try:

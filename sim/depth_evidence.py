@@ -58,6 +58,77 @@ def _compatible(views, patch):
     return stereo(eyes) and not visibility(views, patch)[1].any()
 
 
+def _spans_face(uv, direction, upper, lower, origin, transverse, bottom):
+    """Group consecutive directed pixel edges into unbroken scanlines."""
+    if len(uv) < 3:
+        return False
+    axis = 0 if direction[0] else 1
+    order = np.lexsort((direction[axis]*uv[:, axis], uv[:, 1-axis]))
+    cuts = np.flatnonzero(np.any(np.diff(uv[order], axis=0) != direction, axis=1))+1
+    starts, ends = order[np.r_[0, cuts]], order[np.r_[cuts, len(order)]-1]
+    through = (upper[starts, 2] >= origin[2]-1e-9) & (lower[ends, 2] <= bottom+1e-9)
+    if np.count_nonzero(through) < 3:
+        return False
+    for points in (upper[starts[through]], lower[ends[through]]):
+        x = (points-origin) @ transverse
+        if np.ptp(x) < .003 or len(np.unique(np.floor((x+.012)/.0015))) < 3:
+            return False
+    return True
+
+
+def face_crossings(views, xyz, origin, axes, offset, bottom):
+    """Corroborate a sparse flat side at *native* pixel spacing (metres).
+
+    Require continuous pixel strips from the closing axis to the lowest point.
+    Neither a plane fit nor a projected footprint can supply a missing pixel.
+    This predicate never returns points or modifies the collision cloud.
+    """
+    if len(xyz) < 3 or not stereo([np.asarray(p['T_world_cam'])[:3, 3] for _, p in views]):
+        return False
+    for view in views:
+        depth, params = view
+        ids, uv = _returns(view, xyz, exclude_robot=True)
+        if len(ids) < 3:
+            continue
+        uv, unique = np.unique(uv, axis=0, return_index=True)
+        ids = ids[unique]
+        # Both returns must belong to the candidate. A positive measurement
+        # below the cloud's 1 mm floor filter may witness the last crossing
+        # only; do not claim the support plane or any unassigned obstacle.
+        selected = np.zeros_like(depth, bool)
+        selected[uv[:, 1], uv[:, 0]] = True
+        ij = uv[:, None, :] + _NEIGHBORS[:4]
+        rows, cols = np.nonzero(((ij >= 0) & (ij < depth.shape[::-1])).all(axis=2))
+        u, v = ij[rows, cols].T
+        d = depth[v, u]
+        robot = params['robot_depth_m'][v, u]
+        with np.errstate(invalid='ignore'):
+            valid = np.isfinite(d) & (d > 0) & ~(np.isfinite(robot) & (abs(d-robot) <= .0005))
+        u, v, d = u[valid], v[valid], d[valid]
+        rows, cols = rows[valid], cols[valid]
+        upper = xyz[ids[rows]]
+        k, t = np.asarray(params['K']), np.asarray(params['T_world_cam'])
+        rays = np.column_stack(((u-k[0, 2])/k[0, 0], (v-k[1, 2])/k[1, 1], np.ones(len(u))))
+        lower = (rays*d[:, None]) @ t[:3, :3].T + t[:3, 3]
+        local = (lower-origin) @ axes
+        eligible = selected[v, u] | ((lower[:, 2] > .0001) & (lower[:, 2] <= .001))
+        eligible &= (abs(local[:, 0]) <= .012) & (abs(local[:, 1]-offset) <= .00025)
+        eligible &= np.linalg.norm(upper-lower, axis=1) <= .006
+        eligible &= upper[:, 2] > lower[:, 2]
+        keep = np.flatnonzero(eligible)
+        if len(keep) < 3:
+            continue
+        endpoints = np.vstack((upper[keep], lower[keep]))
+        contradicted = visibility(views, endpoints)[1].reshape(2, -1)
+        keep = keep[~contradicted.any(axis=0)]
+        for i, direction in enumerate(_NEIGHBORS[:4]):
+            edges = keep[cols[keep] == i]
+            if _spans_face(uv[rows[edges]], direction, upper[edges], lower[edges],
+                           origin, axes[:, 0], bottom):
+                return True
+    return False
+
+
 def freeze_ranges(views):
     """Conservative *past* first returns, for motion evidence only.
 
