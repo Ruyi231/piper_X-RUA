@@ -9,6 +9,7 @@ import pytest
 from backend.app import Controller, MAX_FRAME_READS, create_app
 from shared.schemas import EstopRequest, RegionRequest
 from sim import perception
+from sim.frame_guard import validate_program
 from tests.rua_trials import OfflineRobot
 from tests.test_api import BlockingDriver, records, serve, wait_for
 
@@ -138,5 +139,61 @@ def test_render_once_per_camera_and_frame_not_for_verification(monkeypatch):
         assert robot.capture_region_depth(req) is None
         assert robot.capture_region_depth(req.model_copy(update=dict(frame_id=new['frame_id']))) is not image
         assert len(calls) == 5
+    finally:
+        robot.close()
+
+
+def test_frozen_program_depth_shared_with_roi_but_never_current_or_masks(monkeypatch):
+    robot = OfflineRobot()
+    try:
+        head, side = 'head_overview', 'table_side'
+        _, meta = robot.capture_observation((head, side))
+        token = meta['frame_id']
+        snapshot = robot._frame[1]
+        original = perception.capture
+        frozen, live = [], []
+
+        def capture(gl, data, camera, **kwargs):
+            if data is snapshot:
+                assert kwargs.get('depth') and kwargs.get('scene_option') is None
+                frozen.append(camera)
+            else:
+                live.append((camera, kwargs.get('depth', False), kwargs.get('scene_option') is not None))
+            return original(gl, data, camera, **kwargs)
+
+        monkeypatch.setattr(perception, 'capture', capture)
+        req = RegionRequest(**dict(ROI, frame_id=token))
+        image, params = robot.capture_region_depth(req)
+        params['K'][0][0] = 0  # A caller cannot change the next reader's calibration.
+        first = robot.skill_views(token, program=True, moving_arm='left')
+        assert frozen == [head, side]
+        validate_program(first)
+        assert first[2][0] is image and not first[5][0].flags.writeable
+        assert first[5][0] is robot.capture_region_depth(req.model_copy(update={'cam_id': side}))[0]
+        np.testing.assert_array_equal(first[2][1]['K'], first[0][1]['K'])
+        expected = [(head, True, False), (side, True, False),
+                    (head, True, True), (side, True, True), (head, False, False),
+                    (head, True, True), (side, True, True)]
+        assert live == expected
+
+        # Stopped offline fixture: move a body between check and commit. The
+        # original depth must stay still; every new live sensor must change.
+        robot._live.joint('object').qpos[0] -= .10
+        second = robot.skill_views(token, program=True, moving_arm='right')
+        assert frozen == [head, side] and live == expected * 2
+        assert all(second[i][0] is first[i][0] for i in (2, 5))
+        assert all(second[i][0] is not first[i][0] for i in (0, 1, 4))
+        with pytest.raises(perception.VisionError) as stale:
+            validate_program(second)
+        assert stale.value.code == 'STALE_FRAME'
+        assert not np.array_equal(first[0][1]['arm_depth_m'], second[0][1]['arm_depth_m'], equal_nan=True)
+
+        # Binding a wrist survey rotates the token even for the same RGB pair.
+        new = robot.bind_inspection(token, np.empty((0, 3)))
+        assert robot.skill_views(token, program=True) is None and robot.capture_region_depth(req) is None
+        next_view = robot.skill_views(new, program=True)
+        assert frozen == [head, side] * 2 and next_view[2][0] is not image
+        assert robot.consume_frame(new)
+        assert robot.skill_views(new, program=True) is None
     finally:
         robot.close()

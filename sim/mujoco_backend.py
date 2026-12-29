@@ -1,5 +1,5 @@
 """Real-time MuJoCo driver. Only the physics thread advances the live scene."""
-from copy import copy
+from copy import copy, deepcopy
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from threading import Event, Lock, Thread
@@ -820,7 +820,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         # Run only on the GL worker. Compare frozen and fresh geometry in
         # the skill worker so a delayed command cannot use a moved target.
         frame = self._frame
-        if frame_id is not None and (not frame or frame[0] != frame_id):
+        if frame_id is not None and (not frame or frame[0] != frame_id or frame[2] is None):
             return None
         current = self.data
         views = self._depth_views(current)
@@ -828,14 +828,12 @@ class MuJoCoBimanualBackend(RobotBackend):
         if frame_id is None:
             views.append(perception.capture(gl, current, 'head_overview'))
         else:
-            views.append(perception.capture(gl, frame[1], 'head_overview', depth=True))
-            if frame[2] is None:
-                return None
+            views.append(self._reference_depth(frame, 'head_overview'))
             views.extend((frame[2], perception.capture(gl, current, 'head_overview')))
             if len(frame) == 4:
                 views[0][1]['wrist_points_mm'] = frame[3]
             if program:
-                views.append(perception.capture(gl, frame[1], 'table_side', depth=True))
+                views.append(self._reference_depth(frame, 'table_side'))
                 # All proposals use the same RGB-D exposure. Keep masks separate:
                 # the stationary arm must remain an obstacle in each proposal.
                 for arm in ((moving_arm,) if moving_arm else moving_arms):
@@ -876,20 +874,27 @@ class MuJoCoBimanualBackend(RobotBackend):
         with self._lock:
             return self._frame is not None and self._frame[0] == frame_id
 
+    def _reference_depth(self, frame, camera):
+        """GL worker only: immutable old side of an RGB-D comparison.
+
+        Same-frame measurements and programs share at most four depth images.
+        Never supply a live view, arm mask or verification from this cache.
+        """
+        token, frozen = frame[:2]
+        if getattr(self, '_depth_token', None) != token:
+            self._depth_token, self._frozen_depth = token, {}
+        if camera not in self._frozen_depth:
+            depth, params = perception.capture(self._graphics(frozen).gl, frozen, camera, depth=True)
+            depth.setflags(write=False)
+            self._frozen_depth[camera] = depth, params
+        depth, params = self._frozen_depth[camera]
+        return depth, deepcopy(params)
+
     def capture_region_depth(self, req):
-        # GL worker only. Keep at most four immutable depth images for ONE
-        # token. Never consult this cache for registration or live verification.
         frame = self._frame
         if not frame or frame[0] != req.frame_id:
             return None
-        if getattr(self, '_depth_token', None) != req.frame_id:
-            self._depth_token, self._frozen_depth = req.frame_id, {}
-        if req.cam_id not in self._frozen_depth:
-            frozen = frame[1]
-            depth, params = perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
-            depth.setflags(write=False)
-            self._frozen_depth[req.cam_id] = (depth, params)
-        return self._frozen_depth[req.cam_id]
+        return self._reference_depth(frame, req.cam_id)
 
     def region(self, req, *, include_points):
         image = self.capture_region_depth(req)
