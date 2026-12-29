@@ -74,6 +74,8 @@ class Streams:
     def _render(self, camera):
         # A queued camera can wait behind three other cameras or GL startup.
         # Timestamp the actual render start, not the executor submission.
+        if hasattr(self.driver, 'timed_stream_image'):
+            return self.driver.timed_stream_image(camera)
         render = getattr(self.driver, 'stream_image', self.driver.render)
         return monotonic(), render(camera)
 

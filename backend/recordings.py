@@ -14,15 +14,21 @@ log = logging.getLogger(__name__)
 
 def _sample(driver):
     # Keep the preview independent of scene scores and simulator object state.
+    if hasattr(driver, 'timed_telemetry'):
+        return driver.timed_telemetry()
+    # A driver without an acquisition clock can only attest to the reading
+    # once it returns. Stamp that here, not on the event loop before queuing.
     if hasattr(driver, 'telemetry'):
-        return driver.telemetry()
+        sample = driver.telemetry()
+        return monotonic(), sample
     state = driver.state()
+    captured = monotonic()
     arms = {a: getattr(state, a).model_dump() for a in ('left', 'right')}
     if state.skill:
         arms.update(stage=state.skill.stage, arm=state.skill.arm, step=state.skill.index)
     elif state.trajectory:
         arms.update(stage='trajectory', arm=state.trajectory.arm, progress=state.trajectory.progress)
-    return arms
+    return captured, arms
 
 
 class Recordings:
@@ -53,8 +59,8 @@ class Recordings:
                 take.error = '达到录制时长上限，已自动保存'
                 break
             try:
-                sample = await asyncio.to_thread(_sample, self.streams.driver)
-                take.offer(take.samples.append, dict(t_ms=take.ms(now), **sample))
+                captured, sample = await asyncio.to_thread(_sample, self.streams.driver)
+                take.offer(take.samples.append, dict(t_ms=take.ms(captured), **sample))
             except Exception:
                 log.exception('Skipped recording sample')
                 take.dropped += 1

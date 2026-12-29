@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING
 from uuid import uuid4
-from time import perf_counter, sleep
+from time import monotonic, perf_counter, sleep
 
 import mujoco as mj
 import numpy as np
@@ -172,7 +172,12 @@ class MuJoCoBimanualBackend(RobotBackend):
 
     def telemetry(self):
         """Simultaneous arm feedback only. No scorecard or movable body metadata."""
+        return self.timed_telemetry()[1]
+
+    def timed_telemetry(self):
+        """Recorder clock and both arms from the same physical instant, before FK."""
         with self._lock:
+            captured = monotonic()
             d, skill = copy(self._live), self.skill_progress
             readings = {a: self._jaw_reading(self._live, a) for a in ARMS}
             moving = self._motion
@@ -188,7 +193,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             if jaw.valid:
                 state.update(pad_normal_n=jaw.pad_normal_n, bilateral=jaw.bilateral)
             stage[a] = state
-        return stage
+        return captured, stage
 
     def check_reachability(self, arm, waypoints, *, cancel=None, views=None, trace=None):
         req = CheckRequest(arm=arm, waypoints=waypoints)
@@ -911,12 +916,16 @@ class MuJoCoBimanualBackend(RobotBackend):
         return perception.backproject(*image, u, v, patch_radius)
 
     def stream_image(self, camera):
+        return self.timed_stream_image(camera)[1]
+
+    def timed_stream_image(self, camera):
         # Keep a reference to this exact generation, even if reset happens
         # while the GL thread is preparing a frame. No solver buffers copied.
         with self._lock:
+            captured = monotonic()
             live = self._live
             snapshot = live.time, live.qpos.copy(), live.mocap_pos.copy(), live.mocap_quat.copy()
-        return self._graphics(live).stream(snapshot, camera)
+        return captured, self._graphics(live).stream(snapshot, camera)
 
     encode_stream = staticmethod(CameraRenderer.encode)
 
