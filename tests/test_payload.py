@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation
 from shared.schemas import CompareProgramsRequest, ProgramRequest
 from sim import motion_program
 from sim.kinematics import ObservedWorld
-from sim.payload import tcp_frame
+from sim.payload import Payload, tcp_frame
 from tests.rua_trials import OfflineRobot
 from tests.test_analyze_region import analyze
 
@@ -27,6 +27,26 @@ def surface():
     # A long, asymmetric observed strip with surfaces at both pad faces.
     x, y = np.mgrid[-10:49:2, -16:17:2]
     return np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 58.)))
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_receiver_stop_ignores_replayed_rays_but_keeps_them_as_obstacles(sign):
+    data = frames()
+    origin, axes = tcp_frame(data, 'right')
+
+    def stop(points_mm):
+        world = origin + (np.asarray(points_mm)*.001) @ axes.T
+        load = Payload.bind(data, 'left', world)
+        np.testing.assert_allclose(load.points_at(data), world, atol=1e-15)
+        return load.receiver_contact(data, 'right')*1000
+
+    patch = [[x, sign*14., z] for x in range(-10, 11, 2) for z in (-4., 0., 4.)]
+    both = patch + [[x, -y, z] for x, y, z in patch]
+    for copies in (1, 20):
+        # A single speck opposite a patch never shortens the FK stroke.
+        assert stop(patch + [[0., -sign*14., 0.]]*copies) == 0.
+        # Copies of an outlier must not displace the optical width percentile.
+        assert stop(both + [[0., sign*25., 0.]]*copies) == pytest.approx(14.)
 
 
 def test_load_sweeps_into_obstacle_then_changes_hands_without_a_jump():

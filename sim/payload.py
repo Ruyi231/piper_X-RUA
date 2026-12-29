@@ -362,13 +362,17 @@ class Payload:
     def receiver_contact(self, data, arm):
         """Optical stop for load-vs-receiver FK only. Not a servo setpoint."""
         origin, axes = tcp_frame(data, arm)
-        x, y, z = ((self.points_at(data)-origin) @ axes).T
-        band = (abs(x) <= .012) & (abs(z) <= .010)
-        if min(np.count_nonzero(band & (sign*y > 0)) for sign in (-1, 1)) < 3:
+        local = (self.points_at(data)-origin) @ axes * 1000
+        x, y, z = local.T
+        band = (abs(x) <= 12) & (abs(z) <= 10)
+        # Reobserved rays in a carried surface must not shorten the sweep
+        # or bias its percentile. Keep the full collision tree unchanged.
+        sides = [spatial_samples(local[band & (sign*y > 0)]) for sign in (-1, 1)]
+        if min(map(len, sides)) < 3:
             return 0.
         # The rigid FK proxy cannot follow centering after first pad contact.
         # Use the same symmetric outer width as the optical pickup estimate.
-        return float(np.percentile(np.abs(y[band]), 98))
+        return float(np.percentile(np.abs(np.vstack(sides)[:, 1]), 98)) / 1000
 
     def check_environment(self, world, origin, axes):
         # An observed point may touch its support, but cannot go through the table.
