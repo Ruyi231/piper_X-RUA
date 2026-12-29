@@ -8,7 +8,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from shared.feedback import Hold, JawReading
-from shared.schemas import ProgramRequest
+from shared.schemas import GripperRequest, ProgramRequest
 from sim import motion_program
 from sim.kinematics import ObservedWorld
 from sim.payload import Carry
@@ -72,6 +72,60 @@ def table_views():
     return [*fixed, fixed[0], (rgb, {}), (rgb, {}), fixed[1]]
 
 
+def test_a_grazing_edge_needs_adjacent_registered_pixels_and_a_continuous_gradient():
+    depth = np.full((18, 16), .5)
+    params = dict(T_world_cam=np.eye(4), K=np.diag([500., 500., 1.]))
+    scene = ObservedWorld(np.empty((0, 3)))
+    scene._views = [(depth, params)]
+    def strip(u, z):
+        depth[4:14, u] = z
+        return np.array([[u/500, v/500, 1.] for v in range(4, 14)])*z
+    edge = strip(4, .500)
+    first = strip(5, .495)
+    assert not scene.adjacent_silhouette(edge, first)
+    # Depth step to an independent flat surface: not a continuation.
+    assert not scene.adjacent_silhouette(edge, np.vstack((first, strip(6, .495))))
+    body = np.vstack((first, strip(6, .492)))
+    assert scene.adjacent_silhouette(edge, body)
+    assert not scene.adjacent_silhouette(edge+[.0002, 0., 0.], body)
+    depth[7, 4] = .45
+    assert not scene.adjacent_silhouette(edge, body)
+
+
+def test_direct_approach_is_only_a_single_use_reference_and_needs_new_depth():
+    robot = OfflineRobot()
+    try:
+        for _ in range(300):
+            robot._tick()
+        arm = 'left'
+        steps = [dict(xyz_mm=[-.49, 99.398, z]) for z in (80, 20)]
+        assert robot.check_reachability(arm, steps).reachable and robot._approach is None
+        assert robot.move_trajectory(arm, steps).ok
+        assert robot._approach.arm == arm and not robot._approach.local._views
+        assert robot.sample_joints().carry is None
+        assert robot.gripper(GripperRequest(arm=arm, action='close'), Event()).ok
+        assert robot._approach is None
+        reference = robot.sample_joints().carry
+        assert reference.payload is not None and reference.holds[0].reference_mm == pytest.approx(40, abs=1)
+        initial = robot.data
+        # Even with a good anchor and force readings, the next view must agree.
+        result = robot.move_arc(arm, [0, 99, 98], views=table_views())
+        assert result.code == 'PAYLOAD_UNVERIFIED', result
+        np.testing.assert_array_equal(robot.data.ctrl, initial.ctrl)
+        assert robot.sample_joints().carry is reference
+        assert robot.move_arc(arm, [0, 99, 98]).ok
+        assert robot.sample_joints().carry.payload.anchor > 0
+        assert robot.move_trajectory('right', [dict(xyz_mm=[-90, -250, 150])]).ok
+        assert robot.sample_joints().carry.holds == reference.holds
+        assert robot.move_arc(arm, [0, 40, 120], clearance_mm=10).ok
+        assert robot.gripper(GripperRequest(arm=arm, action='open'), Event()).ok
+        assert robot.sample_joints().carry is None and robot._approach is None
+        assert robot.move_arc(arm, [0, 99, 145], clearance_mm=5).ok and robot._approach
+        assert robot.reset('single_pick_place').ok and robot._approach is None
+    finally:
+        robot.close()
+
+
 def test_projected_arm_alone_cannot_explain_a_gap_or_contradict_the_other_view():
     views = table_views()
     point = np.array([[0., 0., .1]])
@@ -125,7 +179,8 @@ def test_unknown_surface_blocks_carry_receive_and_direct_paths_not_grip_check(mo
         robot.close()
 
 
-def test_inverted_handle_two_camera_pick_reobserve_and_check_original_exit():
+@pytest.mark.parametrize('pause_above_destination', [False, True])
+def test_inverted_handle_two_camera_pick_reobserve_and_check_original_exit(pause_above_destination):
     """Recorded action inputs, not a planner recipe. No log or live server required."""
     robot = OfflineRobot()
     try:
@@ -177,9 +232,16 @@ def test_inverted_handle_two_camera_pick_reobserve_and_check_original_exit():
         # Caller chooses greater opening clearance from the same observation.
         # The driver must not invent a different route after a failed preview.
         revised = [check, carry, pose(14, -189, 70), *original[3:]]
+        if pause_above_destination:
+            mid = segment(robot, frame, revised[:2])
+            assert mid.ok and mid.grip_state['right'] == 'holding', mid
+            for _ in range(500):
+                robot._tick()
+            frame = photo(robot)
+            revised = [check, *revised[2:]]
         moved = segment(robot, frame, revised, finish='home')
         assert moved.ok and moved.grip_state['right'] == 'empty', moved
-        assert moved.steps[3]['release_check']['ok']
+        assert moved.steps[-3]['release_check']['ok']
         assert moved.arm_finish['right']['status'] == 'home_verified'
         for _ in range(350):
             robot._tick()

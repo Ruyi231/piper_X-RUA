@@ -289,11 +289,24 @@ class Payload:
             return None
         primary = max(patches, key=lambda label: patches[label].n)
         visible = patches[primary]
+        previous = cKDTree(self.tree.data[self.anchor:]) if self.anchor else None
         if len(patches) > 1:
-            if any((dist[components == label] > .001).any() for label in patches):
-                return None
             if not _masked_bridge(world, reference.data, origin, axes, patches.values()):
                 return None
+            for label in patches:
+                if (dist[components == label] <= .001).all():
+                    continue
+                # Sparse views need two independent confirmations: tight
+                # registration to the fixed anchor AND repeat measurements
+                # in the preceding frame. Do not let the reference drift.
+                if not self.anchor:
+                    return None
+                patch = local[labels == label]
+                fixed, _ = reference.query(patch)
+                prior, _ = previous.query(patch)
+                if (fixed.max() > .004 or np.median(fixed) > .001 or
+                        np.median(prior) > .001 or np.mean(prior <= .003) < .9):
+                    return None
         # A sparse silhouette can skip a pixel. Accept a fragment only
         # with direct anchors and an unbroken narrow band along the core.
         edge_dist, _ = visible.query(samples/1000, distance_upper_bound=.005)
@@ -307,7 +320,33 @@ class Payload:
             repeated = np.bincount(components, weights=np.isfinite(prior)) == count
             anchored |= (support > 0) & repeated & adjacent
         exact = np.bincount(components, weights=dist <= .002) == count
-        matched = (labels == primary) | exact[labels] | ((count[labels] < 25) & anchored[labels])
+        matched = np.isin(labels, list(patches)) | exact[labels] | ((count[labels] < 25) & anchored[labels])
+        # A metric graph can split off a grazing edge, even on a single
+        # plane. Only recover measured fragments with independent optical
+        # evidence; do not dilate the collision mask or join neighbouring
+        # returns just because they are close to the TCP.
+        tight = np.bincount(components, weights=dist <= .001)
+        eligible = (tight >= .8*count) & (count >= 12)
+        if self.anchor:
+            eligible |= repeated & (count >= 8) & (count < 25)
+        for label in np.flatnonzero(eligible & ~exact):
+            member = labels == label
+            if matched[member].all():
+                continue
+            patch = local[member]
+            gaps, _ = reference.query(patch)
+            unseen = patch[gaps > .002]
+            if not len(unseen) or not self._shadowed(reference.data, unseen):
+                continue
+            if (np.mean(gaps <= .001) >= .8 and gaps.max() <= .005 and
+                    _single_core(samples, pairs[components[pairs[:, 0]] == label])):
+                matched[member] = True
+            elif self.anchor and repeated[label] and count[label] < 25:
+                # Must also match the last registered surface and be a
+                # continuous one-pixel fringe of the current primary patch.
+                if (previous.query(patch)[0].max() <= .004 and
+                        world.adjacent_silhouette(world.points[ids[member]], world.points[ids[labels == primary]])):
+                    matched[member] = True
         return ids[matched]
 
     def receiver_contact(self, data, arm):

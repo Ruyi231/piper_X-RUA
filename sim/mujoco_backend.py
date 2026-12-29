@@ -3,6 +3,7 @@ from copy import copy
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from threading import Event, Lock, Thread
+from typing import TYPE_CHECKING
 from uuid import uuid4
 from time import perf_counter, sleep
 
@@ -10,7 +11,7 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from shared.feedback import CONTACT_N, JawReading
+from shared.feedback import CONTACT_N, Hold, JawReading
 from shared.objects import GSO_LAYOUTS, WORK_ITEMS
 from shared.guarded_contact import TouchGate
 from shared.schemas import (CAMERAS, ActionResult, ArcRequest, ArmState, Camera, CheckRequest,
@@ -25,6 +26,16 @@ from .safety import (LABEL, MIN_GAP_SQ, allowed_contacts, contact_error, finger_
 from .scene_builder import ARMS, load_scene
 from .task_stations import STATIONS, StationMonitor
 from .task_state import task_state
+
+if TYPE_CHECKING:
+    from .kinematics import ObservedWorld
+
+
+@dataclass(frozen=True)
+class _Approach:
+    arm: str
+    local: 'ObservedWorld'
+    generation: object
 
 
 def _arm_state(data, arm):
@@ -63,6 +74,7 @@ class _Motion:
 class MuJoCoBimanualBackend(RobotBackend):
     # Private diagnostic rollouts never publish scores.
     _station = None
+    _approach = None
 
     def __init__(self):
         self.model = None
@@ -144,6 +156,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._station = station
             self._generation = object()
             self._carry = None
+            self._approach = None
             self._carry_misses = 0
             self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
@@ -241,9 +254,25 @@ class MuJoCoBimanualBackend(RobotBackend):
             trace.direct(req.arm, start, plan)
         if check or not plan.report.ok:
             return plan.report
-        return self.submit_plan(plan, req.arm, cancel, live, require_grasp=req.arm in context.loaded,
-                                allowed=self.live_policy(req.arm, req.arm in context.loaded,
-                                                         bool(context.loaded - {req.arm})))
+        outcome = self.submit_plan(plan, req.arm, cancel, live, required_holds=tuple(context.holds.values()),
+                                   allowed=self.live_policy(req.arm, req.arm in context.loaded,
+                                                            bool(context.loaded - {req.arm})))
+        if not outcome.ok or cancel.is_set():
+            return _stopped() if cancel.is_set() else outcome
+        if context.holds:
+            # Keep the measured width and local optical anchor across direct
+            # moves too. A free-arm move cannot erase the stationary grasp.
+            payload = context.world.payload or context.anchor
+            if self.finish_segment(live, context.holds, payload) is None:
+                return reject('移动结束后无法确认夹持', 'GRASP_LOST')
+        else:
+            from .kinematics import measured_fk
+            actual = measured_fk(self.sample_joints().positions)
+            local = context.world.local_reference(actual.site(req.arm+'_tcp').xpos)
+            with self._lock:
+                if live is self._generation and self._motion is None and not cancel.is_set():
+                    self._approach = _Approach(req.arm, local, live)
+        return outcome
 
     def submit_plan(self, plan, arm, cancel, live, require_grasp=False, *, allowed=None, required_holds=(), touch=None):
         joints = arm_slice(self.model, arm)
@@ -338,8 +367,20 @@ class MuJoCoBimanualBackend(RobotBackend):
         # Program closes have already swept the robot-only geometry. Do not
         # predict contact by pushing through a frozen object in a scene copy.
         closure = JawFeedback(self.model, req.arm, gap, feedback, require_load=require_load) if closing else None
-        return self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
-                             closure=closure, required_holds=required_holds)
+        with self._lock:
+            reference = self._approach if closing and not prechecked else None
+        result = self._execute(req.arm, fingers, np.array([start, target]), cancel, allowed=allowed,
+                               closure=closure, required_holds=required_holds)
+        if result.ok and reference and reference.arm == req.arm and not cancel.is_set():
+            from .kinematics import measured_fk
+            jaw = self.read_jaw(req.arm)
+            if jaw.supports():
+                actual = measured_fk(self.sample_joints().positions)
+                payload = reference.local.pickup(actual, req.arm, jaw.opening_mm).payload
+                # Registration against a NEW pair of depth images is still
+                # mandatory in Kinematics before a load may move.
+                self.finish_segment(reference.generation, {req.arm: Hold(req.arm, jaw.opening_mm)}, payload)
+        return result
 
     def sweep_jaws(self, d, req, start, target, fingers, other, allowed=None):
         # Manual commands have no RGB-D compiler. Sweep the approach only;
@@ -405,6 +446,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         # Any dispatched motion ends the old prediction, including manual
         # controls and aborted programs. Only a verified segment can renew it.
         self._carry = None
+        self._approach = None
         if not result.ok:
             # Brake at the measured position. Never undo elapsed time, restore
             # object coordinates, or release a grasp on the other actuators.

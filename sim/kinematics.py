@@ -56,6 +56,15 @@ def robot_model():
     return m, allowed
 
 
+def measured_fk(positions):
+    """Only encoder positions, never the live world or any free-body state."""
+    model, _ = robot_model()
+    d = mj.MjData(model)
+    d.qpos[:] = positions
+    mj.mj_fwdPosition(model, d)
+    return d
+
+
 class ObservedWorld:
     """Keep measured surfaces (including wrist evidence), never fill unseen space."""
     def __init__(self, points, *, eyes=None):
@@ -117,6 +126,55 @@ class ObservedWorld:
             # Another camera seeing through the predicted surface vetoes it.
             contradicted[ids] |= np.isfinite(measured) & (measured > cam[ids, 2]+.004)
         return hidden & ~contradicted
+
+    def local_reference(self, origin):
+        """Bound the pre-approach evidence to the pickup/support neighbourhood.
+
+        The next independent close can hide a pad face. Retain neither the
+        full depth images nor the plan; this is never a clearance mask.
+        """
+        ids = self.tree.query_ball_point(origin, .15)
+        return ObservedWorld(self.points[ids]*1000, eyes=self.eyes)
+
+    def adjacent_silhouette(self, patch, body):
+        """A grazing pixel column can be >4 mm away in 3-D but not in RGB-D.
+
+        Require the whole strip in ONE camera, next to two contiguous
+        registered pixels with a continuing depth slope. A depth step to a
+        second surface (or mere proximity in a merged cloud) is not a strip.
+        """
+        directions = np.array([[1, 0], [-1, 0], [0, 1], [0, -1],
+                               [1, 1], [-1, 1], [1, -1], [-1, -1]])
+        for depth, params in self._views:
+            h, w = depth.shape
+            t = np.asarray(params['T_world_cam'])
+            k = np.asarray(params['K'])
+
+            def pixels(xyz):
+                cam = (xyz-t[:3, 3]) @ t[:3, :3]
+                cam = cam[cam[:, 2] > 0]
+                uv = (cam @ k.T)[:, :2]/cam[:, 2:]
+                ij = np.rint(uv).astype(int)
+                u, v = ij.T
+                valid = ((u >= 0) & (u < w) & (v >= 0) & (v < h) &
+                         (abs(uv-ij) < .01).all(axis=1))
+                valid[valid] &= abs(depth[v[valid], u[valid]]-cam[valid, 2]) < .0001
+                return ij[valid]
+
+            uv = pixels(patch)
+            if len(uv) != len(patch) or (uv < 2).any() or (uv >= [w-2, h-2]).any():
+                continue
+            accepted = np.zeros_like(depth, bool)
+            columns, rows = pixels(body).T
+            accepted[rows, columns] = True
+            u, v = (uv[:, None, :]+directions).transpose(2, 0, 1)
+            x, y = (uv[:, None, :]+2*directions).transpose(2, 0, 1)
+            first = depth[v, u]-depth[uv[:, 1], uv[:, 0]][:, None]
+            second = depth[y, x]-depth[v, u]
+            continuous = (first*second > 0) & (abs(first) <= .006) & (abs(first-second) <= .0025)
+            if (accepted[v, u] & accepted[y, x] & continuous).any(axis=1).all():
+                return True
+        return False
 
     def pickup(self, data, arm, width_mm):
         scene = copy(self)
@@ -240,9 +298,7 @@ class Kinematics:
         self.model, self.allowed = robot_model()
         self.home = sample.home
         self.contact_capabilities = getattr(source, 'contact_capabilities', ())
-        self.initial = mj.MjData(self.model)
-        self.initial.qpos[:] = sample.positions
-        mj.mj_fwdPosition(self.model, self.initial)
+        self.initial = measured_fk(sample.positions)
         jaws = {a: source.read_jaw(a) for a in ARMS}
         self.holds = {a: Hold(a, j.opening_mm) for a, j in jaws.items() if j.supports()}
         self.loaded = set(self.holds)
