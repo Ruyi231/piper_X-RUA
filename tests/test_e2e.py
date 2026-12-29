@@ -6,7 +6,7 @@ from time import perf_counter, sleep
 import pytest
 
 from shared.schemas import ActionResponse, EpisodeStarted, EpisodeSummary, State
-from sim.sequences import actions
+from tests.manual_sequences import actions
 from tests.live import service
 
 

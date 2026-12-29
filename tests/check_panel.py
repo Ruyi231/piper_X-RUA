@@ -9,7 +9,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 from frontend.check_ui import layouts
-from sim.sequences import actions
+from tests.manual_sequences import actions
 from tests.live import service
 from tests.test_tidy import pixels
 

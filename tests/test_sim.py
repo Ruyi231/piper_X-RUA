@@ -22,7 +22,7 @@ from sim.ik_solver import arm_slice, pose, solve, within_tolerance
 from sim.safety import neighbor_pairs, unsafe
 from sim.mujoco_backend import MuJoCoBimanualBackend
 from sim.scene_builder import ARMS, GSO, LAYOUTS, ROOT
-from sim.sequences import actions
+from tests.manual_sequences import actions
 
 
 @pytest.fixture(scope='module')

@@ -1,4 +1,4 @@
-"""Deterministic v1 actions after reset. Each yielded (route, JSON) is one POST."""
+"""Fixed reset-position fixtures for panel and v1 API tests, never a robot policy."""
 from shared.schemas import Scene
 
 
