@@ -184,6 +184,38 @@ def test_missing_scan_depth_never_renumbers_later_views(tmp_path):
     assert json.loads((tmp_path/'cloud-0.json').read_bytes())['inspection_view'] == row['inspection_view']
 
 
+def test_passive_holder_uses_same_exposure_mask_and_never_borrows_scene_colour(tmp_path):
+    from types import SimpleNamespace
+    from backend import replay_data
+    # Unique row at 200 mm; the second row coincides with a robot return.
+    arm_depth = np.zeros((10, 10))
+    arm_depth[5] = .2
+    wrist = np.full_like(arm_depth, .2)
+    eye = np.eye(4)
+    k = np.array([[100., 0, 5], [0., 100., 5], [0., 0., 1.]])
+    params = dict(K=k, T_world_cam=eye, robot_depth_m=arm_depth,
+                  frame_id='secret', rgb_path='local', arm_depth_m=arm_depth*0)
+    fixed = dict(K=k, T_world_cam=eye)
+    take = SimpleNamespace(events={1: dict(number=0)}, clouds=[], folder=tmp_path, bytes=0)
+    for arm in ('left', 'right'):
+        head = dict(fixed, holder_view=(arm, (wrist, params)))
+        stack = [(np.full_like(wrist, .3), head), (np.full_like(wrist, .4), fixed),
+                 (np.full((*wrist.shape, 3), 200, np.uint8), fixed)]
+        replay_data.depth(take, 1, 50, 'sample', stack)
+        row = take.clouds[-1]
+        assert row['source'] == 'sample + 持物腕 · '+arm+'_wrist'
+        assert row['count'] == 10 and row['color'] == 'mixed'
+        assert 'inspection_view' not in row and 'secret' not in str(row) and 'local' not in str(row)
+        data = json.loads((tmp_path/f"cloud-{row['index']}.json").read_bytes())
+        actual = np.asarray(data['points'])
+        np.testing.assert_allclose(actual[-2:, :3], [[-10., -10., 200.], [0., -10., 200.]])
+        assert (actual[-2:, 3:] != 200).all() and (actual[:4, 3:] == 200).all()
+    arm_depth[:] = .2
+    replay_data.depth(take, 1, 51, 'sample', stack)
+    assert take.clouds[-1]['source'] == 'sample' and take.clouds[-1]['count'] == 8
+    np.testing.assert_allclose(wrist, .2)
+
+
 def test_submission_links_require_an_exact_unique_same_frame_match():
     from types import SimpleNamespace
     from backend import replay_data

@@ -54,7 +54,7 @@ GET `/api/stream/{cam_id}` → multipart/x-mixed-replace；每段 image/jpeg，6
 - `GET /api/recordings/{id}/video/{camera}` 下载可独立播放的 MJPEG AVI（平均帧率）；`GET /api/recordings/{id}/frames/{camera}/{index}` 获取原始 JPEG，按 0 起帧号随机访问。浏览器回放用各自真实时间戳对齐，不用视频中的平均帧率推算。
 - `events[].number` 从 0 开始，`t_ms/end_ms` 为起录后的毫秒时间。请求与结果去除文件路径和图像令牌；`executed` 分已实动、未实动、未知（null）。`paths` 区分显式请求航点（request）和已完整编译的几何段（preview，关节控制样本经独立 FK 降采样），按 `candidate/arm` 分组；拒绝处不外推。仅最近同帧比较有唯一完全相同的方案时关联 `compared_event/submitted_candidate` 与 `submissions`，提交不等于执行成功。实测 `samples` 约 20 Hz，另含驱动可提供的 `stage/arm/step`、双侧接触和指垫力。
 - `GET /api/recordings/{id}/observations/{number}/{camera}` 返回对应 look/observe 事件拍到的 PNG；其他请求的 `observation` 指向可关联的照片事件。`clouds` 按时序列出已有深度的可视化采样，每份最多 12000 点。`GET /api/recordings/{id}/clouds/{index}` 返回 `points=[[x,y,z,r,g,b],…]`，世界 mm，颜色 0–255；`color=rgb/height/mixed` 分别表示已配准颜色、高度伪彩、二者混合。`GET /api/recordings/{id}/points/{index}` 下载 ASCII PLY。仅供复盘，不是完整障碍模型或控制依据。
-- 近拍实际采集的每个点云可带 `inspection_view={ordinal,camera,width,height,K,T_world_cam}`。`ordinal` 是该事件 `inspection.views` 的 0 起曝光顺序，包含头、侧基准，不是点云编号；空图或丢帧跳号。光心取自实测外参（m），回执中 `origin_mm` 和 `baseline_mm` 为 mm。老录像缺标定时不推断朝向。
+- 近拍实际采集的每个点云可带 `inspection_view={ordinal,camera,width,height,K,T_world_cam}`。`ordinal` 是该事件 `inspection.views` 的 0 起曝光顺序，包含头、侧基准，不是点云编号；空图或丢帧跳号。光心取自实测外参（m），回执中 `origin_mm` 和 `baseline_mm` 为 mm。老录像缺标定时不推断朝向。单臂持物时，同快照下若存在有效深度采样，固定视角的点云会加入用双臂掩码过滤的当前持物腕样本，标 `持物腕`，不视为新一轮主动近拍；仅作视图，不能由此认定负载已配准。
 
 ## Robot-Use Agent（RUA，MuJoCo 仿真）
 

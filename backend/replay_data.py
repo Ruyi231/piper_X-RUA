@@ -246,6 +246,17 @@ def depth(take, start, t, source, views, region=None, inspection=None):
     if wrist is not None and len(wrist):
         samples.append((wrist, _palette(wrist)))
         source += ' + 腕部'
+    # The stationary holding wrist is a concurrent depth source, not
+    # another scan. Never paint it from the fixed camera's RGB or give
+    # it an inspection ordinal. This is a visual sample, not a load mask.
+    holder = views[0][1].get('holder_view')
+    if holder is not None and region is None:
+        arm, view = holder
+        if arm in ('left', 'right') and view[1].get('robot_depth_m') is not None:
+            measured = _depth_points(view)
+            if len(measured[0]):
+                samples.append(measured)
+                source += ' + 持物腕 · '+arm+'_wrist'
     points, colors = map(np.vstack, zip(*samples))
     color = 'height' if rgb is None else 'rgb' if len(samples) == 1 else 'mixed'
     view = None
