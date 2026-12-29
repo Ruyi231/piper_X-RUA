@@ -12,6 +12,7 @@
 
 - 已获实动授权且允许近拍：用 `analyze-region --scan auto`。服务先看固定视图，证据不足才做一次腕部近拍往返，可能包含多个视点。`auto` 和强制近拍 `always` 都必须传 `--arm`；Agent 按视野、净空和授权选空臂 `$scanArm`（`left` 或 `right`）。不要用 `always` 追拍。观察臂不决定抓取臂，后续评估和程序仍用具体的 `left` / `right`。
 - 若从原始视图就看出负载轮廓被遮挡、可用净空很窄，或下一段需要辨认被夹持表面，可在**第一次**分析时选 `--scan always --arm $scanArm` 获得双视点证据；只限获准近拍的空臂。`auto` 根据当前深度判断，不知道后续任务。
+- 视角有要求时，在同一次近拍请求传 `--view-yaw $deg`（SDK：`view_yaw_deg=deg`），必须明确指定一条获准的观察臂。范围 −180° 到 180°，指**从相机看向目标**的水平中心方向：0° 沿世界 +X，+90° 沿 +Y（相机位于目标 −Y 侧）。按缺口自主选角；它不是夹姿，也不授权运动。两视点绕焦点展开，`auto` 仍可能不动。回执中 `view_yaw_deg` 是请求角，实拍机位见 `inspection.views[].origin_mm`。不可达不改臂、不追拍。
 - 只读、只预演或禁止近拍：保持下例的 `--scan off`（默认），不得移动。`off/auto/always` 三选一，不能串行追拍。
 - 若希望参考夹姿，可在**同一次** `analyze-region` 加 `--suggest-grasps`。`geometry.grasp_suggestions` 仅为可选几何建议，不证明身份、可达、夹稳或路径安全；可全部不用。Agent 自选臂、部位、显式姿态与完整路径，不能直接拿建议执行。
 - Python SDK（导入见 [compare.md](compare.md)）：`rua.inspect(frame_id, (u, v))` 即 `analyze-region --brief --scan off`；按上面条件才传 `scan='auto', arm=scan_arm`，需要建议时传 `suggest_grasps=True`。与 CLI 二选一。

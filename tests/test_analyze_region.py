@@ -78,6 +78,8 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
         url = '/api/analyze_region'
         request = dict(frame_id=fid, target_uv=[253, 255])
         for bad in [dict(scan='auto'), dict(scan='always'), dict(scan='on', arm='left'),
+                    dict(view_yaw_deg=0, arm='left'), dict(view_yaw_deg=90, scan='always', arm='auto'),
+                    *(dict(view_yaw_deg=v, scan='auto', arm='left') for v in (False, '30', -181, 181)),
                     dict(target_uv=[640, 255]), dict(grasp_part='body')]:
             denied = http.post(url, json=dict(request, **bad))
             assert denied.status_code == 422 and denied.json()['code'] == 'INVALID_REQUEST'
@@ -97,7 +99,7 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
         assert not checked['steps'] and any(row['ok'] for row in checked['evaluations'])
         evidence = cli(http, 'diagnostics', near['diagnostics_id'], '--section', 'geometry')['result']
         assert 'points_mm' not in near['geometry'] and 0 < len(evidence['points_mm']) <= 512
-        forced = dict(request, scan='always', arm='left')
+        forced = dict(request, scan='always', arm='left', view_yaw_deg=35.)
         job = pool.submit(http.post, url, json=forced, timeout=30)
         deadline = perf_counter()+10
         while perf_counter() < deadline:
@@ -112,6 +114,48 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
         assert failed['code'] == 'ESTOP_ACTIVE' and not failed['geometry']
         assert failed['steps'] and 'frame_id' not in failed['inspection']
         assert http.post(url, json=forced).json()['code'] == 'ESTOP_ACTIVE'
+
+
+@pytest.mark.parametrize('arm,yaw', [('right', -180.), ('left', 112.), ('right', -42.25), ('left', 180.)])
+def test_requested_azimuth_rotates_both_views_not_the_return_or_focus(arm, yaw):
+    from scipy.spatial.transform import Rotation
+    from sim.active_perception import Survey, _poses
+    from sim.kinematics import measured_fk, robot_model
+    data = measured_fk(robot_model()[0].qpos0)
+    focus = np.array([15., 27., 44.])
+    survey = Survey((0, 0), focus, None, 'requested')
+    z = Rotation.from_euler('z', yaw, degrees=True)
+    expected = list(_poses(data, arm, survey))
+    proposed = list(_poses(data, arm, survey, view_yaw_deg=yaw))
+    assert expected and len(proposed) == len(expected)
+    for before, after in zip(expected, proposed):
+        assert before[-1] == after[-1]
+        pair = z.apply(np.array([p.target_xyz_mm for p in before[:2]])-focus)+focus
+        actual = np.array([p.target_xyz_mm for p in after[:2]])
+        assert np.allclose(actual, pair) or np.allclose(actual[::-1], pair)
+        assert np.mean([p.target_rpy_deg[2] for p in after[:2]]) == pytest.approx(yaw)
+
+
+def test_infeasible_directed_inspection_does_not_switch_arm_or_default_view(monkeypatch):
+    from sim import active_perception as active
+    from sim.safety import reject
+    robot = OfflineRobot()
+    tried = []
+
+    def blocked(ctx, data, arm, actions, *args, **kwargs):
+        tried.append((arm, np.mean([a.target_rpy_deg[2] for a in actions[:2]])))
+        return [], None, reject('test obstacle', 'OBSTACLE_COLLISION')
+
+    try:
+        mj.mj_step(robot.model, robot._live, nstep=250)
+        _, frame = robot.capture_observation(('head_overview', 'table_side'))
+        monkeypatch.setattr(active, '_prepare', blocked)
+        monkeypatch.setattr(robot, '_submit', lambda *args, **opts: pytest.fail('motion dispatched'))
+        result = analyze(robot, frame['frame_id'], (253, 255), scan='always', arm='left', view_yaw_deg=52.)
+        assert not result.steps and result.code == 'OBSTACLE_COLLISION'
+        assert tried and set(tried) == {('left', 52.)}
+    finally:
+        robot.close()
 
 
 def test_active_analysis_refuses_payload_and_drops_interrupted_evidence(monkeypatch):

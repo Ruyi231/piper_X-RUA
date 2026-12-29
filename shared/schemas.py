@@ -187,11 +187,14 @@ class AnalyzeRegionRequest(Model):
     suggest_grasps: StrictBool = False
     scan: Literal['off', 'auto', 'always'] = 'off'
     arm: Literal['auto', 'left', 'right'] | None = None
+    view_yaw_deg: float | None = Field(default=None, strict=True, ge=-180, le=180)
 
     @model_validator(mode='after')
     def authorized_arm(self):
         if self.scan != 'off' and self.arm is None:
             raise ValueError('主动观察必须指定获准的观察臂')
+        if self.view_yaw_deg is not None and (self.scan == 'off' or self.arm not in ('left', 'right')):
+            raise ValueError('指定观察方向需要启用近拍并明确指定获准的观察臂')
         return self
 
 

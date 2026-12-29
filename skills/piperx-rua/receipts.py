@@ -60,7 +60,8 @@ def analysis_executed(result):
 
 def _analysis_summary(result, brief):
     inspection = result.get('inspection') or {}
-    brief['inspection'] = {k: inspection[k] for k in ('mode', 'reason', 'arm', 'frame_id') if k in inspection}
+    fields = ('mode', 'reason', 'arm', 'frame_id', 'view_yaw_deg', 'baseline_mm')
+    brief['inspection'] = {k: inspection[k] for k in fields if k in inspection}
     geometry = result.get('geometry')
     if geometry:
         fields = ('scope', 'instance_confirmed', 'reason', 'radius_mm', 'count', 'anchor_mm', 'support_mm', 'rim_mm', 'min_mm', 'max_mm', 'span_mm',

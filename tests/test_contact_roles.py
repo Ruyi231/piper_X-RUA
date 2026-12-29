@@ -111,11 +111,12 @@ def _read_top(image):
     xy = points[:, :2] @ axes
     low, high = xy.min(0), xy.max(0)
     centre = (low+high)/2 @ axes.T
-    return np.r_[centre, np.median(points[:, 2])/2], float(yaw), float(high[0]-low[0])
+    uv = tuple(map(int, click[::-1]))
+    return np.r_[centre, np.median(points[:, 2])/2], float(yaw), float(high[0]-low[0]), uv
 
 
 def _lift(image):
-    xyz, yaw, width = _read_top(image)
+    xyz, yaw, width, uv = _read_top(image)
     arm = 'left' if xyz[1] > 0 else 'right'
 
     def move(dz):
@@ -124,31 +125,66 @@ def _lift(image):
 
     actions = [dict(arm=arm, type='gripper', action='set', opening_mm=width+23),
                move(60), move(0), dict(arm=arm, type='gripper', action='close'), move(80)]
-    return arm, actions
+    return arm, actions, uv
+
+
+def _place(robot, x, y, angle):
+    m = _anonymous('2')
+    robot._cache_model('classic', m)
+    robot.reset('unknown')
+    d = robot._live
+    a = np.radians(angle)/2
+    d.joint('object').qpos[:] = [x/1000, y/1000, .022, np.cos(a), 0, 0, np.sin(a)]
+    d.joint('bin_joint').qpos[1] = -np.sign(y)*.125
+    mj.mj_step(m, d, nstep=260)
+    frame = photo(robot)
+    request = RegionRequest(frame_id=frame['frame_id'], cam_id='head_overview',
+                            roi=[[0, 0], [639, 479]], stride=1)
+    return frame, robot.capture_region_depth(request)
 
 
 @pytest.mark.parametrize('x,y,angle', [(-51, 96, 29), (27, -148, -21)])
 def test_depth_only_client_lifts_unregistered_rotated_piece(x, y, angle):
     robot = OfflineRobot()
     try:
-        m = _anonymous('2')
-        robot._cache_model('classic', m)
-        robot.reset('unknown')
-        d = robot._live
-        a = np.radians(angle)/2
-        d.joint('object').qpos[:] = [x/1000, y/1000, .022, np.cos(a), 0, 0, np.sin(a)]
-        d.joint('bin_joint').qpos[1] = -np.sign(y)*.125
-        mj.mj_step(m, d, nstep=260)
-        frame = photo(robot)
-        request = RegionRequest(frame_id=frame['frame_id'], cam_id='head_overview',
-                                roi=[[0, 0], [639, 479]], stride=1)
-        arm, actions = _lift(robot.capture_region_depth(request))
+        frame, image = _place(robot, x, y, angle)
+        arm, actions, _ = _lift(image)
         check = segment(robot, frame, actions, compare=True)
         assert check.evaluations[0]['ok'] and not check.steps
         result = segment(robot, frame, actions)
         assert result.ok and result.grip_state[arm] == 'holding', result
         # Fixture truth only for the final independent check, never the request.
         assert actions[2]['target_rpy_deg'][2] == pytest.approx(angle, abs=2.)
+        assert robot.data.joint('object').qpos[2] == pytest.approx(.100, abs=.003)
+    finally:
+        robot.close()
+
+
+def test_client_can_observe_the_missing_face_before_committing_a_single_lift():
+    from tests.test_analyze_region import analyze
+    robot = OfflineRobot()
+    try:
+        frame, image = _place(robot, -33, -75, 20)
+        arm, actions, uv = _lift(image)
+        before = segment(robot, frame, actions, compare=True)
+        original = before.evaluations[0]['grasp']['payload']
+        assert original['reason'] == 'missing_pad_support' and original['pad_cells'][0] == 0
+        # Test caller aims between the long axis and the under-observed -Y face.
+        # The service receives only the chosen direction, arm and pixel.
+        turn = actions[2]['target_rpy_deg'][2]+45.
+        seen = analyze(robot, frame['frame_id'], uv, scan='always', arm=arm, view_yaw_deg=turn)
+        assert seen.ok and seen.inspection['view_yaw_deg'] == turn, seen
+        assert [s['stage'] for s in seen.steps] == ['inspect', 'inspect', 'scan_return']
+        assert {s['arm'] for s in seen.steps} == {arm}
+        cameras = [v['origin_mm'] for v in seen.inspection['views'][2:]]
+        ray = actions[2]['target_xyz_mm']-np.mean(cameras, axis=0)
+        assert np.degrees(np.arctan2(ray[1], ray[0])) == pytest.approx(turn, abs=6)
+        frame = dict(frame_id=seen.inspection['frame_id'])
+        preview = segment(robot, frame, actions, compare=True)
+        fresh = preview.evaluations[0]['grasp']['payload']
+        assert preview.evaluations[0]['ok'] and fresh['mode'] == 'tracked' and min(fresh['pad_cells']) >= 3
+        result = segment(robot, frame, actions)
+        assert result.ok and result.grip_state[arm] == 'holding', result
         assert robot.data.joint('object').qpos[2] == pytest.approx(.100, abs=.003)
     finally:
         robot.close()

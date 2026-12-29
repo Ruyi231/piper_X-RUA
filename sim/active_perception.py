@@ -82,6 +82,8 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
         survey.reason = 'low_coverage'
     report = result.inspection = dict(mode=req.scan, reason=survey.reason or 'sufficient',
                                       head_mm_per_px=round(survey.pitch_mm, 3), views=[])
+    if req.view_yaw_deg is not None:
+        report['view_yaw_deg'] = req.view_yaw_deg  # requested centre, not a measured wrist pose
     fused = None
     if req.scan != 'off' and survey.reason:
         if not capture or not refresh:
@@ -111,8 +113,12 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
     return result
 
 
-def _poses(data, arm, survey):
-    """Solve a hand-eye offset for an unobstructed ray below the finger tips."""
+def _poses(data, arm, survey, *, view_yaw_deg=0.):
+    """Rotate a stereo pair around the focus, never the return pose.
+
+    The commanded central viewing direction is from the camera toward the
+    focus (+X at zero). Alternatives vary parallax, not the chosen direction.
+    """
     tcp, rot = pose(data, arm)
     cam = data.cam(arm+'_wrist')
     mount = rot.inv().apply(cam.xpos-tcp)*1000
@@ -127,10 +133,11 @@ def _poses(data, arm, survey):
     for yaw, offset in ((15., 28.), (0., 38.), (9., 20.)):
         pair = []
         for sign in (-1, 1):
-            orientation = Rotation.from_euler('z', sign*yaw, degrees=True)
+            angle = view_yaw_deg + sign*yaw
+            orientation = Rotation.from_euler('z', angle, degrees=True)
             ray = axes @ np.array([-sign*offset, -48., -205.])
             xyz = focus-orientation.apply(mount+ray)
-            pair.append((xyz, [0., 0., sign*yaw]))
+            pair.append((xyz, [0., 0., angle]))
         pair.sort(key=lambda p: np.linalg.norm(p[0]-tcp*1000))
         yield [Arc(type='move_arc', target_xyz_mm=pair[0][0], target_rpy_deg=pair[0][1], clearance_mm=25),
                Linear(type='move_linear', target_xyz_mm=pair[1][0], target_rpy_deg=pair[1][1]),
@@ -146,7 +153,9 @@ def plan_inspection(robot, req, survey, cancel, views):
         raise VisionError('夹爪已有负载，不能主动观察', 'BUSY')
     arms.sort(key=lambda a: np.linalg.norm(pose(data, a)[0]*1000-survey.anchor))
     for arm in arms:
-        for actions in _poses(data, arm, survey):
+        for actions in _poses(data, arm, survey, view_yaw_deg=getattr(req, 'view_yaw_deg', None) or 0.):
+            if cancel.is_set():
+                raise InterruptedError
             stages, _, error = _prepare(context, data, arm, actions, cancel, protect=True)
             if stages:
                 for step, name in zip(stages, ('inspect', 'inspect', 'scan_return')):

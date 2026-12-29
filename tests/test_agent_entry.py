@@ -265,6 +265,27 @@ def test_inspect_suggestions_are_opt_in_and_do_not_choose_a_grasp(sdk):
                                                     arm='right', suggest_grasps=True)
 
 
+def test_explicit_view_is_not_a_grasp_or_an_implicit_permission(sdk):
+    rua, send = sdk
+    for fields in (dict(arm='right'), dict(scan='always', arm='auto'), dict(scan='auto')):
+        result = rua.inspect('f', [12, 71], view_yaw_deg=0, **fields)
+        assert result['code'] == 'INVALID_REQUEST' and result['executed'] is result['sent'] is False
+    for yaw in (-180.001, 181, float('nan')):
+        result = rua.inspect('f', [12, 71], arm='right', scan='always', view_yaw_deg=yaw)
+        assert result['code'] == 'INVALID_REQUEST' and result['sent'] is False
+    for yaw in (False, '30'):
+        with pytest.raises(TypeError):
+            rua.inspect('f', [12, 71], arm='right', scan='auto', view_yaw_deg=yaw)
+    send.assert_not_called()
+    send.return_value = dict(ok=True, code='OK', steps=[dict(stage='inspect', arm='right')],
+                             inspection=dict(frame_id='returned', view_yaw_deg=-46.5), geometry=dict(count=17))
+    result = rua.inspect('f', [12, 71], arm='right', scan='always', view_yaw_deg=-46.5)
+    assert result['executed'] and result['inspection']['view_yaw_deg'] == -46.5
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', target_uv=[12, 71], arm='right',
+                                                    scan='always', view_yaw_deg=-46.5)
+    send.assert_called_once()
+
+
 def test_agent_can_compare_and_submit_just_a_receive_from_an_existing_hold(sdk):
     rua, send = sdk
     actions = [dict(type='gripper', arm='left', action='close', receive_from='right')]

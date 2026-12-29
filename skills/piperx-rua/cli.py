@@ -60,6 +60,8 @@ def request(argv=None):
                          help='off: fixed views only (default); auto/always authorize wrist motion')
     analyze.add_argument('--arm', choices=['left', 'right', 'auto'],
                          help='required for scans; auto only when both arms are authorized')
+    analyze.add_argument('--view-yaw', dest='view_yaw_deg', type=float, metavar='DEG',
+                         help='central wrist viewing direction, +X toward +Y; requires scan and left or right')
     for name in ('cloud', 'measure'):
         region = commands.add_parser(name)
         region.add_argument('--frame-id', required=True)
@@ -115,10 +117,19 @@ def request(argv=None):
         import receipts
     if cmd == 'diagnostics':
         return receipts.read(**args)
-    if cmd == 'analyze-region' and args['scan'] != 'off' and 'arm' not in args:
-        invalid = dict(ok=False, code='INVALID_REQUEST', message='--scan auto/always requires --arm',
-                       failure_phase='local_validation', sent=False, executed=False, steps=[])
-        return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
+    if cmd == 'analyze-region':
+        problem = None
+        if args['scan'] != 'off' and 'arm' not in args:
+            problem = '--scan auto/always requires --arm'
+        elif 'view_yaw_deg' in args:
+            if args['scan'] == 'off' or args.get('arm') not in ('left', 'right'):
+                problem = '--view-yaw requires --scan auto/always and --arm left/right'
+            elif not -180 <= args['view_yaw_deg'] <= 180:
+                problem = '--view-yaw must be in [-180, 180]'
+        if problem:
+            invalid = dict(ok=False, code='INVALID_REQUEST', message=problem, failure_phase='local_validation',
+                           sent=False, executed=False, steps=[])
+            return receipts.receipt(cmd, invalid) if brief else receipts.archive(invalid)
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
