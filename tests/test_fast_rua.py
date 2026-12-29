@@ -54,6 +54,17 @@ def test_direct_task_filter_and_launcher(rua, monkeypatch):
     assert 'abc' in args[-1] and not hook.matches(args[-1])
 
 
+def test_photo_filter_does_not_need_a_catalogue_or_plan_a_motion(rua):
+    _, hook = rua
+    for text in ('把未命名的异形件移到标线旁', '抓取紫色 Ω-12', '从凹槽里取出连接片',
+                 '左臂旋转半圈', 'RUA：拉开前方机构', 'pick up the unknown part',
+                 'place the washer onto the post'):
+        assert hook.matches(text), text
+    for text in ('整理项目', '按下回车', '将窗口移到屏幕左侧', 'push to git', '拿起东西为什么失败',
+                 '请不要移动机械臂', '录制任务视频', 'Piper X RUA 路径规划', 'move cursor into tab'):
+        assert not hook.matches(text), text
+
+
 def test_hook_propagates_only_valid_runtime_authority(rua, monkeypatch, tmp_path):
     _, hook = rua
     uid = 'f'*32
