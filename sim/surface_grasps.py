@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .perception import Segment
+from .perception import Segment, spatial_samples
 
 
 @dataclass
@@ -102,9 +102,18 @@ def closing_risk(points, grasp):
 
 
 def _closing_evidence(x, y, z, expected):
-    band = y[(abs(x) <= 12) & (abs(z) <= 10)]
-    if len(band) < 16 or np.count_nonzero(band < -2) < 4 or np.count_nonzero(band > 2) < 4:
+    pad = (abs(x) <= 12) & (abs(z) <= 10)
+    if np.count_nonzero(pad) < 16:
         return 'uncertain_width', 0.
+    samples = spatial_samples(np.column_stack((x[pad], y[pad], z[pad])))
+    band = samples[:, 1]
+    if len(band) < 16:
+        return 'uncertain_width', 0.
+    for sign in (-1, 1):
+        side = samples[sign*band > 2]
+        # A tiny cluster straddling a voxel corner is still only one spot.
+        if len(side) < 4 or max(np.ptp(side[:, 0]), np.ptp(side[:, 2])) < 1.5:
+            return 'uncertain_width', 0.
     low, high = np.percentile(band, [.4, 99.6])
     width = high-low
     if abs(width-expected) > 2 or abs(high+low) > 3:
@@ -217,6 +226,8 @@ def _occupied(points, support):
     # Count distinct spatial observations, not repeated pixels from fused frames.
     # The horizontal support itself is handled analytically in _seeds.
     points = points[np.isfinite(points).all(1) & (points[:, 2] > support+1)]
+    if not len(points):
+        return points
     cells = np.floor(points/1.5).astype(np.int64)
     cells -= cells.min(0)
     keys = np.ravel_multi_index(cells.T, cells.max(0)+1)

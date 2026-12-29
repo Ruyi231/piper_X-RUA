@@ -7,7 +7,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shared.feedback import Hold
-from .perception import MAX_HEIGHT, MAX_SPAN
+from .perception import MAX_HEIGHT, MAX_SPAN, spatial_samples
 from .safety import reject
 
 
@@ -111,7 +111,7 @@ def pickup_indices(world, data, arm, width_mm):
     chosen = labels == label
     # Competing components, clipped components and merged enclosures stay put.
     if (votes.sum()-votes[label] >= 3 or np.count_nonzero(components == label) < 25 or
-            min(np.count_nonzero(chosen & face & (y*sign > 0)) for sign in (-1, 1)) < 3):
+            min(len(spatial_samples(local[chosen & face & (y*sign > 0)])) for sign in (-1, 1)) < 3):
         return None
     edges = pairs[components[pairs[:, 0]] == label]
     if not _single_core(samples, edges):

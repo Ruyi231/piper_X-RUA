@@ -315,6 +315,20 @@ def _depth_speck(views, index, point):
             np.isfinite(patch).all() and np.all(patch > xyz[2]+.01))
 
 
+def spatial_samples(points_mm, pitch=1.5):
+    """One measured point per occupied cell, for positive evidence only.
+
+    Anchor at the measured patch, not the world origin. Replaying a frame or
+    changing the camera order must not turn one pixel into multiple supports.
+    Keep raw returns in all obstacle checks.
+    """
+    if not len(points_mm):
+        return points_mm
+    cells = np.floor((points_mm-points_mm.min(0))/pitch).astype(np.int64)
+    keys = np.ravel_multi_index(cells.T, cells.max(0)+1)
+    return points_mm[np.unique(keys, return_index=True)[1]]
+
+
 def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, *, cloud=None):
     """Check the visible closing corridor, not an inferred connected component."""
     points, excluded = grasp_cloud(views) if cloud is None else cloud
@@ -327,10 +341,12 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, 
     if inferred:
         corridor = (a <= 12) & (b < opening_mm/2) & (z >= -10) & (z <= 55)
         band = corridor & (z <= 10)
-        section = b[band if band.sum() >= 6 else corridor]
+        section = spatial_samples(np.column_stack((x[band], y[band], z[band])))
+        if len(section) < 6:
+            section = spatial_samples(np.column_stack((x[corridor], y[corridor], z[corridor])))
         if len(section) < 6:
             raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
-        expected_width_mm = max(2., 2*float(np.percentile(section, 98)))
+        expected_width_mm = max(2., 2*float(np.percentile(abs(section[:, 1]), 98)))
     if opening_mm < expected_width_mm+2:
         raise ClearanceError('预张开度不足，至少保留 2 mm 余量', part='opening',
                              minimum_opening_mm=expected_width_mm+2)
@@ -350,10 +366,11 @@ def evaluate_grasp(views, xyz_mm, rotation, opening_mm, expected_width_mm=None, 
                                  tcp_bounds_mm=np.array([hits.min(0), hits.max(0)]).round(2).tolist())
     # A top surface just above the pads is useful evidence when one side is occluded.
     inside = (a <= 12) & (b <= inner+3) & (z >= -10) & (z <= 55)
-    if inside.sum() < 6:
+    visible = spatial_samples(np.column_stack((x[inside], y[inside], z[inside])))
+    if len(visible) < 6:
         raise VisionError('对夹区缺少可见表面证据', 'NO_GRASP')
     return dict(xyz_mm=list(xyz_mm), rpy_deg=rotation.as_euler('xyz', degrees=True).tolist(),
                 width_mm=expected_width_mm, width_source='rgbd' if inferred else 'hint',
-                opening_mm=opening_mm, visible_samples=int(inside.sum()),
+                opening_mm=opening_mm, visible_samples=len(visible),
                 excluded_arm_samples=excluded,
                 visible_y_span_mm=float(np.ptp(y[inside])))
