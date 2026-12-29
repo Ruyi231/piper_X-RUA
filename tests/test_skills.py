@@ -66,9 +66,8 @@ def test_visual_skill(tmp_path, mug):
         print('RGB pixels', target, dest)
         arm = 'right' if mug else 'left'
         part = 'handle' if mug else 'body'
-        args = ['--arm', arm, '--frame-id', frame['frame_id'], '--target', *target,
-                '--part', part, '--strategy', 'auto' if mug else 'tilted']
-        preview = cli(http, 'plan-grasp', *args)
+        preview = legacy_grasp(http, 'plan_grasp', arm=arm, frame_id=frame['frame_id'], target_uv=target,
+                               grasp_part=part, strategy='auto' if mug else 'tilted')
         assert preview['steps'] == [] and preview['grasp']['part'] == part
         assert abs(preview['grasp']['rpy_deg'][1]) > 5
         np.testing.assert_allclose(cli(http, 'state')[arm]['xyz_mm'], frame[arm]['xyz_mm'], atol=.1)
@@ -122,7 +121,7 @@ def test_no_fallback_stale_and_invalid_sequence(tmp_path):
         empty = http.post('/api/execute_sequence', json=seq).json()
         assert empty['code'] == 'GRASP_FAILED' and empty['failed_index'] == 1
         assert cli(http, 'state')['left']['jaw_mm'] < 1
-        ok = cli(http, 'sequence', '--arm', 'left', '--actions', '[{"type":"gripper","action":"open"}]')
+        ok = legacy_grasp(http, 'execute_sequence', arm='left', actions=[dict(type='gripper', action='open')])
         assert ok['steps'][0]['stage'] == 'open'
 
 

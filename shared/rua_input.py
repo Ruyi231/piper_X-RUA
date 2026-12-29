@@ -12,7 +12,7 @@ from shared import schemas
 REQUESTS = {
     'compare-programs': schemas.CompareProgramsRequest,
     'preview': schemas.ProgramRequest, 'execute-program': schemas.ProgramRequest,
-    'sequence': schemas.SequenceRequest, 'check': schemas.CheckRequest,
+    'check': schemas.CheckRequest,
     'move-traj': schemas.TrajectoryRequest, 'evaluate-grasp': schemas.EvaluateGraspRequest,
     'evaluate-grasps': schemas.EvaluateGraspsRequest, 'inspect-grasps': schemas.InspectGraspsRequest,
 }

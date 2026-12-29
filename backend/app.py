@@ -64,18 +64,22 @@ def read_only(action, req):
     return action in {'check_reachability', 'plan_grasp', 'evaluate_grasp', 'evaluate_grasps', 'preview_trajectory'}
 
 
+def _legacy_skill(*args, **kwargs):
+    """Old HTTP routes only. Never import part selectors on the program path."""
+    from sim.skill_executor import run
+    return run(*args, **kwargs)
+
+
 class Controller:
     def __init__(self, driver: RobotBackend, directory: Path):
         self.runtime = runtime_mode()
         self.driver = driver
         # Load the vision stack at startup, never on the event loop while
         # it is dispatching the first action, MJPEG frames and emergency stop.
-        self.run_skill = None
+        self.run_program = None
         if hasattr(driver, 'skill_views'):
-            from sim.skill_executor import run
             from sim.motion_program import run as run_program
             self.run_program = run_program
-            self.run_skill = run
         self.episodes = EpisodeLogger(directory)
         self.streams = Streams(driver)
         self.recordings = recordings.Recordings(self.streams, directory.parent / 'recordings')
@@ -326,7 +330,7 @@ class Controller:
         return self.finish(result, start, entry)
 
     async def _skill(self, action, req, cancel, start):
-        if self.run_skill is None:
+        if self.run_program is None:
             return SkillResult(ok=False, code='UNSUPPORTED', message='Skills require MuJoCo')
         views = refresh = None
         if action == 'execute_sequence':
@@ -396,7 +400,7 @@ class Controller:
                                              release_views=release_views, trace=trace)
             self.recordings.previews(start, trace)
             return result
-        result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
+        result = await asyncio.to_thread(_legacy_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh, scan=scan)
         if action == 'tidy_item' and result.ok and not cancel.is_set():
             from shared.schemas import SkillProgress

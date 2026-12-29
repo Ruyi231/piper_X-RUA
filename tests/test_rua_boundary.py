@@ -1,6 +1,8 @@
 """Guard the policy boundary as new environments and recordings are added."""
 import ast
 from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -17,6 +19,28 @@ SKILL = ROOT/'skills'/'piperx-rua'
 GENERIC = ('active_perception', 'contact_motion', 'control_trace', 'frame_guard', 'grasp_suggestions', 'ik_solver',
            'kinematics', 'local_fusion', 'motion_program', 'payload', 'perception', 'program_comparison',
            'region_profile', 'surface_grasps', 'task_finish', 'trajectory_planner')
+
+
+def test_clean_controller_start_does_not_load_legacy_policies(tmp_path):
+    # Use a new interpreter: other tests deliberately import compatibility modules.
+    program = """
+import asyncio, sys
+from pathlib import Path
+from types import SimpleNamespace
+from backend.app import Controller
+from sim.mujoco_backend import MuJoCoBimanualBackend
+from sim import active_perception, grasp_suggestions, control_trace
+async def verify():
+    driver = SimpleNamespace(skill_views=MuJoCoBimanualBackend.skill_views, close=lambda:None)
+    controller = Controller(driver, Path(sys.argv[1]))
+    assert controller.run_program.__module__ == 'sim.motion_program'
+    await controller.streams.close()
+asyncio.run(verify())
+for module in ('legacy_targets', 'grasp_planner', 'local_grasps', 'placement_planner', 'skill_executor'):
+    assert 'sim.' + module not in sys.modules, module
+"""
+    subprocess.run([sys.executable, '-B', '-X', 'utf8', '-c', program, str(tmp_path)], cwd=ROOT,
+                   check=True, timeout=40)
 
 
 def test_no_task_catalogue_or_test_routes_in_perception_planning_or_skill():

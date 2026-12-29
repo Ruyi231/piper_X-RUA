@@ -98,15 +98,6 @@ def request(argv=None):
         batch.add_argument('--repair-retreat', action='store_true', default=None,
                            help='offline only: propose a tested detour for a blocked post-handover exit')
         batch.add_argument('--programs', required=True, help='1-4 programs as JSON array or - for stdin')
-    sequence = commands.add_parser('sequence')
-    sequence.add_argument('--arm', choices=['left', 'right'], required=True)
-    sequence.add_argument('--actions', required=True, help='JSON array or - for stdin')
-    grasp = commands.add_parser('plan-grasp', help='preview only; does not move the arm')
-    grasp.add_argument('--arm', choices=['left', 'right'], required=True)
-    grasp.add_argument('--frame-id', required=True)
-    grasp.add_argument('--target', dest='target_uv', type=int, nargs=2, required=True)
-    grasp.add_argument('--part', dest='grasp_part', choices=['auto', 'body', 'handle'], default='auto')
-    grasp.add_argument('--strategy', choices=['auto', 'top', 'tilted', 'side'], default='auto')
     for name in ('execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         commands.choices[name].add_argument('--brief', action='store_true', help='small receipt + local diagnostics id')
@@ -133,7 +124,7 @@ def request(argv=None):
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
-    if cmd in ('preview', 'compare-programs', 'execute-program', 'sequence', 'check', 'move-traj',
+    if cmd in ('preview', 'compare-programs', 'execute-program', 'check', 'move-traj',
                'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
         # Keep schema imports off the emergency stop and observation paths.
         from pathlib import Path
@@ -153,9 +144,8 @@ def request(argv=None):
         args['target_xyz_mm'] = [args.pop(a) for a in 'xyz']
     if cmd == 'estop':
         args['active'] = True
-    route = {'plan-grasp': 'plan_grasp',
-             'analyze-region': 'analyze_region',
-             'sequence': 'execute_sequence', 'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
+    route = {'analyze-region': 'analyze_region',
+             'cloud': 'get_pointcloud', 'measure': 'measure_geometry',
              'preview': 'preview_trajectory', 'compare-programs': 'compare_programs', 'execute-program': 'execute_program',
              'evaluate-grasp': 'evaluate_grasp', 'evaluate-grasps': 'evaluate_grasps', 'inspect-grasps': 'inspect_grasps',
              'move-arc': 'move_arc', 'move-traj': 'move_trajectory', 'check': 'check_reachability',

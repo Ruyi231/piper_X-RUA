@@ -7,5 +7,5 @@
 ## 接口边界
 
 - `observe --grid` 用于需要四路图和完整标定时，返回 `frame_id`、双臂 TCP/开度及各路 `rgb_path`、`grid_path`、`K`、`T_world_cam`。不与 `look` 连拍。640×480 图像左上为 (0,0)，右下为 (639,479)，头图已经镜像。`pixel2world` 在同一帧测的是表面，不是质心；`valid=false`、帧失效或证据不足时不猜坐标。
-- `plan-grasp` 只读预览接近与夹持，不验证落点。`check` 仅检查传入航点，不代表其他曲线、负载或整案已通过。`compare-programs` 可只验一个完整程序；任何建议都不替 Agent 决策。
+- `evaluate-grasps` 只评估 Agent 提交的夹姿，不验证落点。`check` 仅检查传入航点，不代表其他曲线或负载通过。`compare-programs` 可只验当前段一个方案；任何建议都不替 Agent 决策。
 - `move-traj`、`move-arc`、`gripper` 是独立实动请求，旧 `sequence` 没有程序帧保护。仅用于明确授权的单项操作或兼容测试，不作为普通任务、排障或预检失败的替代路径。不拆成多次动作试路，不凭开度判断夹稳，不在实动失败后追加动作。

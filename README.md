@@ -93,7 +93,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ### 旧版自动抓放：仅保留 HTTP 兼容与隔离复测
 
-技能文档、CLI 与 `rua.call` 均不提供按像素自动整理或一键抓放命令。旧客户端的 [HTTP 契约](contracts/api_contract.md) 不变，不供 Agent 调用或作为预检失败后的备用路径。`plan-grasp` 仅预览接近与夹持，不执行或验证完整搬运。
+技能文档、CLI 与 `rua.call` 不提供指定物品部位模板、自动整理、一键抓放或绕过帧校验的旧序列。用 `analyze-region` 量表面、`evaluate-grasps` 评估自己选的 6DOF、`compare-programs` 和 `execute-program` 逐段提交。旧版抓取和序列仅保留 [HTTP 兼容接口](contracts/api_contract.md)，不会在通用路径加载，不是预检失败后的备用路径。
 
 - 旧版像素接口可能自动选臂、避让和估算落点。开启近拍时，观察和抓放分开预检；即使没有闭爪也可能已移动。`inspection.views` 记录每个视角的采样结果，点数增加不代表完整重建。`verification.confirmed` 只表示原处清空、落点新增物品的视觉证据，不能证明物体身份或已稳定落入容器。失败不重发。
 - 旧版命名识别只支持两种内置物品，按当前颜色和几何匹配，不是通用语义识别。历史实测：[黄罐入盒](docs/cameras/tidy_item.jpg) · [木盒取出](docs/cameras/container_extract.jpg) · [右臂夹杯把入盒](docs/cameras/handle_pick.jpg)。

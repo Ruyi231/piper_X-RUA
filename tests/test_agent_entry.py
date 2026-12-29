@@ -25,8 +25,9 @@ def test_skill_help_only_advertises_program_based_grasp_execution(sdk, capsys):
         rua.cli.run(['--help'])
     assert exited.value.code == 0
     help_text = capsys.readouterr().out
-    assert all(name in help_text for name in ('plan-grasp', 'compare-programs', 'execute-program'))
-    assert not any(name in help_text for name in ('tidy-item', 'pick-place', 'tidy_item', 'pick_and_place'))
+    assert all(name in help_text for name in ('analyze-region', 'evaluate-grasps', 'compare-programs', 'execute-program'))
+    assert not any(name in help_text for name in ('tidy-item', 'pick-place', 'tidy_item', 'pick_and_place',
+                                                   'plan-grasp', 'sequence', '--part'))
     send.assert_not_called()
 
 
@@ -35,6 +36,8 @@ def test_skill_help_only_advertises_program_based_grasp_execution(sdk, capsys):
     ['pick-place', '--arm', 'right', '--object', 'blue_mug'],
     ['pick-place', '--arm', 'left', '--frame-id', 'f', '--target', '35', '62', '--destination', '87', '52'],
     ['tidy_item'], ['pick_and_place'],
+    ['plan-grasp', '--arm', 'right', '--frame-id', 'f', '--target', '35', '62', '--part', 'handle'],
+    ['sequence', '--arm', 'left', '--actions', '[{"type":"gripper","action":"open"}]'],
 ])
 def test_removed_shortcuts_never_dispatch_from_cli_or_sdk(sdk, args):
     rua, send = sdk
