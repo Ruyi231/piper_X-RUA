@@ -54,7 +54,9 @@ class PrefixCache:
             now = data.time
             mj.mj_setState(data.model, data, hit.state, _STATE)
             data.time = now + hit.elapsed
-            mj.mj_fwdPosition(data.model, data)
+            # Integration snapshots contain no contact forces. Recompute
+            # them without advancing time before the next guarded action.
+            mj.mj_forward(data.model, data)
             result.grasp = deepcopy(hit.grasp)
             evidence.contacts = deepcopy(hit.contacts)
             evidence.duration_s = round(hit.elapsed, 3)

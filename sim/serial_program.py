@@ -3,6 +3,7 @@ from copy import copy
 from dataclasses import dataclass, field
 from threading import Lock
 
+import mujoco as mj
 import numpy as np
 
 from shared.schemas import ProgramLine, ProgramResult
@@ -20,6 +21,9 @@ class _Rollout(MuJoCoBimanualBackend):
         self._allowed, self._targets, self._pads = source._allowed, source._targets, source._pads
         self._payloads, self.contact_capabilities = source._payloads, source.contact_capabilities
         self._live, self._lock, self._motion = copy(initial), Lock(), None
+        # A fresh diagnostic may itself start mid-grasp. The FK snapshot
+        # provides contact geometry but not the current pad force solution.
+        mj.mj_forward(self.model, self._live)
 
     @property
     def home(self):
