@@ -138,6 +138,7 @@ i { display: inline-block; flex: none; font-style: normal; }
 .loadLegend .staticPoint { color:#b35016; }
 .inspection { margin-top:5px; font-size:12px; }
 .inspection .warning { display:block; color:#914608; }
+.inspection .rayNote { padding:0 5px; height:22px; color:#8f2aaa; background:#faf1fd; font-weight:600; }
 .viewStats {
   display:grid; grid-template-columns:1fr auto auto; align-items:center;
   gap:2px 10px; margin:4px 0; padding:4px 7px; background:#f3f7fa; border-radius:6px;

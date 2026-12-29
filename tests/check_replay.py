@@ -1,6 +1,7 @@
 """Isolated browser acceptance: python -m tests.check_replay [--images .tmp/views]."""
 import argparse
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,15 +31,39 @@ def check_inspection(page, event, index, screenshot):
         assert '实例未确认' in page.inner_text('#detail')
     if 'view_yaw_deg' in scan:
         assert f"请求方位 {scan['view_yaw_deg']:.1f}°" in page.inner_text('#detail')
+    if 'view_yaws_deg' in scan:
+        request = scan['view_yaws_deg']
+        fx, fy, _ = scan['focus_mm']
+        measured = [math.degrees(math.atan2(fy-y, fx-x))
+                    for x, y, _ in (v['origin_mm'] for v in pair)]
+        assert page.evaluate('inspection.requested') == request
+        assert all(abs(x-y) < 1e-6 for x, y in zip(measured, page.evaluate('inspection.observed'), strict=True))
+        text = page.inner_text('#detail')
+        for title, (a, b) in [('请求', request), ('实测', measured)]:
+            assert f'{title} W1 {a:.1f}° → W2 {b:.1f}°' in text
+        assert '计划焦点' in text
+    else:
+        assert not page.evaluate('inspection.requested || inspection.observed')
+    rays = scan.get('confirmed_rays_mm', [])
+    assert page.evaluate('inspection.confirmed') == rays
+    if rays:
+        assert f'复核 {len(rays)} 个原像素' in page.inner_text('#detail')
     assert page.evaluate('inspection.wrists.map(v=>v.origin)') == [r['origin_mm'] for r in pair]
     tagged = page.evaluate('Boolean(inspection.wrists[0].frame.inspection_view)')
     assert page.evaluate('inspection.wrists.map(v=>v.frustum?.length||0)') == ([4,4] if tagged else [0,0])
     assert page.evaluate("""() => {
         const event = take.events[selected], rows = take.clouds;
         const [a,b] = inspection.wrists.map(v => v.frame);
+        const data = {...a,points: Array(a.count).fill([1,2,3])};
+        if (!matchesCloud(a,data) || matchesCloud(b,data) || matchesCloud(a,{...data,t_ms:a.t_ms+1})) return false;
+        if (a.inspection_view && matchesCloud(a,{...data,inspection_view:b.inspection_view})) return false;
         const missing = inspectionReport(event, rows.filter(f => f !== a));
-        if (missing.wrists[0].frame || (!!missing.wrists[1].frame !== !!b.inspection_view)) return false;
+        if (missing.wrists[0].frame || (!!missing.wrists[1].frame !== !!b.inspection_view) ||
+            missing.observed || missing.confirmed.length) return false;
         const fake = structuredClone(event);
+        delete fake.inspection.view_yaws_deg;
+        delete fake.request?.view_yaws_deg;
+        delete fake.request?.view_yaw_deg;
         fake.inspection.view_yaw_deg = 0;
         fake.inspection.views[2].origin_mm = null;
         fake.inspection.views[3].points = 0;
@@ -68,7 +93,37 @@ def check_inspection(page, event, index, screenshot):
             const moved = structuredClone(b);
             moved.inspection_view.T_world_cam[1][3] += .01;
             const stale = inspectionReport(event, rows.map(f => f === b ? moved : f));
-            if (stale.wrists[1].frame || stale.wrists[1].frustum) return false;
+            if (stale.wrists[1].frame || stale.wrists[1].frustum || stale.observed ||
+                stale.confirmed.length) return false;
+            if (inspection.requested) {
+                const mirror = structuredClone(event);
+                mirror.inspection.view_yaws_deg.reverse();
+                const bad = inspectionReport(mirror,rows);
+                if (bad.yaw != null || bad.requested) return false;
+                mirror.request.view_yaws_deg.reverse();
+                const reversed = inspectionReport(mirror,rows);
+                if (reversed.requested[0] !== inspection.requested[1] ||
+                    reversed.observed[0] !== inspection.observed[0]) return false;
+                mirror.request.view_yaw_deg = 0;
+                const mixed = inspectionReport(mirror,rows);
+                if (mixed.yaw != null || mixed.requested) return false;
+                for (const focus of [null, [0,0], [0,0,0,0], inspection.wrists[0].origin]) {
+                    const missing = structuredClone(event);
+                    missing.inspection.focus_mm = focus;
+                    if (inspectionReport(missing,rows).observed) return false;
+                }
+            }
+            if (inspection.confirmed.length) {
+                for (const alter of [e => { e.ok = false; }, e => { e.geometry = null; },
+                       e => { e.geometry.low_evidence = true; },
+                       e => { e.inspection.confirmed_rays_mm = [[1, 2, null]]; },
+                       e => { e.inspection.confirmed_rays_mm = Array(17).fill([0,1,2]); }]) {
+                    const copy = structuredClone(event);
+                    alter(copy);
+                    if (inspectionReport(copy,rows).confirmed.length) return false;
+                }
+                if (inspectionReport(event,rows.filter(r=>r!==inspection.fusion)).confirmed.length) return false;
+            }
         }
         return true;
     }""")
@@ -86,6 +141,14 @@ def check_inspection(page, event, index, screenshot):
         assert page.evaluate('shownCloud') == pos
         assert int(page.input_value('#seek')) == page.evaluate('take.clouds.find(c=>c.index===shownCloud).t_ms')
         assert page.locator('#viewpoints .active').inner_text() == name
+        if rays:
+            # Only resolved fusion may show rechecked pixels. Count coloured
+            # strokes, not just the report: W1/W2 are prior measurements.
+            assert page.evaluate("""() => {
+                const {width,height} = ink.canvas;
+                const data = ink.getImageData(0,0,width,height).data;
+                return data.some((r,i)=> i%4===0 && r===143 && data[i+1]===42 && data[i+2]===170);
+            }""") == (i == 2)
         if i < 2:
             assert name in page.locator('.viewStats .active').inner_text()
         if i == 1:
@@ -95,8 +158,14 @@ def check_inspection(page, event, index, screenshot):
     settled()
     assert page.get_attribute('#optics', 'aria-pressed') == 'false'
     assert page.locator('#plot').screenshot() != before
-    page.click('#optics')
+    if rays:
+        buttons.first.click()
+        page.locator('.rayNote').click()
+    else:
+        page.click('#optics')
     settled()
+    assert page.get_attribute('#optics', 'aria-pressed') == 'true'
+    assert page.locator('#viewpoints .active').inner_text() == '融合'
     screenshot('inspection-merged')
     for width, height in [(1920,1080), (1366,768), (1280,720), (960,720),
                           (768,864), (640,720), (390,844), (320,680)]:
@@ -107,6 +176,7 @@ def check_inspection(page, event, index, screenshot):
         assert page.locator('#plot').bounding_box()['height'] > 120
         if width in (1920,1366,390):
             if width == 1920:
+                screenshot('inspection-fusion-1920')
                 buttons.nth(1).click()
                 settled()
             screenshot(f'inspection-{width}')
@@ -238,16 +308,19 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
-            if any(event.get('load_check') for event in history['events']):
-                check_load(page, history, screenshot)
-                readonly(requests, failures, folder)
-                return
+            checked = False
             for index, event in enumerate(history['events'][:-1]):
                 views = event.get('inspection', {}).get('views', [])
                 if len(views) == 4 and event.get('geometry'):
                     check_inspection(page, event, index, screenshot)
-                    readonly(requests, failures, folder)
-                    return
+                    checked = True
+                    break
+            if any(event.get('load_check') for event in history['events']):
+                check_load(page, history, screenshot)
+                checked = True
+            if checked:
+                readonly(requests, failures, folder)
+                return
             assert len(history['events']) == 8
             check_timing(page, history, screenshot)
             jump(1)

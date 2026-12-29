@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- [双视向对照](docs/cameras/rua_direction.jpg) 按 W1/W2 展示请求方位与实拍光心到计划焦点的方位，紫菱形只标出成功融合帧中有独立视角复核的原像素。点云与索引不一致拒绝展示。原双角缺失已复现；双角、单角、未指定、三案回放各断网及 HTTP、旧档断网各 8 尺寸通过，复核所有 65 个点云文件及 8 张图。`6a55c358…` 30 文件 SHA-256 一致后只存本地（`.tmp/{directed01,load-replay03,inspection03,final03}-*.log`、`.tmp/old-scan03.log`）。
 - `--view-yaws` / `view_yaws_deg` 可由 Agent 指定一次近拍的两条视向及顺序，保留原单角与缺省行为。只接受一条已授权空臂，预检拒绝不换臂、不倒序、不追拍。原 8 项失败，修后含 SDK/CLI/HTTP、双侧实拍和急停等 128 通过。另用隔离测试客户端只从本轮 RGB-D 选点定角，按 −18.46°、71.54° 观察，实测光心距 138.38 mm；复核两个孤点后分段提起 79.95 mm、放回偏差 0.14 mm、回 Home，非外部 Agent 成绩（`.tmp/{pair-before,pair01,anon-take02}.log`）。
 - 6 组匿名件失于粗分割的 1–4 个孤立像素。只对分析用独立腕部 3×3 实测面片、连续无缺口且至少三个原支撑点复核；不删防撞点。原 21 项失败；首轮 47 通过。随机转角暴露 16 次跨格漏报，改查体素对角线内的实际距离后，镜像换序 24 正例与 288 反例均通过，联测 97 通过。原 6 例隔离复测 3 例提起放回并归位，2 例保留低证据，1 例夹爪净空拒绝（`.tmp/{prior01,sparse-before,sparse01,sparse02,facet-sweep01,facet-sweep02,retest-prior01}.log`）。
 - 复现深度变 0 后仍到达提交点、近拍前未拦远离点击区的新障碍。现在分清 `SENSOR_ERROR` 与 `STALE_FRAME`，检查标定/掩码/独立机位，未知回波不再生成点，近拍出发前复核两张整图。原 27+2 项失败；首轮 10 项持物变量引用错误修复后 136 通过，补失效锚点等复核 44 通过（`.tmp/{rgbd-boundary-before,rgbd-check-pre,rgbd-boundary01,rgbd-boundary02,rgbd-complete}.log`）。

@@ -1,5 +1,22 @@
 'use strict';
 
+// Keep a requested centre or an ordered pair distinct from measured bearings.
+// Never combine a contradictory request and response into a synthetic plan.
+function requestedViews(scan, request) {
+  const pairs = [scan.view_yaws_deg, request?.view_yaws_deg].filter(v => v != null);
+  const centres = [scan.view_yaw_deg, request?.view_yaw_deg].filter(v => v != null);
+  const angle = v => finite(v) && Math.abs(v) <= 180;
+  if (!pairs.length && !centres.length) return {};
+  if (!pairs.length && centres.every(v => angle(v) && v === centres[0])) return {yaw: centres[0]};
+  if (!centres.length && pairs.every(p => list(p).length === 2 &&
+      p.every((v,i) => angle(v) && v === pairs[0][i]))) {
+    const gap = Math.abs(pairs[0][0]-pairs[0][1]);
+    const short = Math.min(gap,360-gap);
+    if (short >= 30 && short <= 120) return {requested: pairs[0]};
+  }
+  return {conflict: true};
+}
+
 // Read only the exposures in this event. Never derive an optical centre from
 // the TCP, the requested yaw, a fixed offset, or another recording.
 function inspectionReport(event, clouds) {
@@ -47,12 +64,30 @@ function inspectionReport(event, clouds) {
   const pair = wrists.length === 2 && a.origin && b.origin && a.row.camera === b.row.camera;
   const span = pair ? Math.hypot(...a.origin.map((v, i) => v-b.origin[i])) : null;
   const mismatch = finite(span) && finite(scan.baseline_mm) && Math.abs(span-scan.baseline_mm) > .03;
-  const yaw = scan.view_yaw_deg ?? event.request?.view_yaw_deg;
   const summary = geometry?.scope === 'visible_patch' || geometry?.instance_confirmed === false
     ? '仅局部表面，实例未确认' : geometry?.low_evidence === true ? '表面证据不足' : '';
-  const fusion = frames.filter(f => f.source === '选区 · 融合表面');
+  const merged = frames.filter(f => f.source === '选区 · 融合表面');
+  const fusion = merged.length === 1 ? merged[0] : null;
   const atRest = scan.mode === 'off' || scan.reason === 'sufficient';
-  return {rows, wrists, atRest, anchor, span, yaw, mismatch, summary, fusion: fusion.length === 1 ? fusion[0] : null};
+  const plan = requestedViews(scan,event.request);
+  const measured = pair && !mismatch && wrists.every(v => v.frustum);
+  let observed = null;
+  if (measured && xyz(scan.focus_mm)) {
+    // Direction in the horizontal plane is from each eye to the planned
+    // focus. Neither the optical axis nor the user's click defines it.
+    const [x,y] = scan.focus_mm;
+    const dirs = wrists.map(v => [x-v.origin[0], y-v.origin[1]]);
+    if (dirs.every(d => Math.hypot(...d) >= 1)) {
+      observed = dirs.map(([dx,dy]) => Math.atan2(dy,dx)*180/Math.PI);
+    }
+  }
+  const rays = list(scan.confirmed_rays_mm);
+  const complete = measured && rows.length === 4 && rows.every(v => v.frustum && v.frame.count > 0) &&
+    rows[0].row.camera === 'head_overview' && rows[1].row.camera === 'table_side' &&
+    fusion?.count > 0 && fusion.t_ms === event.end_ms;
+  const confirmed = complete && event.ok === true && anchor && geometry.low_evidence === false && !summary &&
+    rays.length <= 16 && rays.every(xyz) ? rays : [];
+  return {rows, wrists, atRest, anchor, span, ...plan, observed, mismatch, summary, fusion, confirmed};
 }
 
 // A short wire frame indicates measured orientation only. It is not a map
@@ -83,6 +118,16 @@ function opticalFrame(meta, origin) {
 function inspectionDetail(report, jump) {
   const section = el('div', '', 'inspection');
   if (report.summary) section.append(el('strong', report.summary, 'warning'));
+  if (report.conflict) section.append(el('p','请求方位记录冲突或格式异常','bad'));
+  const angles = ([a,b]) => 'W1 '+number(a)+'° → W2 '+number(b)+'°';
+  if (report.requested) section.append(el('p','请求 '+angles(report.requested)));
+  if (report.observed) section.append(el('p','实测 '+angles(report.observed)+' · 光心指向计划焦点'));
+  if (report.confirmed.length) {
+    const link = el('button','◇ 融合复核 '+report.confirmed.length+' 个原像素','rayNote');
+    link.title = '查看独立机位复核的像素，不代表夹稳或路径净空';
+    link.onclick = () => jump(report.fusion);
+    section.append(link);
+  }
   const info = join(finite(report.yaw) && '请求方位 '+number(report.yaw)+'°',
     finite(report.span) && '实测光心距 '+number(report.span)+' mm',
     report.mismatch && '与回执基线不一致');
@@ -107,7 +152,8 @@ function inspectionDetail(report, jump) {
     samples.title = '回执中的选区或锚点附近样本数 / 局部样本数，不是独立体素或抓取成功率';
     grid.append(link, el('span', range), samples);
   }
-  section.append(grid, el('p','虚线为光心与锚点的连线，不表示光轴、轨迹或可见范围。','meta'));
+  section.append(grid, el('p','虚线连到选点，不是光轴或轨迹。'+
+      (report.confirmed.length ? '紫菱形为独立视角复核的原像素，不证明夹稳或净空。' : ''),'meta'));
   return section;
 }
 
@@ -138,6 +184,16 @@ function drawInspection(ctx, project, report, index) {
     ctx.strokeStyle = '#293f59'; ctx.stroke();
     ctx.beginPath(); ctx.arc(aim[0],aim[1],2,0,Math.PI*2);
     ctx.fillStyle = '#293f59'; ctx.fill();
+  }
+  if (stamp(index) && report.confirmed.length && report.fusion.index === index) {
+    ctx.setLineDash([]);
+    for (const ray of report.confirmed) {
+      const [x,y] = project(ray);
+      ctx.beginPath();
+      ctx.moveTo(x,y-6); ctx.lineTo(x+6,y); ctx.lineTo(x,y+6); ctx.lineTo(x-6,y); ctx.closePath();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = '#8f2aaa'; ctx.lineWidth = 2; ctx.stroke();
+    }
   }
   const overlap = origins.length === 2 &&
     Math.hypot(origins[0][0]-origins[1][0], origins[0][1]-origins[1][1]) < 46;

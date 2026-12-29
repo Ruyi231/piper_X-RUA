@@ -461,7 +461,7 @@ function showViewpoints() {
   for (const view of inspection.wrists) add('W'+view.number, view.frame);
   if (inspection.fusion) add('融合', inspection.fusion);
   if (inspection.anchor) row.append(el('span', '虚线指向锚点，非轨迹', 'viewCaption'));
-  if (finite(inspection.span)) row.append(el('span', '光心距 '+number(inspection.span)+' mm'));
+  if (finite(inspection.span) && !inspection.mismatch) row.append(el('span', '光心距 '+number(inspection.span)+' mm'));
 }
 function showAttachments(event) {
   const links = el('div', '', 'attachments');
@@ -523,7 +523,10 @@ function showDetail(event) {
                        stamp(event.failed_index) && `第 ${event.failed_index + 1} 步`);
   if (failure) detail.append(el('p', '失败阶段：' + failure, 'bad'));
   if (event.message && event.message !== 'OK') detail.append(el('p', event.message));
-  if (inspection) detail.append(inspectionDetail(inspection, jumpCloud));
+  if (inspection) detail.append(inspectionDetail(inspection, frame => {
+    if (frame === inspection.fusion && !showOptics) $('#optics')?.click();
+    jumpCloud(frame);
+  }));
   if (loadCheck) detail.append(loadDetail(loadCheck));
   const hit = eventHit(event);
   if (hit) detail.append(el('p', collisionText(hit), 'bad'));
@@ -652,6 +655,7 @@ function fitData() {
       include(v.origin);
       v.frustum?.forEach(include);
     }
+    if (stamp(shownCloud) && inspection.fusion?.index === shownCloud) inspection.confirmed.forEach(include);
     const p = inspection.anchor;
     if (p) {
       // Include context around a very small patch and leave room for labels.
@@ -682,14 +686,19 @@ function fitData() {
   }
   for (const p of cloud) include(p.xyz);
 }
+function matchesCloud(frame, data) {
+  if (!Array.isArray(data?.points) || data.points.length !== frame.count || !data.points.every(point)) return false;
+  if (!['source','index','event','color','t_ms','count'].every(k => data[k] === frame[k])) return false;
+  const a = frame.inspection_view, b = data.inspection_view;
+  if (!a || !b) return !a && !b;
+  return ['ordinal','camera','width','height','K','T_world_cam'].every(k =>
+    JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}
 const cloudSlot = mediaSlot(async (index, signal) => {
-  const data = await source.cloud(take.clouds[index].index, signal);
-  if (!Array.isArray(data?.points)) throw new Error('点云格式异常');
   const frame = take.clouds[index];
-  if (frame.color === 'registration' && (frame.count !== data.points.length ||
-      data.color !== frame.color || data.index !== frame.index || data.event !== frame.event ||
-      data.t_ms !== frame.t_ms || !data.points.every(point))) throw new Error('负载点云与记录不符');
-  return data.points.filter(point).map(p => {
+  const data = await source.cloud(frame.index, signal);
+  if (!matchesCloud(frame,data)) throw new Error('点云与录制索引不符');
+  return data.points.map(p => {
     const rgb = [3, 4, 5].map(i => finite(p[i]) ? clamp(p[i], 0, 255) : 144);
     return { xyz: p, color: `rgb(${rgb.join(',')})` };
   });
