@@ -147,6 +147,153 @@ def test_no_motion_from_failed_partial_or_repaired_comparison(sdk, overrides):
     send.assert_called_once()
 
 
+@pytest.mark.parametrize('patch,executed', [
+    ({'executed': True}, True), ({'executed': None}, None), ({'executed': 0}, None),
+    ({'diagnostic_only': True}, False), ({'steps': None}, None), ({'steps': [{}]}, None),
+    ({'steps': [dict(arm='right', stage='inspect')]}, True),
+    ({'preflight': 'physics'}, False), ({'evaluations': [None]}, False),
+    ({'evaluations': [dict(index=False, ok=True, code='OK')]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='IK_UNREACHABLE')]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', preflight='physics')]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', contacts=[{}])]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', diagnostic_only=True)]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', executed=True)]}, True),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', steps=[{}])]}, None),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', steps=[dict(arm='left', stage='close')])]}, True),
+    ({'passed_indices': []}, False), ({'passed_indices': [False]}, False),
+    ({'collision': {'kind': 'tcp'}}, False), ({'failed_index': 0}, False),
+    ({'arm_finish': {'left': {'status': 'hold'}}}, None), ({'contacts': [{}]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', failed_stage='close')]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', obstruction={'part': 'pad'})]}, False),
+    ({'evaluations': [dict(index=0, ok=True, code='OK', grip_state={'left': 'holding'})]}, None),
+])
+def test_inconsistent_live_receipt_cannot_authorize_or_recover(sdk, patch, executed):
+    rua, send = sdk
+    uid = rua.new_id()
+    plans = [rua.plan([rua.move_pose([0, 0, 100], [0, 0, 0])], arm='left')]
+    send.return_value = comparison(dict(index=0, ok=True, code='OK')) | patch
+    batch = rua.Batch('fresh', plans)
+    result = batch.compare(receipt_id=uid)
+    assert not result['ok'] and result['code'] == 'UNCONFIRMED'
+    assert result['executed'] is executed
+    assert result['failed_stage'] == 'verify_comparison' and not result.get('passed_indices')
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    assert not rua.recover_comparison(uid, 'fresh', plans)['ok']
+    send.assert_called_once()
+
+
+@pytest.mark.parametrize('brief', [False, True])
+def test_invalid_second_row_blocks_the_whole_comparison_in_both_cli_forms(sdk, brief):
+    rua, send = sdk
+    first = dict(index=0, ok=True, code='OK')
+    plans = [rua.plan([rua.move_pose([x, 0, 100], [0, 10, 5])], arm='right') for x in (15, 30)]
+    send.return_value = comparison(first, dict(index=1, ok=0, code='E'))
+    args = ['compare-programs', '--frame-id', 'f', '--programs', plans]
+    result = rua.call(*args, *(['--brief'] if brief else []))
+    assert not result['ok'] and result['code'] == 'UNCONFIRMED'
+    assert not result.get('passed_indices') and not result.get('evaluations')
+    send.assert_called_once()
+
+
+def test_incomplete_or_diagnostic_archive_remains_inspectable_but_not_recoverable(sdk):
+    rua, send = sdk
+    import receipts
+
+    plans = [rua.plan([rua.move_pose([0, 0, 100], [0, 0, 0])], arm='right')]
+    for extra in ('no_steps', 'diagnostic', 'invalid_index', 'mixed', 'conflict'):
+        result = comparison(dict(index=0, ok=True, code='OK'))
+        if extra == 'no_steps':
+            del result['steps']
+        elif extra == 'diagnostic':
+            result.update(diagnostic_only=True)
+        elif extra == 'invalid_index':
+            result['evaluations'][0]['index'] = 0.
+        elif extra == 'mixed':
+            result['evaluations'][0]['preflight'] = 'physics'
+        else:
+            result['evaluations'][0]['code'] = 'STALE_FRAME'
+        uid = rua.new_id()
+        with receipts.reserve(uid) as f:
+            json.dump(dict(result, _comparison_request=dict(frame_id='f', programs=plans)), f)
+        assert rua.call('diagnostics', uid)['result'] == result
+        assert not rua.recover_comparison(uid, 'f', plans)['ok']
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize('error,executed', [
+    (dict(code='BUSY', steps=[]), False),
+    (dict(code='BUSY', steps=[], step_ms='?'), False),
+    (dict(code='STALE_FRAME', steps=[], passed_indices=[0]), False),
+    (dict(code='ESTOP_ACTIVE', steps=[{}]), None),
+    (dict(code='ESTOP_ACTIVE', evaluations=[dict(index=0, ok=True, code='OK')]), None),
+    (dict(code='ESTOP_ACTIVE', steps=[], executed=None), None),
+    (dict(code='UNKNOWN'), None),
+])
+def test_rejected_comparison_preserves_cause_but_never_candidates(sdk, error, executed):
+    rua, send = sdk
+    batch = rua.Batch('f', [rua.plan([rua.move_pose([0, 0, 100], [0, 0, 0])], arm='right')])
+    if error['code'] == 'UNKNOWN':
+        send.side_effect = TimeoutError('no response')
+    else:
+        send.return_value = dict(ok=False, message='stop', **error)
+    report = batch.compare()
+    assert report['ok'] is False and report['code'] == error['code']
+    assert report['executed'] is executed
+    assert not report.get('passed_indices') and not report.get('evaluations')
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    send.assert_called_once()
+
+
+@pytest.mark.parametrize('reason', ['ESTOP_ACTIVE', 'BUSY', 'STALE_FRAME', 'SENSOR_ERROR'])
+def test_global_invalidation_in_one_row_is_not_a_local_geometry_rejection(sdk, reason):
+    rua, send = sdk
+    plans = [rua.plan([rua.move_pose([i, 20, 100], [0, 0, 0])], arm='left') for i in (0, 1)]
+    send.return_value = comparison(dict(index=0, ok=True, code='OK'),
+                                   dict(index=1, ok=False, code=reason))
+    batch = rua.Batch('f', plans)
+    result = batch.compare()
+    assert not result['ok'] and not result.get('passed_indices')
+    assert result['code'] == reason or reason in result.get('message', '')
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    send.assert_called_once()
+
+
+def test_an_impossible_offline_stage_is_not_service_contention(sdk):
+    rua, send = sdk
+    plans = [rua.plan([rua.move_pose([i, 20, 100], [0, 0, 0])], arm='left') for i in (0, 1)]
+    blocked = dict(index=1, ok=False, code='BUSY', failed_index=0, failed_stage='move_pose')
+    for phase in ('preflight', 'execution'):
+        send.return_value = comparison(dict(index=0, ok=True, code='OK'), dict(blocked, failure_phase=phase))
+        report = rua.compare('f', plans)
+        if phase == 'preflight':
+            assert report['ok'] and report['passed_indices'] == [0]
+        else:
+            assert not report['ok'] and report['executed'] is None and not report.get('passed_indices')
+    assert send.call_count == 2
+
+
+def test_payload_downgrade_removes_only_that_index_even_in_full_and_archived_reports(sdk):
+    rua, send = sdk
+    plans = [rua.segment([dict(type='gripper', action='close')], arm='right'),
+             rua.plan([rua.move_pose([12, 0, 100], [0, 0, 0])], arm='left')]
+    def reply(*args, **kwargs):
+        return dict(comparison(*(dict(index=i, ok=True, code='OK') for i in (0, 1))), passed_indices=[0, 1])
+    send.side_effect = reply
+    full = rua.call('compare-programs', '--frame-id', 'f', '--programs', plans)
+    assert full['ok'] and full['passed_indices'] == [1]
+    assert full['evaluations'][0]['code'] == 'UNCONFIRMED'
+    uid = rua.new_id()
+    batch = rua.Batch('f', plans)
+    assert batch.compare(receipt_id=uid)['passed_indices'] == [1]
+    assert rua.recover_comparison(uid, 'f', plans)['result']['passed_indices'] == [1]
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)
+    assert send.call_count == 2
+
+
 def test_selection_requires_explicit_authority_and_timeout_consumes_batch(sdk):
     rua, send = sdk
     plan = rua.plan([rua.move_pose([21, 22, 23], [13, 14, 15], arm='right')])

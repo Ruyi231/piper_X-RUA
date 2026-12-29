@@ -101,6 +101,86 @@ def check_home_evidence(request, result):
             return
 
 
+def _comparison_motion(result):
+    """No-action evidence must survive summarization, even on a mixed reply."""
+    unknown = False
+    rows = result.get('evaluations')
+    items = rows if isinstance(rows, list) else []
+    for row in [result, *items]:
+        if not isinstance(row, dict):
+            continue
+        steps = row.get('steps', [] if row is not result else None)
+        executed = row.get('executed', False)
+        if executed is True or (isinstance(steps, list) and any(
+                isinstance(s, dict) and s.get('arm') in ('left', 'right') and
+                isinstance(s.get('stage'), str) and s['stage'] for s in steps)):
+            return True
+        if (executed is not False or steps != [] or row.get('failure_phase') == 'execution' or
+                any(row.get(k) is not None for k in ('arm_finish', 'grip_state', 'verification', 'inspection'))):
+            unknown = True
+    return None if unknown else False
+
+
+def _conflicts_with_pass(row):
+    return any(row.get(key) is not None for key in (
+        'collision', 'obstruction', 'failed_index', 'failed_waypoint_idx', 'failed_stage',
+        'failed_arm', 'failure_phase',
+    ))
+
+
+def comparison_issue(result, count):
+    """Validate raw evidence before a compact receipt drops any fields."""
+    if _comparison_motion(result) is not False:
+        return '比较回执含实动记录或缺少未执行证据'
+    if (result.get('ok') is not True or result.get('code') != 'OK' or
+            result.get('preflight') != 'geometry' or result.get('diagnostic_only', False) is not False or
+            result.get('contacts', []) != [] or _conflicts_with_pass(result)):
+        return '不是本次几何预检的有效回执'
+    rows = result.get('evaluations')
+    if not isinstance(rows, list) or len(rows) != count:
+        return '候选数量不匹配'
+    passed = []
+    for i, row in enumerate(rows):
+        if (not isinstance(row, dict) or type(row.get('index')) is not int or row['index'] != i or
+                type(row.get('ok')) is not bool or not isinstance(row.get('code'), str) or
+                not row['code'] or row['ok'] != (row['code'] == 'OK') or
+                row.get('preflight', 'geometry') != 'geometry' or row.get('contacts', []) != [] or
+                row.get('diagnostic_only', False) is not False or (row['ok'] and _conflicts_with_pass(row))):
+            return f'候选 #{i} 的索引、状态或几何证据不一致'
+        # A particular proposed stage can be incompatible with a held
+        # load. Only that local BUSY is distinct from service contention.
+        stage_rejection = (row.get('failure_phase') == 'preflight' and
+                           type(row.get('failed_index')) is int and row['failed_index'] >= 0)
+        if (row['code'] in ('ESTOP_ACTIVE', 'STALE_FRAME', 'SENSOR_ERROR') or
+                (row['code'] == 'BUSY' and not stage_rejection) or
+                row.get('failure_phase') not in (None, 'preflight')):
+            return f"候选 #{i} 报告 {row['code']}，本批已失效"
+        if row['ok']:
+            passed.append(i)
+    stated = result.get('passed_indices', passed)
+    if stated != passed or any(type(i) is not int for i in stated):
+        return '通过索引与逐案结果不一致'
+    return None
+
+
+def checked_comparison(request, result):
+    if result.get('ok') is False and result.get('code') != 'OK':
+        # Preserve BUSY, ESTOP_ACTIVE etc. even if a stale candidate leaked into
+        # the failure. Never expose a pass, or parse mixed steps as a live action.
+        failure = dict(result, executed=_comparison_motion(result))
+        for key in ('evaluations', 'passed_indices', 'inspection', 'verification'):
+            failure.pop(key, None)
+        if failure.get('steps') != []:
+            failure.pop('steps', None)
+        return failure
+    issue = comparison_issue(result, len(request['programs']))
+    if not issue:
+        return result
+    return dict(ok=False, code='UNCONFIRMED', executed=_comparison_motion(result),
+                failed_stage='verify_comparison', failure_phase='response',
+                message=issue+'；禁止提交或重发')
+
+
 def check_tracking_evidence(request, result):
     """A passing flag alone is not the requested measured surface."""
     if result.get('ok') is not True:
@@ -108,14 +188,8 @@ def check_tracking_evidence(request, result):
     plans = request.get('programs', [request])
     if not any(a.get('require_tracked_payload') for plan in plans for a in plan['actions']):
         return
-    if 'programs' in request:
-        rows = result.get('evaluations')
-        if (not isinstance(rows, list) or len(rows) != len(plans) or
-                any(not isinstance(row, dict) or row.get('index') != i for i, row in enumerate(rows))):
-            result.update(ok=False, code='UNCONFIRMED', message='候选回执不完整，禁止提交')
-            result.pop('evaluations', None)
-            return
-        pairs = zip(plans, rows)
+    if 'programs' in request:  # already validated before summarizing or recovering
+        pairs = zip(plans, result['evaluations'])
     else:
         pairs = [(request, result)]
     for plan, row in pairs:
@@ -128,6 +202,8 @@ def check_tracking_evidence(request, result):
                 any(type(v) is not int or v < 3 for v in cells)):
             row.update(ok=False, code='UNCONFIRMED', failed_stage='verify_payload',
                        message='缺少要求的负载表面证据，禁止重发')
+    if 'programs' in request and 'passed_indices' in result:
+        result['passed_indices'] = [r['index'] for r in result['evaluations'] if r.get('ok') is True]
 
 
 def _load_evidence(row):
@@ -162,7 +238,9 @@ def summarize(command, result):
     elif last:
         executed = True
     elif offline:
-        executed = False
+        executed = result.get('executed', None if command == 'compare-programs' and steps is None else False)
+        if type(executed) is not bool:
+            executed = None
     elif result.get('status') == 422 or (steps == [] and not ok and code not in ('ESTOP_ACTIVE', 'UNKNOWN', 'UNCONFIRMED')
                                         and not result.get('verification')):
         executed = False
@@ -172,8 +250,9 @@ def summarize(command, result):
         brief['preflight'] = result['preflight']
     if result.get('selected_arm'):
         brief['arm'] = result['selected_arm']
-    if 'step_ms' in result:
-        brief['duration_s'] = round(result['step_ms'] / 1000, 3)
+    elapsed = result.get('step_ms')
+    if type(elapsed) in (int, float) and 0 <= elapsed < math.inf:
+        brief['duration_s'] = round(elapsed / 1000, 3)
     if last:
         brief.update(last_stage=last['stage'], last_arm=last['arm'])
     for step in steps or []:
@@ -232,15 +311,10 @@ def receipt(command, result):
 def recover_comparison(uid, request):
     """Never search by timestamp or return an archived pass as a live decision."""
     result = _load(uid)
-    rows = result.get('evaluations')
-    if (result.pop('_comparison_request', None) != request or result.get('preflight') != 'geometry'
-            or result.get('ok') is not True or result.get('code') != 'OK'
-            or result.get('steps') != [] or result.get('executed', False) is not False
-            or not isinstance(rows, list) or len(rows) != len(request['programs'])
-            or any(not isinstance(row, dict) or row.get('index') != i or type(row.get('ok')) is not bool
-                   or not isinstance(row.get('code'), str)
-                   for i, row in enumerate(rows))):
+    if (result.pop('_comparison_request', None) != request or
+            comparison_issue(result, len(request['programs']))):
         raise ValueError('incomplete or mismatched offline comparison; do not retry')
+    check_tracking_evidence(request, result)
     # Nested like diagnostics, not the shape consumed by the execution guard.
     return dict(ok=True, diagnostics_id=uid, diagnostic_only=True,
                 result=summarize('compare-programs', result))

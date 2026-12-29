@@ -169,6 +169,8 @@ def request(argv=None):
             result = send(method, route, body, timeout=8 if cmd == 'look' else 150)
             if cmd in ('compare-programs', 'preview', 'execute-program'):
                 import receipts
+                if cmd == 'compare-programs':
+                    result = receipts.checked_comparison(args, result)
                 receipts.check_tracking_evidence(args, result)
             return result
         except (ValueError, OSError, HTTPException) as exc:
