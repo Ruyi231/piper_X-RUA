@@ -31,6 +31,14 @@
 - Agent 从 RGB-D 选择表面、入射姿态和行程。`sim/contact_motion.py` 用各指垫扫掠盒核对同帧表面；`sim/legacy_contact.py` 仅适配旧推按。`shared/guarded_contact.py` 的 `TouchGate` 只收法向力和采样时间；驱动声明 `contact_capabilities`，在仿真端隔离首触位置和同一接触体联锁。接触权限按工位能力、动作和指垫收窄，不可放宽普通动作或指杆、手掌的碰撞策略。真实设备仍需可校准的触觉、力限、权限及独立保护。
 - 回归：`tests/test_task_finish.py`、`tests/test_stations.py`、`tests/test_task_state.py`、`tests/test_contact_tasks.py`、`tests/test_guarded_motion.py`（未登记布局）、`tests/test_agent_batch_live.py`（双方案选择与实动）。独占测量用 `python -m tests.benchmark_tasks --images .tmp/task-views`，跑同一隔离服务上的四个新任务，每个 9 个 2 秒窗口；推按负载测试使用固定测试夹具，图像选点按键由独立 CLI 测试验证。
 
+## 环境、证据与录制边界
+
+- 房间材质与远景在 `sim/interiors.py`，仅作视觉背景。新工位在 `shared/objects.py`、`sim/furnishings.py` 配置工作件和实体家具；`sim/objectives.py` 根据支撑、方向与静置更新面板，不向 Agent 供位姿或选动作。加入场景不应要求改动 Skill。基于具体布局的动作和测评答案只放 `tests/`。
+- `analyze-region` 以已观测表面为输入；可选几何建议由 `sim/surface_grasps.py` 产生。指垫证据按独立空间格计数，重复射线不能当作多点支持。`payload.mode=static` 不是已验证的负载净空；`reason` 和 `pad_cells` 指出缺口。不要为了让预检通过而移除未归属点、用真值补齐或自动套用改案。
+- `backend/recordings.py` 订阅现有 JPEG 和实测反馈，`backend/replay_data.py` 只处理已发生的观测、测量、预检、提交和回执。`sim/control_trace.py` 只从已编译控制量抽样做 FK，不产生运动许可。回放只发 GET，未成功封口或缺测时不要将缺失项显示成成功。录像文件按服务日志所在盘存放，独立于 Episode 生命周期。
+- `sim/stream_scene.py` 仅在专用渲染模型上剔除不可见几何，保留可能投进画面的阴影；不得修改实时模型的显示组、观察标定或深度掩码。改动后验 `tests/test_stream_scene.py`。独占测 `python -m tests.benchmark_worksites`，区分每路每 2 秒的接收速率、录像丢弃数和任务稳定评分。测试夹具检验可执行性，不表示多模态模型独立解题成功率。
+- `tests/test_rua_boundary.py` 防止控制路径读取任务目录和遗留策略；`tests/test_unseen_rua.py` 用匿名、旋转、局部缺失的几何测感知；`tests/test_kitchen_skill.py` 走隔离 HTTP/CLI 看图选点。浏览器门禁使用 `python -m tests.check_panel` 与 `python -m tests.check_replay`，不连接用户实例。
+
 ## 会话约定
 
 开始开发或项目查阅前读取根目录的 `PROGRESS.md`（如存在）；完成实质里程碑后更新现有进度文件；只读任务仅查阅。每个阶段结束时由主代理核对验证结果，保持进度文件不超过 150 行。

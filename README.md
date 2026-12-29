@@ -28,6 +28,19 @@ cd D:\agent_space\skydive-piperx-sim
 - 两个浮层随当前选中臂的末端位置透视投影。切换左右臂时箭头角度可能改变，世界轴定义不变。腕部相机保持原始挂载和 64° 视场。
 - `python -m sim.export_views` 从初始物理快照导出四张原始 JPEG 和拼图。外部带贴图刚体及下载说明见 [assets/objects](assets/objects/README.md)。
 
+## 录制与回放
+
+1. 在面板点 **录制**，确认计时开始再给 Agent 下达指令。无需让 Agent 在每步加录像命令。预拍或第一次观测也需要在起录之后，未录到的图像不能追补。
+2. 任务结束或失败后点 **停止**，再点 **任务回放**。回放会打开独立只读页，原面板仍可急停。关掉页签不等于停录；停止录像、暂停回放也不等于停止机械臂。
+3. 从事件列表选观测、候选比较或执行。点观测原图核对像素与选区；旋转、缩放或聚焦点云。区分**提交航点、预检通过部分的 FK 采样、双臂实测 TCP**，按编号显隐候选。只提交过的方案才标「已提交」，不意味着实动成功。红叉需有实际碰撞坐标。
+4. 点击阶段跳到对应实测片段；在**机械臂反馈 → 曲线**中选夹爪开度、XYZ、RPY 或两侧指垫力，拖动曲线同步定位录像。缺测不补零；大于 250 ms 的采样空档、欧拉角跨界不连线。
+
+![同一时钟下的四路视频、点云、轨迹与实测指力](docs/cameras/rua_replay.jpg)
+
+- 点各路 **AVI** 或点云 **PLY** 下载。默认目录 `logs/recordings/<id>/`，保留整个目录才能交互回放。单个 AVI 用平均帧率，精确时间以回放页和 `manifest.json` 为准。使用默认启动器时，访问 `http://127.0.0.1:8000/replay.html`。
+- 记录的是**服务收到的请求和传感器信号**，不含模型思维链、未提交的备选路线、仿真物体真值或可再次执行的帧令牌。点云在已有测深时采样，不是每个视频帧都有新点云。间隔只表示未收到请求，不能据此判断模型在思考还是等待工具。
+- 默认关闭，单次最多约 15 分钟、768 MiB 媒体或 2048 个请求，磁盘预留 1 GiB。写入跟不上时显示丢弃数；正常关服会封口。不自动清理旧记录，不纳入 Git。分享前检查画面与请求参数。参见 [API 契约](contracts/api_contract.md)。
+
 ## Robot-Use Agent（RUA）
 
 ### 低延迟操作入口
@@ -74,9 +87,9 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 由 Agent 根据授权和图像决定是否使用空臂、如何进场和撤离。避让不等于[同物交接](skills/piperx-rua/references/bimanual.md)。底层只报告实测或预检证据，不指定阻挡臂该做什么，也不枚举替代路径。看[预检规程](skills/piperx-rua/references/compare.md)，按需明确提交当前段；同批可复用已验证前缀，实动前仍完整预检本段。
 
-**夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。交出臂可从上段持物，不需要重复抓取。另段交出时用 `open` 加 `release_to` 指定接收臂，松开前核实同物双指夹持，不能凭夹爪开度推断。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。旧 `sequence` 仍需显式 `assert_grasp`。
+**夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。交出臂可从上段持物，不需要重复抓取。另段交出时用 `open` 加 `release_to` 指定接收臂，松开前核实同物双指夹持，不能凭夹爪开度推断。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。
 
-**默认预检不是物理预演**。`check`、轨迹与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取、交接或触碰。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 HTTP `POST /api/compare_programs` 的 `preflight=physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
+**默认预检不是物理预演**。`check`、轨迹与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`payload.mode=tracked` 表示能按观测点检查负载，不证明背面无遮挡。`static` 表示无法分离，保留原障碍；请结合 `reason` 和两侧 `pad_cells` 判断还缺什么观测，不能因此断言负载可穿过窄口。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取、交接或触碰。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 HTTP `POST /api/compare_programs` 的 `preflight=physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
 
 `rua.Batch(frame_id, programs)` 保存原始方案的副本。`batch.compare()` 不运动，顶层 `ok` 仅表示比较完成。确认本轮授权、帧、回执和候选索引后，才调用 `batch.submit(index, authorized=True)`；即使超时也不能重提。只看单条轨迹用 `check-program`（`preview` 别名）。[隔离 HTTP 测试](tests/test_agent_batch_live.py) 演示按照片测量盒沿、对比两种姿态、选中第二个倾斜方案并整案提交。
 
@@ -118,20 +131,28 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 ## 任务场景
 
-点击**顶部场景名称**可直接选择全部八种任务。右侧「切换任务场景」保留原四场景快捷循环。切换会复位，清除上次的物理状态和进度；不要用切场景作为机械臂回位。`GET /api/scenes` 或 RUA `scenes` 只查目录；`POST /api/reset` 接受场景 ID。首次加载在本地编译 MJCF。
+点击**顶部场景名称**可按环境选择全部 14 个任务。右侧「切换任务场景」保留原四场景快捷循环。切换会复位，清除上次的物理状态和进度；不要用切场景作为机械臂回位。`GET /api/scenes` 或 RUA `scenes` 只查目录；`POST /api/reset` 接受场景 ID。首次加载在本地编译 MJCF。
 
 |徽章|scene|任务|
 |---|---|---|
-|单臂抓放|`single_pick_place`|左臂抓橙色积木入盒|
-|双臂交接|`bimanual_handover`|通过中央桌面中转积木|
+|单臂抓放|`single_pick_place`|单臂将橙色积木放入收纳盒|
+|双臂交接|`bimanual_handover`|左臂将积木交给右臂，右臂放入收纳盒|
 |[家居分拣](docs/cameras/gso_semantic_sorting.jpg)|`gso_semantic_sorting`|从黄色可可粉罐、蓝绿马克杯、橙色机器人中选一件放到右盒|
-|[实物交接](docs/cameras/gso_bimanual_handover.jpg)|`gso_bimanual_handover`|左臂夹起巧克力礼盒，中央放下并退开，右臂接手入盒；抓持高度 30 mm|
+|[实物交接](docs/cameras/gso_bimanual_handover.jpg)|`gso_bimanual_handover`|两臂协作转移巧克力礼盒，验收入盒与交接需分别核对|
 |桌面换位分拣|`gso_relayout`|青色小碗和巧克力礼盒在中央偏右，选一件放入左侧木盒|
 |推盘入圈|`push_target`|沿桌面推动自由圆盘，整盘进入绿圈后停稳 180 ms；抬起后放进去不计分|
 |滑轨拨动|`rail_slider`|沿导轨推动黄色滑块，在绿色端点 4 mm 内停稳 180 ms|
 |顺序按键|`button_sequence`|蓝键按下、弹回，再按橙键、弹回；错序或重叠须先全部松开|
+|厨房 · 早餐摆盘|`kitchen_breakfast`|将两件物品分放到不同承托面；中间有可碰撞调味架|
+|厨房 · 茶罐合盖|`kitchen_canister`|罐体移至隔热垫，盖子对中并稳定落在罐体上|
+|餐边柜 · 抽屉归置|`pantry_drawer`|实际拉开滑轨、装入、带物关严；空抽屉往返不通过|
+|餐边柜 · 分层补货|`pantry_shelf`|高层与狭口下层分别装载；悬檐有真实碰撞|
+|工坊 · 搭建桥架|`workshop_bridge`|两柱分别立稳，横梁转向并同时受到两柱支撑|
+|工坊 · 定向嵌装|`workshop_keying`|两个零件按不同方向嵌入，检查触底和长轴对齐|
 
-[查看新增场景的仿真主相机截图](docs/cameras/task_stations.jpg) · [推按操作说明](skills/piperx-rua/references/contact.md)
+![六个工位的实测画面](docs/cameras/worksites.jpg)
+
+[查看基础机构任务的主相机截图](docs/cameras/task_stations.jpg) · [推按操作说明](skills/piperx-rua/references/contact.md)
 
 - **操作**：抓放和接触都由 Agent 编排。空爪接触先测表面，用 `move_pose` 指定入射姿态，`move_guarded` 指定行程终点、撤离距离和力限；按段同帧预检，每段执行一次。不用抓取分割或 `close`。旧推按原语仅在原始 HTTP 兼容，技能客户端会在本地拒绝。场景布置只用于建模与验收，不是给技能的目标坐标表。旧名称入口保留兼容；不适合未知物体。
 - **收尾**：CLI/SDK 默认将完整抓放、交接、空爪接触（含 `move_guarded`）的回程纳入当段预检。只有用户明确指定留位或有连续操作时才用 `finish=hold`，完整任务还需 `hold_reason=user_requested|continuation`。`home` 返回参与臂的标称 TCP 位姿，不复位物体或重置开度。`--finish standby` 在工作区外侧选待机位；`retreat` 只竖直上退 90 mm；`hold` 保留末位。纯移动、持物等待、显式收尾和原始 HTTP 动作列表不隐式追加回位。所有返回路径先预检，失败、急停或未确认释放时不强行回位。
@@ -174,20 +195,26 @@ $cli = '.\skills\piperx-rua\cli.py'
 python -m pytest -q -s
 node --check frontend/panel.js
 python -m frontend.check_ui   # Mock：按钮、遥测、急停、窗口布局
-python -m tests.check_panel   # MuJoCo：全屏与半屏，仅点击可见控件
+python -m tests.check_panel   # MuJoCo：面板实测、急停和点击控制
+python -m tests.check_replay --images .tmp/replay  # 独立录制与只读回放检查
 python -m tests.benchmark     # 4 路各 5 个 2 秒窗口，期间 20 次动作
 python -m tests.benchmark --continuous  # 10 秒连续动作，上一条完成后再发下一条
 python -m tests.benchmark --large       # 四路并发下 80/40 mm 大步往返
-python -m tests.benchmark_tasks  # 新增四个场景，隔离服务、四路流、真实接触任务与回位
+python -m tests.benchmark_tasks  # 基础机构与换位任务
+python -m tests.benchmark_worksites --images .tmp/worksites --report .tmp/worksite-report.json
+# 全程四路 HTTP + 录像 + 真实接触验收。独占运行；报告路径须尚不存在。
+# 用 --keep .tmp/recordings 保留封口录像；--scenes 后可列出需单独复测的工位。
 python -m tests.benchmark --large --scene gso_semantic_sorting
 python -m tests.benchmark --large --scene gso_bimanual_handover
-python -m tests.benchmark --tidy --scene gso_semantic_sorting  # 黄罐一次请求，四路推流
-python -m tests.benchmark --skill  # 四路流 + 一次请求自动抓放回位
-python -m tests.benchmark --skill --scene gso_semantic_sorting  # 右臂抓杯把入盒
+python -m tests.benchmark --tidy --scene gso_semantic_sorting  # 旧 HTTP 兼容测试：黄罐一次请求，四路推流
+python -m tests.benchmark --skill  # 旧 HTTP 兼容测试：一次请求自动抓放回位
+python -m tests.benchmark --skill --scene gso_semantic_sorting  # 旧 HTTP 兼容测试：右臂抓杯把入盒
 python -m tests.benchmark --rua --scene gso_semantic_sorting  # 并发四路 + 弧线、拍照和测深
 ```
 
 基准要求每路每窗口积木 ≥12 Hz、GSO ≥10 Hz、空载基准最大 HTTP 单步往返 <250 ms、服务峰值工作集 <2 GB。动作耗时包含实际行程；长距离负载搬运或倾斜夹持会限速，耗时可能超过 250 ms。文件审计覆盖测试服务 Python 的写入打开事件，不代表系统级或驱动级文件跟踪。性能测试应独占运行。
+
+六个扩展工位验收使用 [测试专用的分段方案](tests/worksite_trials.py)，不由服务或 Skill 生成。隔离服务上 Intel UHD 的一次独占实测：同时推四路、录制与执行 14 段，105 个完整 2 秒窗口中单路最低 11 Hz，均值 13.07–14.10 Hz；六段录像 10,843 帧，录制队列未丢弃，服务峰值 472.9 MiB。12 次拾取有 6 次仅保留静态障碍，并非每次都能确认负载表面；覆盖的是物理可执行性，不是开放世界 Agent 成功率。并行跑重任务可能低于 10 Hz，未在 MX350 上复测。
 
 - [任务书](spec.md) · [接口与单位](contracts/api_contract.md) · [进度与验收证据](PROGRESS.md)
 - [官方资产版本、许可与校验值](assets/piper_x/PROVENANCE.json)。仓库已含离线可用的 MJCF；仅在需要重建时执行 `python -m sim.scene_builder`，会重写衍生模型文件。
