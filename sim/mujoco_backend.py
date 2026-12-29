@@ -770,16 +770,28 @@ class MuJoCoBimanualBackend(RobotBackend):
     def planning_views(self):
         return self._depth_views(self.data)
 
-    def _depth_views(self, current):
+    def _depth_views(self, current, *, holder=True):
         gl = self._graphics(current).gl
         views = [perception.capture(gl, current, camera, depth=True)
                  for camera in ('head_overview', 'table_side')]
         # Both arms are present in the kinematic model, not static obstacles.
         # Leave the per-pickup-arm masks below separate for optical grasp tests.
-        for (depth, params), camera in zip(views, ('head_overview', 'table_side')):
-            opt = self._arm_options.get('both')
-            if opt is not None:
+        opt = self._arm_options.get('both')
+        if opt is not None:
+            for (_, params), camera in zip(views, ('head_overview', 'table_side')):
                 params['robot_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+        # Passive, simultaneous verification of a previous grasp. No scan,
+        # motion, exposure token or frozen sensor data from the pickup.
+        # No unique holder while both grips are active: neither wrist may
+        # take precedence. Keep the independent fixed pair and interlocks.
+        with self._lock:
+            carried = self._carry
+        payload = carried.payload if holder and carried and len(carried.holds) == 1 else None
+        if payload is not None and opt is not None:
+            camera = payload.arm+'_wrist'
+            depth, params = perception.capture(gl, current, camera, depth=True)
+            params['robot_depth_m'], _ = perception.capture(gl, current, camera, depth=True, scene_option=opt)
+            views[0][1]['holder_view'] = payload.arm, (depth, params)
         return views
 
     def verification_views(self, frame_id=None, reference=None):
@@ -808,7 +820,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         if frame_id is not None and (not frame or frame[0] != frame_id or frame[2] is None):
             return None
         current = self.data
-        views = self._depth_views(current)
+        views = self._depth_views(current, holder=program)
         gl = self._graphics(current).gl
         if frame_id is None:
             views.append(perception.capture(gl, current, 'head_overview'))

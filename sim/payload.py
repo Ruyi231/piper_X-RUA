@@ -285,6 +285,10 @@ class Payload:
     eyes: np.ndarray | None = None  # fixed RGB-D optical centres at pickup, TCP-local metres
     before: tuple = ()  # conservative pickup range tiles, fixed in WORLD, not a route mask
 
+    @property
+    def registration_radius(self):
+        return self.radius+.024
+
     def refreshed(self, data, xyz):
         original = self.points_at(data)[:self.anchor or self.tree.n]
         return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original), self.eyes, self.before)
@@ -377,8 +381,7 @@ class Payload:
         Unmatched pixels stay in the static collision tree.
         """
         origin, axes = tcp_frame(data, self.arm)
-        radius = self.radius+.024
-        ids = _nearby(world, origin, radius)
+        ids = _nearby(world, origin, self.registration_radius)
         if len(ids) < 25:
             return None
         local = (world.points[ids]-origin) @ axes

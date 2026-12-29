@@ -140,14 +140,44 @@ class ObservedWorld:
         scene._index(np.delete(self.points, ids, axis=0))
         return scene
 
-    def resume(self, data, payload):
+    def _include_holder(self, data, payload, view):
+        """Only the local, masked depth of the measured holding wrist.
+
+        Never translate a mismatched frame to the current TCP. Every valid
+        return in the registration neighbourhood goes through the same
+        assignment as fixed camera returns; unmatched samples stay static.
+        """
+        arm, (depth, camera) = view
+        mask = camera.get('robot_depth_m')
+        t = np.asarray(camera.get('T_world_cam'))
+        k = np.asarray(camera.get('K'))
+        measured = data.cam(payload.arm+'_wrist')
+        basis = measured.xmat.reshape(3, 3)*[1., -1., -1.]
+        if (arm != payload.arm or mask is None or mask.shape != depth.shape or
+                k.shape != (3, 3) or not np.isfinite(k).all() or min(abs(k[0, 0]), abs(k[1, 1])) < 1 or
+                t.shape != (4, 4) or not np.isfinite(t).all() or
+                np.linalg.norm(t[:3, 3]-measured.xpos) > .002 or
+                np.linalg.norm(t[:3, :3]-basis) > .02):
+            raise perception.VisionError('持物腕部相机与实测姿态不一致', 'SENSOR_ERROR')
+        cloud, _ = perception.masked_cloud(depth, dict(camera, arm_depth_m=mask))
+        valid = np.isfinite(depth) & (depth > 0) & (cloud[..., 2] > 1.) & (cloud[..., 2] < 550.)
+        xyz = cloud[valid]*.001
+        origin, _ = tcp_frame(data, arm)
+        near = np.linalg.norm(xyz-origin, axis=1) <= payload.registration_radius
+        if near.any():
+            self._views = (*self._views, (depth, camera))
+            self._index(np.vstack((self.points, xyz[near])))
+
+    def resume(self, data, payload, *, holder_view=None):
         scene = copy(self)
-        scene.support = Support.detect(self, data, payload.arm)
+        if holder_view is not None:
+            scene._include_holder(data, payload, holder_view)
+        scene.support = Support.detect(scene, data, payload.arm)
         ids = payload.match(scene, data)
         if ids is None:
-            return self
-        scene.payload = payload.refreshed(data, self.points[ids])
-        scene._index(np.delete(self.points, ids, axis=0))
+            return scene if holder_view is not None else self
+        scene.payload = payload.refreshed(data, scene.points[ids])
+        scene._index(np.delete(scene.points, ids, axis=0))
         return scene
 
     def release(self, data, arm, holds):
@@ -292,7 +322,7 @@ class Kinematics:
         # itself. A failed match must not cause a new segmentation at the TCP.
         self.anchor = carry.payload if carry else None
         if self.anchor:
-            self.world = self.world.resume(self.initial, self.anchor)
+            self.world = self.world.resume(self.initial, self.anchor, holder_view=views[0][1].get('holder_view'))
         elif len(self.loaded) == 1:
             arm, = self.loaded
             self.world = self.world.pickup(self.initial, arm, jaws[arm].opening_mm)

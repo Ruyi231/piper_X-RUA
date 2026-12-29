@@ -85,6 +85,7 @@ def test_multiframe_transfer_does_not_require_a_new_pickup_or_a_future_route():
         received = segment(robot, fresh, actions[7:11])
         assert received.ok and received.grip_state['same_load'] and received.steps[-1]['same_load'], received
         assert json.loads(received.model_dump_json())['grip_state']['same_load'] is True
+        assert 'holder_view' not in robot.planning_views()[0][1]  # no single holder
         both = photo(robot)
         assert json.loads(json.dumps(both))['grip_state']['same_load'] is True
         blocked = segment(robot, both, actions[12:13])
