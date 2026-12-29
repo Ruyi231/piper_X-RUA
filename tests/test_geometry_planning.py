@@ -11,7 +11,7 @@ from sim import motion_program, perception
 from sim.kinematics import Kinematics, ObservedWorld
 from tests.rua_trials import OfflineRobot
 from tests.test_serial_program import grip, line
-from tests.test_retreat_planner import blocked_exit
+from tests.test_retreat_planner import blocked_exit, revised_exit
 
 
 def test_geometry_has_no_access_to_rollouts_or_sim_snapshot(monkeypatch):
@@ -82,7 +82,7 @@ def test_observed_bin_blocks_mid_path_without_object_model():
 
 
 @pytest.mark.parametrize('explicit', [False, True])
-def test_geometry_handover_can_repair_without_forecasting_contacts(explicit):
+def test_compare_explicit_routes_without_forecasting_contacts(monkeypatch, explicit):
     robot = OfflineRobot()
     try:
         robot.reset('gso_semantic_sorting')
@@ -94,16 +94,19 @@ def test_geometry_handover_can_repair_without_forecasting_contacts(explicit):
         if explicit:
             for action in actions[12:14]:
                 action.update(type='move_pose', target_rpy_deg=[0, 0, 0])
-        req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions)], repair_retreat=True)
+        req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions), dict(actions=revised_exit(actions))])
+        before = req.model_dump_json()
+        monkeypatch.setattr(robot, '_submit', lambda *a, **kw: pytest.fail('comparison dispatched a command'))
         result = motion_program.run(robot, req, Event(), views, preview=True, refresh=lambda: views)
-        row, = result.evaluations
+        row, revised = result.evaluations
+        assert req.model_dump_json() == before and all('repair' not in r for r in result.evaluations)
         assert row['code'] == 'SELF_COLLISION' and row['failed_index'] == 13, row
         assert row['runtime_checks'] == ['grasp', 'transfer'] and row['contacts'] == []
-        assert row['repair']['ok'] and not row['repair']['contacts'] and not result.steps
-        assert row['repair']['reused_prefix_steps'] == 13
+        assert revised['ok'] and not revised['contacts'] and not result.steps
+        assert revised['runtime_checks'] == row['runtime_checks'] and revised['reused_prefix_steps'] == 13
         assert row['failed_stage'] == actions[13]['type'] and not row['ok']
         if explicit:
-            assert row['repair']['replacement']['waypoints'][-1]['rpy_deg'] == actions[13]['target_rpy_deg']
+            assert list(req.programs[1].actions[13].waypoints[-1].rpy_deg) == actions[13]['target_rpy_deg']
         assert robot._comparison_cache is None
     finally:
         robot.close()

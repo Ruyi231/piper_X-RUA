@@ -95,9 +95,6 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             program.obstruction = dict(part='payload', arm=donor or arm, holding=True,
                                        reason='unmatched' if robot.anchor else 'no_anchor')
             return None, i, unverified_payload()
-        if evidence and isinstance(action, Linear):
-            tcp, rot = pose(d, arm)
-            evidence.start_pose = (tcp*1000, rot, pose(d, other)[0]*1000)
         opening = expected = None
         start = d.qpos[joints].copy()
         pads = carrying or name == 'close'
@@ -427,7 +424,6 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None, trac
 
 def _compare(robot, req, cancel, views, refresh, result, trace=None):
     from .program_comparison import GeometryEvidence, program_key, similar_pickup
-    from .retreat_planner import search
     result.preflight = req.preflight
     physics = req.preflight == 'physics'
     if physics:
@@ -461,15 +457,13 @@ def _compare(robot, req, cancel, views, refresh, result, trace=None):
                     attributes['arm_depth_m'] = masks[arm]
                 local[i] = depth, attributes
 
-        def rehearse(candidate):
-            verdict = ProgramResult(preflight=req.preflight)
-            prefix = tuple((candidate.pickup_arm, part) for part in program_key(expand(candidate)))
-            evidence = diagnostic.evidence(prefix) if physics else GeometryEvidence(cache, prefix)
-            _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence,
-                     trace=trace if candidate is plan else None, candidate=index)
-            return verdict, evidence
-
-        verdict, evidence = rehearse(plan)
+        # Validate only the submitted path. Alternative poses, routes and arm
+        # ordering must arrive as explicit candidates from the caller.
+        verdict = ProgramResult(preflight=req.preflight)
+        prefix = tuple((plan.pickup_arm, part) for part in key)
+        evidence = diagnostic.evidence(prefix) if physics else GeometryEvidence(cache, prefix)
+        _compile(context, initial, plan, cancel, local, verdict, evidence=evidence,
+                 trace=trace, candidate=index)
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
         if not physics:
             row.update(evidence.metrics)
@@ -482,10 +476,6 @@ def _compare(robot, req, cancel, views, refresh, result, trace=None):
                 elif hasattr(action, 'surface_xyz_mm'):
                     checks.append('contact')
             row['runtime_checks'] = checks
-        if req.repair_retreat and not verdict.ok:
-            repair = search(plan, verdict, evidence, cancel, rehearse)
-            if repair is not None:
-                row['repair'] = repair
         if plan.pickup_arm:
             row['pickup_arm'] = plan.pickup_arm
             similar = similar_pickup(rows, verdict.grasp, plan.pickup_arm)

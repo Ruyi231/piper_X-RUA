@@ -169,9 +169,8 @@ def summarize(command, result):
     if evaluations is not None:
         brief['passed_indices'] = [row['index'] for row in evaluations if row['ok'] is True]
         if command == 'compare-programs':
-            brief['repaired_indices'] = [row['index'] for row in evaluations if row.get('repair', {}).get('ok')]
             fields = ('index', 'ok', 'code', 'message', 'duration_s', 'contacts', 'failed_index',
-                      'repair', 'replan', 'preflight', 'runtime_checks', 'joint_travel_rad', 'min_joint_margin_deg',
+                      'preflight', 'runtime_checks', 'joint_travel_rad', 'min_joint_margin_deg',
                       'failed_waypoint_idx', 'failed_stage', 'failed_arm', 'failure_phase',
                       'reused_prefix_steps', 'duplicate_of', 'similar_pickup_to', 'pickup_arm')
             brief['evaluations'] = [{key: row[key] for key in fields if row.get(key) is not None}
@@ -208,7 +207,7 @@ def recover_comparison(uid, request):
             or result.get('steps') != [] or result.get('executed', False) is not False
             or not isinstance(rows, list) or len(rows) != len(request['programs'])
             or any(not isinstance(row, dict) or row.get('index') != i or type(row.get('ok')) is not bool
-                   or not isinstance(row.get('code'), str) or not isinstance(row.get('repair', {}), dict)
+                   or not isinstance(row.get('code'), str)
                    for i, row in enumerate(rows))):
         raise ValueError('incomplete or mismatched offline comparison; do not retry')
     # Nested like diagnostics, not the shape consumed by the execution guard.

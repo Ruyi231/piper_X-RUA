@@ -358,7 +358,6 @@ class ProgramRequest(ProgramPlan):
 class CompareProgramsRequest(Model):
     preflight: Literal['geometry', 'physics'] = 'geometry'
     frame_id: FrameId
-    repair_retreat: StrictBool = False
     programs: list[ProgramPlan] = Field(min_length=1, max_length=4)
 
 

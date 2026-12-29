@@ -46,6 +46,16 @@ def test_removed_shortcuts_never_dispatch_from_cli_or_sdk(sdk, args):
     send.assert_not_called()
 
 
+def test_old_route_search_is_rejected_before_transport(sdk):
+    rua, send = sdk
+    plan = rua.plan([rua.move_pose([1, 2, 3], [0, 0, 0], arm='right')])
+    for op in ('compare-programs', 'recover-comparison'):
+        result = rua.call(op, '--receipt-id', rua.new_id(), '--frame-id', 'f', '--programs', [plan],
+                          '--repair-retreat')
+        assert not result['ok'] and '--repair-retreat' in result['error']
+    send.assert_not_called()
+
+
 def comparison(*rows):
     return dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=list(rows))
 
@@ -106,7 +116,7 @@ def test_no_motion_from_failed_partial_or_repaired_comparison(sdk, overrides):
     plan = rua.plan([rua.move_pose([10, 11, 12], [25, 35, 45], arm='right')])
     batch = rua.Batch('frame', [plan])
     send.return_value = dict(comparison(dict(index=0, ok=True, code='OK')), **overrides)
-    report = batch.compare(repair_retreat=True)
+    report = batch.compare()
     # Editing the public receipt cannot promote a rejected original.
     report.update(ok=True, passed_indices=[0], evaluations=[dict(index=0, ok=True, code='OK')])
     with pytest.raises(ValueError):

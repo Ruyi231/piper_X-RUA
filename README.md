@@ -72,7 +72,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 抓放、交接：复用本轮照片或 `look` → [一次 `analyze-region` 分析可见截面](skills/piperx-rua/references/perception.md)（按需 `measure`/`cloud`/`pixel2world`）→ Agent 选择手臂、对夹方向、预张开量与航点 → 按需批量 `evaluate-grasps`（[候选格式与可选近拍](skills/piperx-rua/references/grasp.md)）→ [`compare-programs` 同帧预检当前段（一案即可）](skills/piperx-rua/references/compare.md) → Agent 自选通过的原案，一次 `execute-program` → 新 `look` 验收。示例见 [动作字段](skills/piperx-rua/references/trajectory.md)，字段见 [API 契约](contracts/api_contract.md)。更新后重启服务，旧服务不识别新路由。
 
-双臂均获准时，由 Agent 根据通道决定是否让空臂配合，直接在当前段指定动作所属臂，避让不等于交接。仅在[同物交接](skills/piperx-rua/references/bimanual.md)中可选用 `rua.with_standby` 前置接收臂动作；CLI 和 SDK 在交接前跨臂碰撞时附带 `replan` 建议，不自动移动，也不改变后端判定。交接时如未限定撤离路径，`compare-programs --repair-retreat --brief` 可针对计划中接手、交出臂松爪后的撤离碰撞搜索局部绕行。原失败案不变，`repaired_indices` 只列当前段预检通过的替代方案；按 [预检规程](skills/piperx-rua/references/compare.md) 审核、替换后作为新方案重新比较。几何比较仅在同批复用已验证前缀，实动前仍从当前起点完整预检本段。
+由 Agent 根据授权和图像决定是否使用空臂、如何进场和撤离。避让不等于[同物交接](skills/piperx-rua/references/bimanual.md)。底层只报告实测或预检证据，不指定阻挡臂该做什么，也不枚举替代路径。看[预检规程](skills/piperx-rua/references/compare.md)，按需明确提交当前段；同批可复用已验证前缀，实动前仍完整预检本段。
 
 **夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。交出臂可从上段持物，不需要重复抓取。另段交出时用 `open` 加 `release_to` 指定接收臂，松开前核实同物双指夹持，不能凭夹爪开度推断。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。旧 `sequence` 仍需显式 `assert_grasp`。
 

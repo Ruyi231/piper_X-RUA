@@ -4,7 +4,6 @@ import json
 from uuid import uuid4
 
 import cli
-from handover import with_standby
 
 
 def call(*args):
@@ -67,24 +66,19 @@ def segment(actions, *, arm=None):
     return plan(actions, arm=arm, finish='hold', hold_reason='continuation')
 
 
-def _batch(command, frame_id, programs, repair_retreat, receipt_id):
-    if not isinstance(repair_retreat, bool):
-        raise TypeError('repair_retreat must be boolean')
-    options = ['--repair-retreat'] if repair_retreat else []
-    if command == 'compare-programs':
-        options.append('--brief')
+def _batch(command, frame_id, programs, receipt_id):
+    options = ['--brief'] if command == 'compare-programs' else []
     return call(command, '--receipt-id', receipt_id, '--frame-id', frame_id, '--programs', programs, *options)
 
 
-def compare(frame_id, programs, *, repair_retreat=False, receipt_id=None):
+def compare(frame_id, programs, *, receipt_id=None):
     """Check all candidates; ok means comparison completed, not that a plan passed."""
-    return _batch('compare-programs', frame_id, programs, repair_retreat,
-                  new_id() if receipt_id is None else receipt_id)
+    return _batch('compare-programs', frame_id, programs, new_id() if receipt_id is None else receipt_id)
 
 
-def recover_comparison(receipt_id, frame_id, programs, *, repair_retreat=False):
+def recover_comparison(receipt_id, frame_id, programs):
     """Local only. A diagnostic record never grants permission to move."""
-    return _batch('recover-comparison', frame_id, programs, repair_retreat, receipt_id)
+    return _batch('recover-comparison', frame_id, programs, receipt_id)
 
 
 def _program(command, frame_id, actions, *, arm=None, finish=None, hold_reason=None):
@@ -115,11 +109,11 @@ class Batch:
         self._programs = deepcopy(programs)
         self._passed = None
 
-    def compare(self, *, repair_retreat=False, receipt_id=None):
+    def compare(self, *, receipt_id=None):
         if self._passed is not None:
             raise RuntimeError('batch already compared')
         self._passed = set()
-        report = compare(self._frame_id, self._programs, repair_retreat=repair_retreat, receipt_id=receipt_id)
+        report = compare(self._frame_id, self._programs, receipt_id=receipt_id)
         rows = report.get('evaluations')
         if (report.get('ok') is True and report.get('code') == 'OK' and not report.get('diagnostic_only')
                 and report.get('preflight') == 'geometry' and report.get('executed') is False

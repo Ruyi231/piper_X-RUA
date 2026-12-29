@@ -6,7 +6,7 @@ from threading import Lock
 import mujoco as mj
 import numpy as np
 
-from shared.schemas import ProgramLine, ProgramResult
+from shared.schemas import ProgramResult
 from .motion_program import _execute, _prepare
 from .mujoco_backend import MuJoCoBimanualBackend
 from .safety import reject
@@ -72,8 +72,6 @@ class RolloutEvidence:
     cache: PrefixCache | None = None
     key: tuple = ()
     reused: int = 0
-    planned_receive: bool = False
-    start_pose: tuple | None = None
     duration_s: float = 0.
     contacts: list[dict] = field(default_factory=list)
 
@@ -129,11 +127,6 @@ def prepare_serial(robot, initial, arms, actions, cancel, result, views, *, evid
         # A payload in flight no longer occupies the photographed pixels. Only
         # an explicit receive can use the donor's physical contact as evidence.
         origin = sim.data
-        if evidence is not None and isinstance(action, ProgramLine):
-            from .ik_solver import pose
-            tcp, rot = pose(origin, arm)
-            other = 'right' if arm == 'left' else 'left'
-            evidence.start_pose = (tcp*1000, rot, pose(origin, other)[0]*1000)
         steps, _, error = _prepare(sim, origin, arm, [action], cancel, protect=True, views=views,
                                    program=result, predicted_holds=holds)
         if error:

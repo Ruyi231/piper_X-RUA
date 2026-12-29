@@ -53,14 +53,14 @@ def test_in_process_compare_preserves_batch_and_no_global_io(sdk, monkeypatch, c
     argv, stdin = sys.argv, sys.stdin
     rejected = dict(index=0, ok=False, code='SELF_COLLISION', message='航点 0：左右臂碰撞')
     send.return_value = dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=[rejected])
-    r = rua.compare('frame', plans(), repair_retreat=True)
+    r = rua.compare('frame', plans())
     assert r['ok'] and r['executed'] is False and not r['passed_indices']
     assert r['evaluations'] == [rejected] and sys.argv is argv and sys.stdin is stdin
     assert not capsys.readouterr().out
     send.assert_called_once()
     method, route, body = send.call_args.args
     assert (method, route) == ('POST', 'compare_programs')
-    assert json.loads(body) == dict(frame_id='frame', programs=plans(), repair_retreat=True)
+    assert json.loads(body) == dict(frame_id='frame', programs=plans())
 
 
 def test_sdk_sends_one_request_per_call_and_never_retries(sdk):
@@ -86,13 +86,13 @@ def test_preassigned_receipt_recovers_only_this_geometry_comparison(sdk):
     send.return_value = reply
     uid = rua.new_id()
     # Deliberately discard the entire response, including diagnostics_id.
-    rua.compare('f', plans(), repair_retreat=True, receipt_id=uid)
-    recovered = rua.recover_comparison(uid, 'f', plans(), repair_retreat=True)
+    rua.compare('f', plans(), receipt_id=uid)
+    recovered = rua.recover_comparison(uid, 'f', plans())
     assert recovered['diagnostic_only'] and 'passed_indices' not in recovered
     assert recovered['result']['executed'] is False and recovered['result']['evaluations'] == [row]
     assert rua.call('diagnostics', uid)['result'] == reply
-    for frame, programs, repair in [('other', plans(), True), ('f', plans()*2, True), ('f', plans(), False)]:
-        assert not rua.recover_comparison(uid, frame, programs, repair_retreat=repair)['ok']
+    for frame, programs in [('other', plans()), ('f', plans()*2), ('f', [dict(plans()[0], arm='right')])]:
+        assert not rua.recover_comparison(uid, frame, programs)['ok']
     assert not rua.compare('f', plans(), receipt_id=uid)['ok']  # no overwrite, no second send
     assert not rua.recover_comparison(rua.new_id(), 'f', plans())['ok']
     assert not rua.recover_comparison('../file', 'f', plans())['ok']
@@ -141,7 +141,7 @@ def transfer(arm):
 
 @pytest.mark.parametrize('donor,receiver', [('left', 'right'), ('right', 'left')])
 @pytest.mark.parametrize('explicit', [False, True])
-def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver, explicit):
+def test_report_collision_facts_without_assigning_arm_roles(sdk, donor, receiver, explicit):
     rua, send = sdk
     p = transfer(donor)
     if explicit:
@@ -149,17 +149,13 @@ def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver,
             if action['type'] == 'move_linear':
                 action.update(type='move_pose', target_rpy_deg=[2, -9, 14])
     line = p['actions'][3]
-    staged = rua.with_standby(p, line)
+    staged = rua.plan([line, *p['actions']], arm=donor)
     assert staged['actions'][0] == line and staged['actions'][1:] == p['actions']
-    assert not send.called
-    with pytest.raises(ValueError):
-        rua.with_standby(staged, line)
-    with pytest.raises(ValueError):
-        rua.with_standby(p, dict(line, arm=donor))
-    with pytest.raises(ValueError):
-        rua.with_standby(plans()[0], line)
-    with pytest.raises(ValueError):
-        rua.with_standby(p, p['actions'][4])
+    assert staged['actions'][0] is not line and not send.called
+    assert not hasattr(rua, 'with_standby')
+    with pytest.raises(TypeError):
+        rua.compare('f', [p], repair_retreat=True)
+    send.assert_not_called()
 
     def row(index, i, arm, *parts):
         return dict(index=index, ok=False, code='SELF_COLLISION', failure_phase='preflight',
@@ -172,18 +168,13 @@ def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver,
     batch = [p, p, p, staged]
     result = rua.compare('f', batch)
     assert json.loads(send.call_args.args[2])['programs'] == batch
-    assert not result['passed_indices'] and not result['repaired_indices']
-    a, b, c, d = result['evaluations']
-    assert a['replan'] == dict(phase='pickup', focus='plan_standby', contact='grippers',
-                               donor=donor, receiver=receiver, blocking_arm=receiver)
-    assert b['replan']['phase'] == 'donor_carry' and b['replan']['contact'] == 'arm_links'
-    assert c['replan']['focus'] == 'meeting_pose_and_entry' and c['replan']['blocking_arm'] == donor
-    assert 'replan' not in d
+    assert not result['passed_indices'] and 'repaired_indices' not in result
+    assert result['evaluations'] == rows
     assert rua.recover_comparison(result['diagnostics_id'], 'f', batch)['result']['evaluations'] == result['evaluations']
     send.assert_called_once()
 
 
-def test_segment_diagnostics_follow_explicit_transfer_not_second_close(sdk):
+def test_segment_diagnostics_do_not_infer_context_or_insert_actions(sdk):
     rua, send = sdk
     plan = transfer('right')
     plan['actions'] = plan['actions'][2:]
@@ -191,7 +182,6 @@ def test_segment_diagnostics_follow_explicit_transfer_not_second_close(sdk):
                failed_index=1, failed_arm='left', collision=dict(kind='tcp'))
     send.return_value = dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=[row])
     verdict, = rua.compare('f', [plan])['evaluations']
-    assert verdict['replan']['donor'] == 'right'
-    assert verdict['replan']['phase'] == 'receiver_entry'
+    assert verdict == row
     assert json.loads(send.call_args.args[2])['programs'] == [plan]
     send.assert_called_once()

@@ -95,8 +95,6 @@ def request(argv=None):
     for batch in (compare, recover):
         batch.add_argument('--receipt-id', required=batch is recover, help='fresh 32-hex id for --brief geometry')
         batch.add_argument('--frame-id', required=True)
-        batch.add_argument('--repair-retreat', action='store_true', default=None,
-                           help='offline only: propose a tested detour for a blocked post-handover exit')
         batch.add_argument('--programs', required=True, help='1-4 programs as JSON array or - for stdin')
     for name in ('execute-program', 'preview', 'compare-programs', 'analyze-region',
                  'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
@@ -158,11 +156,7 @@ def request(argv=None):
     def dispatch():
         try:
             # A cold GL context may need >4s for the first frame. One request only.
-            response = send(method, route, body, timeout=8 if cmd == 'look' else 150)
-            if cmd == 'compare-programs':
-                from handover import annotate
-                annotate(args['programs'], response)
-            return response
+            return send(method, route, body, timeout=8 if cmd == 'look' else 150)
         except (ValueError, OSError, HTTPException) as exc:
             if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
                 raise

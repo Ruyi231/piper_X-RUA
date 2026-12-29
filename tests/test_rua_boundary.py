@@ -50,9 +50,9 @@ def test_no_task_catalogue_or_test_routes_in_perception_planning_or_skill():
         labels.update(value[0] for value in layout.values())
     denied = {'shared.objects', 'shared.scenes', 'scene_builder', 'furnishings', 'objectives',
               'task_state', 'task_stations', 'skill_executor', 'legacy_targets', 'grasp_planner',
-              'local_grasps', 'manual_sequences', 'worksite_trials'}
+              'local_grasps', 'manual_sequences', 'worksite_trials', 'retreat_planner', 'handover'}
     forbidden_symbols = {'WORK_ITEMS', 'GSO_LAYOUTS', 'STATIONS', 'GOALS', 'SCENES',
-                         'task_success', 'task_progress', 'task_checks', 'object_mm'}
+                         'task_success', 'task_progress', 'task_checks', 'object_mm', 'repair_retreat', 'with_standby'}
     sources = [ROOT/'sim'/(module+'.py') for module in GENERIC]
     sources.extend(SKILL.glob('*.py'))
     sources.extend((ROOT/'backend').glob('record*.py'))
@@ -78,7 +78,8 @@ def test_no_task_catalogue_or_test_routes_in_perception_planning_or_skill():
 
 
 def test_no_test_fixtures_in_runtime():
-    assert not (ROOT/'sim'/'sequences.py').exists()
+    for removed in (ROOT/'sim'/'sequences.py', ROOT/'sim'/'retreat_planner.py', SKILL/'handover.py'):
+        assert not removed.exists()
     for folder in ('sim', 'shared', 'backend'):
         for file in (ROOT/folder).glob('*.py'):
             for node in ast.walk(ast.parse(file.read_text(encoding='utf8'))):

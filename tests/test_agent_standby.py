@@ -37,14 +37,16 @@ def test_agent_changes_standby_and_entry_before_dispatch(planning_frame):
         return json.loads(json.dumps([standby, dict(actions=actions)], default=lambda v: v.tolist()))
     standby, original = candidate(35)
     wrong_entry = candidate(45)[1]
-    programs = [original, rua.with_standby(wrong_entry, standby), rua.with_standby(original, standby)]
-    result = rua.compare(frame, programs, repair_retreat=True)
+    programs = [original, rua.plan([standby, *wrong_entry['actions']]), rua.plan([standby, *original['actions']])]
+    result = rua.compare(frame, programs)
     assert result['ok'] and result['executed'] is False and result['passed_indices'] == [2], result
     blocked, entry, passed = result['evaluations']
-    assert blocked['replan']['focus'] == 'plan_standby' and blocked['replan']['receiver'] == 'right'
-    assert entry['replan']['focus'] == 'meeting_pose_and_entry'
+    assert blocked['failed_arm'] == 'left' and entry['failed_arm'] == 'right'
+    for failure in (blocked, entry):
+        assert failure['code'] == 'SELF_COLLISION' and 'replan' not in failure
+        assert {part.split('_')[0] for part in failure['collision']['parts']} == {'left', 'right'}
     assert passed['runtime_checks'] == ['grasp', 'transfer'] and not passed['contacts']
-    recovered = rua.recover_comparison(result['diagnostics_id'], frame, programs, repair_retreat=True)
+    recovered = rua.recover_comparison(result['diagnostics_id'], frame, programs)
     assert recovered['diagnostic_only'] and recovered['result']['evaluations'] == result['evaluations']
 
 
@@ -66,7 +68,7 @@ def test_single_plan_recheck_with_an_assisting_arm_is_not_a_transfer(planning_fr
     blocked, = first['evaluations']
     assert blocked['code'] == 'SELF_COLLISION' and blocked['failed_index'] == 5
     assert {p.split('_')[0] for p in blocked['collision']['parts']} == {'left', 'right'}
-    assert 'replan' not in blocked  # handover-specific hints do not apply
+    assert 'replan' not in blocked
 
     assist = rua.move_pose([115, -250, 190], [0, 0, 0], arm='right')
     revised = rua.plan([assist, *actions], arm='left', finish='home')

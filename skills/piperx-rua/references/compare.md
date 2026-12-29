@@ -29,7 +29,7 @@ r = batch.compare(receipt_id=rid)
 
 ## 核对原案与执行权限
 
-1. 顶层 `ok=true` 只表示比较完成。必须 `code=OK`、`preflight=geometry`、`executed=false`，`evaluations` 与输入数量、顺序一致。原案只认 `passed_indices` 中且对应行 `index` 一致、`ok=true`、`code=OK` 的项，索引从 0 起。不把 `repaired_indices` 当原案通过。
+1. 顶层 `ok=true` 只表示比较完成。必须 `code=OK`、`preflight=geometry`、`executed=false`，`evaluations` 与输入数量、顺序一致。原案只认 `passed_indices` 中且对应行 `index` 一致、`ok=true`、`code=OK` 的项，索引从 0 起。不从失败回执拼接或推断动作。
 2. 几何预检不预测夹稳、接手或触碰，`contacts=[]` 正常；按计划核对 `runtime_checks` 中的 `grasp` / `transfer` / `release_to` / `contact`。按可见支撑、负载净空、路径、`min_joint_margin_deg`、`joint_travel_rad` 与任务终态选案，不默认第一组或最快组。`duration_s` 不含闭爪与等待。物理诊断不能用作控制依据。
 3. 被拒看该行 `code/message`、`failed_index`（组内动作）、`failed_stage`、`failed_arm`、`failed_waypoint_idx`。`diagnostics <diagnostics_id> --section evaluations` 只读本地详情。输出丢失仅按 [停止与诊断](recovery.md) 只读恢复，不从存档执行。仅可纠正的离线拒绝允许改案，合计最多三轮，不重复同案。
 4. 仅当实动授权明确、帧与控制权仍有效、空闲、未急停且 `motion_enabled=true`，由 Agent 指定已核对的原案索引 `choice`，**只调用一次** `result = batch.submit(choice, authorized=True)`。参数仅表明已核实授权，不授予权限。`Batch` 使用本批原始帧、默认臂、动作、姿态和 `finish` 的副本；改案要另建批次重新预检。提交前即消耗整批，不能换组重试。
@@ -42,15 +42,6 @@ r = batch.compare(receipt_id=rid)
 - 首次抓取看每行 `payload`（预览/执行摘要在顶层）。`tracked` 表示按 `samples` 个可见表面样本验证负载，不能保证背面净空。`static` 或缺失不证明负载可穿过狭口或在下一段被追踪；若路线依赖这些证据，不能仅凭 `ok` 执行。先在同帧核对轮廓与净空，无法证实就停。
 - 定位冲突看失败行的 `collision.kind`、`parts` 和 `xyz_mm`（如有）。`clearance_mm` 为有符号间隙，负值表示重叠；`kind=tcp` 时是相对 TCP 下限的余量。TCP 间距充足也可能有连杆碰撞。`normal_0_to_1` 是接触法向，不是可行路径。按 [诊断](recovery.md) 自主改案。
 
-## 仅限空中交接的可选工具
-
-`replan` 标记交接前冲突阶段和相关手臂，`focus` 仅供参考，不要求按提示改案。`rua.with_standby(plan, move)` 仅给同物交接程序前置一条 Agent 指定的接收臂运动，返回副本，不选位置、不发送。普通任务无需模拟交接；按 [动作字段](trajectory.md) 写获准动作即可。
-
-空中交接且允许撤离绕行时，可给 `compare-programs` 加 `--repair-retreat`（SDK：`batch.compare(receipt_id=rid, repair_retreat=True)`）。已指定严格直线、路线、时序或不允许绕行时禁用。它只做离线搜索，不额外移动、不改变夹持分工，不放宽限位。仅计划明确接手、松爪后的交出臂直线撤离可替换成样条，终点、终姿、速度上限不变。保留所有前后动作，重新验证后续搬运与释放。
-
-- 原方案仍看 `passed_indices`。原案失败时，独立看 `repaired_indices` 和对应的 `repair.ok`，**不得执行被拒的原直线**。核对 `repair.action_index` 与 `failed_index` 一致，指向接手、松爪后的交出臂撤离；`runtime_checks` 含 `transfer`，`repair.replacement.type=move_spline`。核对 `receive_from`、松爪顺序、中间航点、终点、终姿、`exit_direction`、速度和 `duration_s`。仅在授权内由 Agent 决定是否用 `repair.replacement` 替换该一项，作为新候选重新比较本段；不执行原拒绝索引或直接提交修复回执。
-- `repair.ok=false` 只说明本次有界搜索未通过。
-
 ## PowerShell 等价入口
 
 `$plan` 来自本轮手写程序。用 `-InputObject` 保留单元素数组，保留原始方案及顺序，不从回执重建动作。
@@ -60,12 +51,11 @@ $py = '.\.venv\Scripts\python.exe'
 $cli = '.\skills\piperx-rua\cli.py'
 $choice = $null
 $checkedFrame = $id
-$opts = @() # 仅允许交接撤离绕行时可用 @('--repair-retreat')
 $programs = @($plan)
 $batch = ConvertTo-Json -InputObject $programs -Depth 12 -Compress
 $rid = [guid]::NewGuid().ToString('N')
 $r = $null
-$r = $batch | & $py $cli compare-programs --receipt-id $rid --frame-id $id --programs - --brief @opts | ConvertFrom-Json -ErrorAction Stop
+$r = $batch | & $py $cli compare-programs --receipt-id $rid --frame-id $id --programs - --brief | ConvertFrom-Json -ErrorAction Stop
 if ($LASTEXITCODE -ne 0) { throw '停止，不重发' }
 $r | ConvertTo-Json -Depth 12
 ```

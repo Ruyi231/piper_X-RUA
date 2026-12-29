@@ -127,8 +127,9 @@ def test_repaired_candidates_are_not_original_passes(client):
     patch = dict(ok=True, action_index=0, replacement=dict(type='move_spline'), reused_prefix_steps=13)
     row = dict(index=0, ok=False, code='SELF_COLLISION', repair=patch, similar_pickup_to=1)
     reply = dict(ok=True, code='OK', steps=[], evaluations=[row])
-    result = run('compare-programs', '--repair-retreat', '--brief', '--frame-id', 'f',
+    result = run('compare-programs', '--brief', '--frame-id', 'f',
                  '--programs', json.dumps([LEFT]), reply=reply)
-    assert json.loads(conn.request.call_args.args[2])['repair_retreat'] is True
+    assert 'repair_retreat' not in json.loads(conn.request.call_args.args[2])
     assert not result['executed'] and result['passed_indices'] == []
-    assert result['repaired_indices'] == [0] and result['evaluations'][0] == row
+    assert 'repaired_indices' not in result
+    assert result['evaluations'][0] == {k: v for k, v in row.items() if k != 'repair'}
