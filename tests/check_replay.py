@@ -10,6 +10,111 @@ from frontend.check_ui import launch_browser, isolated_page
 from tests.live import service
 
 
+def readonly(requests, failures, folder):
+    assert not failures, failures
+    for method, address in requests:
+        if folder:
+            assert address.startswith(('file:', 'data:', 'blob:')), address
+        assert method == 'GET' and ('/api/' not in address or '/api/recordings' in address), address
+
+
+def check_inspection(page, event, index, screenshot):
+    """A successful round trip can still have insufficient visual evidence."""
+    page.locator('#events button').nth(index).click()
+    page.wait_for_selector('#optics[aria-pressed=true]')
+    scan = event['inspection']
+    pair = [row for row in scan['views'] if row['camera'].endswith('_wrist')]
+    assert page.locator('.viewStats button').count() == 4
+    assert abs(page.evaluate('inspection.span')-scan['baseline_mm']) < .03
+    if event.get('geometry', {}).get('scope') == 'visible_patch':
+        assert '实例未确认' in page.inner_text('#detail')
+    if 'view_yaw_deg' in scan:
+        assert f"请求方位 {scan['view_yaw_deg']:.1f}°" in page.inner_text('#detail')
+    assert page.evaluate('inspection.wrists.map(v=>v.origin)') == [r['origin_mm'] for r in pair]
+    tagged = page.evaluate('Boolean(inspection.wrists[0].frame.inspection_view)')
+    assert page.evaluate('inspection.wrists.map(v=>v.frustum?.length||0)') == ([4,4] if tagged else [0,0])
+    assert page.evaluate("""() => {
+        const event = take.events[selected], rows = take.clouds;
+        const [a,b] = inspection.wrists.map(v => v.frame);
+        const missing = inspectionReport(event, rows.filter(f => f !== a));
+        if (missing.wrists[0].frame || (!!missing.wrists[1].frame !== !!b.inspection_view)) return false;
+        const fake = structuredClone(event);
+        fake.inspection.view_yaw_deg = 0;
+        fake.inspection.views[2].origin_mm = null;
+        fake.inspection.views[3].points = 0;
+        fake.geometry = null;
+        const partial = inspectionReport(fake, rows);
+        if (partial.span !== null || partial.anchor !== null || partial.wrists[0].origin) return false;
+        const note = inspectionDetail(partial,()=>{}).textContent;
+        if (!note.includes('0.0°') || !note.includes('/ 0')) return false;
+        const single = structuredClone(event);
+        single.inspection.views = single.inspection.views.slice(0,3);
+        const one = inspectionReport(single, rows.filter(f => f !== b));
+        if (one.span !== null || one.wrists.length !== 1 || one.wrists[0].frame !== a) return false;
+        single.inspection.views[2].origin_mm.push(1);
+        single.geometry.anchor_mm.push(1);
+        const malformed = inspectionReport(single, rows);
+        if (malformed.wrists.some(v => v.origin || v.frustum) || malformed.anchor) return false;
+        if (b.inspection_view) {
+            const duplicate = inspectionReport(event, [...rows,b]);
+            if (duplicate.wrists[1].frame) return false;
+            for (const alter of [t => { t[0] = t[1].slice(); },
+                               t => { t[2] = t[2].map(v => -v); },
+                               t => { t[3][3] = 0; }]) {
+                const meta = structuredClone(b.inspection_view);
+                alter(meta.T_world_cam);
+                if (opticalFrame(meta, inspection.wrists[1].origin)) return false;
+            }
+            const moved = structuredClone(b);
+            moved.inspection_view.T_world_cam[1][3] += .01;
+            const stale = inspectionReport(event, rows.map(f => f === b ? moved : f));
+            if (stale.wrists[1].frame || stale.wrists[1].frustum) return false;
+        }
+        return true;
+    }""")
+    buttons = page.locator('#viewpoints [data-cloud]')
+    assert buttons.count() == 3
+    def settled():
+        page.wait_for_function("""() => !pendingDraw && cloudSlot.ready() && cameras.every(c=>c.frame.ready())""")
+    page.click('#layers [data-layer=cloud]')
+    for i, name in enumerate(['W1', 'W2', '融合']):
+        button = buttons.nth(i)
+        assert button.inner_text() == name
+        button.click()
+        settled()
+        pos = int(button.get_attribute('data-cloud'))
+        assert page.evaluate('shownCloud') == pos
+        assert int(page.input_value('#seek')) == page.evaluate('take.clouds.find(c=>c.index===shownCloud).t_ms')
+        assert page.locator('#viewpoints .active').inner_text() == name
+        if i < 2:
+            assert name in page.locator('.viewStats .active').inner_text()
+        if i == 1:
+            screenshot('inspection-W2')
+    before = page.locator('#plot').screenshot()
+    page.click('#optics')
+    settled()
+    assert page.get_attribute('#optics', 'aria-pressed') == 'false'
+    assert page.locator('#plot').screenshot() != before
+    page.click('#optics')
+    settled()
+    screenshot('inspection-merged')
+    for width, height in [(1920,1080), (1366,768), (1280,720), (960,720),
+                          (768,864), (640,720), (390,844), (320,680)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        settled()
+        assert page.locator('html,.card,#viewpoints,.viewStats').evaluate_all(
+            'els => els.every(e=>e.scrollWidth<=e.clientWidth+2)'), (width,height)
+        assert page.locator('#plot').bounding_box()['height'] > 120
+        if width in (1920,1366,390):
+            if width == 1920:
+                buttons.nth(1).click()
+                settled()
+            screenshot(f'inspection-{width}')
+    page.locator('#events button').nth(index+1).click()
+    assert not page.is_visible('#viewpoints') and not page.locator('.viewStats').count()
+    print('inspection views, measured baseline, synchronization, gaps, toggles and 8 sizes PASS; calibrated:', tagged)
+
+
 def check_viewer(http, uid, out, *, folder=None):
     if folder:
         url = (Path(__file__).resolve().parents[1]/'frontend'/'replay.html').as_uri()
@@ -37,7 +142,7 @@ def check_viewer(http, uid, out, *, folder=None):
                 choose.value.set_files(folder.resolve())
             page.wait_for_selector('main:visible')
             assert page.input_value('#recording') == uid
-            assert page.locator('#events button').count() == len(history['events']) == 8
+            assert page.locator('#events button').count() == len(history['events'])
 
             def jump(index):
                 page.locator('#events button').nth(index).click()
@@ -54,6 +159,13 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            for index, event in enumerate(history['events'][:-1]):
+                views = event.get('inspection', {}).get('views', [])
+                if len(views) == 4 and event.get('geometry'):
+                    check_inspection(page, event, index, screenshot)
+                    readonly(requests, failures, folder)
+                    return
+            assert len(history['events']) == 8
             check_timing(page, history, screenshot)
             jump(1)
             page.get_by_text('查看观测选点', exact=True).click()
@@ -209,11 +321,7 @@ def check_viewer(http, uid, out, *, folder=None):
             assert page.inner_text('#execution') == '未实动'
             if folder:
                 check_archives(page, history)
-            assert not failures, failures
-            for method, address in requests:
-                if folder:
-                    assert address.startswith(('file:', 'data:', 'blob:')), address
-                assert method == 'GET' and ('/api/' not in address or '/api/recordings' in address), address
+            readonly(requests, failures, folder)
             print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
@@ -415,7 +523,7 @@ def check_archives(page, history):
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('--images', type=Path)
-    parser.add_argument('--fixture', type=Path, help='directory of a previously recorded run_example take')
+    parser.add_argument('--fixture', type=Path, help='directory of a run_example take or two-view inspection')
     parser.add_argument('--offline', action='store_true', help='read --fixture via file:// without a server')
     args = parser.parse_args()
     if args.offline:

@@ -85,7 +85,7 @@ figcaption button { min-width: 26px; height: 26px; padding: 0 4px; gap: 3px; }
 .picture span { z-index: 1; font-size: 13px; }
 
 /* Orthographic viewer and layer keys */
-.space { grid-area: space; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; container-type: inline-size; }
+.space { grid-area: space; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; container-type: inline-size; }
 .space .heading { padding-right: 8px; }
 .space.enlarged { position: fixed; inset: 3vh 3vw; z-index: 4; box-shadow: 0 0 0 100vmax #122740b3; }
 #focus[aria-pressed=true], #jawView[aria-pressed=true] { background: var(--mint); color: var(--teal); }
@@ -124,6 +124,28 @@ i { display: inline-block; flex: none; font-style: normal; }
 }
 #candidates button { border: 1px solid var(--edge); padding: 0 8px; flex: none; max-width: 18em; }
 #candidates button:hover { border-color: #89b6bf; }
+#viewpoints { display:flex; align-items:center; gap:6px; padding:0 10px 6px; font-size:12px; color:var(--muted); }
+#viewpoints button { font-weight:600; border-color:var(--edge); height:27px; white-space:nowrap; }
+#viewpoints span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#viewpoints span:last-child { margin-left:auto; }
+#viewpoints [aria-pressed=true], #viewpoints button.active, .viewStats button.active {
+  color:#8b4614; background:#fff0dc; border-color:#f0c997;
+}
+.inspection { margin-top:5px; font-size:12px; }
+.inspection .warning { display:block; color:#914608; }
+.viewStats {
+  display:grid; grid-template-columns:1fr auto auto; align-items:center;
+  gap:2px 10px; margin:4px 0; padding:4px 7px; background:#f3f7fa; border-radius:6px;
+}
+.viewStats > :nth-child(3n), .viewStats > :nth-child(3n+2) { text-align:right; }
+.viewStats button { justify-self:start; color:var(--teal); height:22px; padding:0 4px; line-height:1; }
+@container (max-width: 480px) {
+  #viewpoints .viewCaption { display:none; }
+}
+@container (max-width: 345px) {
+  #viewpoints { gap:3px; padding-inline:5px; }
+  #viewpoints button { padding-inline:4px; }
+}
 #candidates i, th i, .eventDot, .key { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 @container (max-width: 506px) {
   #layers { display: grid; grid-template-columns: repeat(3,1fr); padding-block: 3px; }

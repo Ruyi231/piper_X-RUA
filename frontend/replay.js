@@ -401,6 +401,50 @@ function showLinks(event) {
   }
   if (links.childElementCount) detail.append(links);
 }
+let inspection, showOptics = true, shownCloud;
+function jumpCloud(frame) {
+  play(false);
+  if (!layers.cloud) $('#layers [data-layer=cloud]').click();
+  renderTime(frame.t_ms, true, selected);
+  cloudSlot(take.clouds.indexOf(frame), true);
+}
+function markExposure() {
+  for (const button of document.querySelectorAll('#viewpoints [data-cloud], .viewStats [data-cloud]')) {
+    button.classList.toggle('active', Number(button.dataset.cloud) === shownCloud);
+  }
+}
+function showViewpoints() {
+  const row = $('#viewpoints');
+  row.replaceChildren();
+  row.hidden = !inspection?.wrists.length;
+  if (row.hidden) return;
+  const toggle = el('button','实拍机位');
+  toggle.id = 'optics';
+  toggle.disabled = !inspection.wrists.some(v => v.origin);
+  toggle.title = '显示或隐藏记录的光心。线框来自标定，虚线不是运动路径';
+  toggle.setAttribute('aria-pressed', String(showOptics && !toggle.disabled));
+  toggle.onclick = () => {
+    showOptics = !showOptics;
+    toggle.setAttribute('aria-pressed', String(showOptics));
+    fitData();
+    repaint(true);
+  };
+  row.append(toggle);
+  const add = (name, frame) => {
+    const button = el('button', name);
+    button.disabled = !frame;
+    button.title = frame ? '查看点云 · '+clock(frame.t_ms) : '缺少对应点云记录';
+    if (frame) {
+      button.dataset.cloud = frame.index;
+      button.onclick = () => jumpCloud(frame);
+    }
+    row.append(button);
+  };
+  for (const view of inspection.wrists) add('W'+view.number, view.frame);
+  if (inspection.fusion) add('融合', inspection.fusion);
+  if (inspection.anchor) row.append(el('span', '虚线指向锚点，非轨迹', 'viewCaption'));
+  if (finite(inspection.span)) row.append(el('span', '光心距 '+number(inspection.span)+' mm'));
+}
 function showAttachments(event) {
   const links = el('div', '', 'attachments');
   if (stamp(event.number)) {
@@ -418,11 +462,7 @@ function showAttachments(event) {
       if (frame.event !== event.number) continue;
       const button = el('button', join(frame.source || '点云', clock(frame.t_ms)));
       button.title = '定位到对应点云';
-      button.onclick = () => {
-        play(false);
-        renderTime(frame.t_ms, true, selected);
-        if (layers.cloud) cloudSlot(take.clouds.indexOf(frame), true);
-      };
+      button.onclick = () => jumpCloud(frame);
       links.append(button);
     }
   }
@@ -465,6 +505,7 @@ function showDetail(event) {
                        stamp(event.failed_index) && `第 ${event.failed_index + 1} 步`);
   if (failure) detail.append(el('p', '失败阶段：' + failure, 'bad'));
   if (event.message && event.message !== 'OK') detail.append(el('p', event.message));
+  if (inspection) detail.append(inspectionDetail(inspection, jumpCloud));
   const hit = eventHit(event);
   if (hit) detail.append(el('p', collisionText(hit), 'bad'));
   for (const group of candidates.values()) candidateDetail(group);
@@ -524,8 +565,11 @@ function selectEvent(index) {
   } else events.scrollTop = 0;
   $('#prev').disabled = index <= 0;
   $('#next').disabled = index + 1 >= take.events.length;
+  inspection = inspectionReport(event, take.clouds);
   showCandidates(event);
+  showViewpoints();
   showDetail(event);
+  markExposure();
   fitData();
   repaint(true);
 }
@@ -578,6 +622,19 @@ function include(p) {
 function fitData() {
   bounds = null;
   if (!take) return;
+  if (showOptics && inspection?.wrists.some(v => v.origin)) {
+    for (const v of inspection.wrists) {
+      include(v.origin);
+      v.frustum?.forEach(include);
+    }
+    const p = inspection.anchor;
+    if (p) {
+      // Include context around a very small patch and leave room for labels.
+      for (const s of [-1,1]) include([p[0]+s*70,p[1]+s*70,p[2]+s*35]);
+    } else if (cloudEvent === take.events[selected]?.number) {
+      for (const q of cloud) include(q.xyz);
+    }
+  }
   if (focus && selected >= 0) {
     const event = take.events[selected];
     for (const path of event.paths) path.xyz_mm.forEach(include);
@@ -611,6 +668,8 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   cloud = data;
   const frame = take.clouds[index];
   cloudEvent = frame.event;
+  shownCloud = frame.index;
+  markExposure();
   const info = $('#cloudInfo');
   const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色'}[frame.color];
   info.textContent = join(cloud.length.toLocaleString('zh-CN') + ' 点', stamp(frame.event) && '#' + frame.event, mode, frame.source);
@@ -623,6 +682,8 @@ const cloudSlot = mediaSlot(async (index, signal) => {
 }, (text, error) => {
   cloud = [];
   cloudEvent = undefined;
+  shownCloud = undefined;
+  markExposure();
   $('#ply').hidden = true;
   $('#ply').removeAttribute('href');
   $('#ply').onclick = null;
@@ -815,11 +876,13 @@ function draw() {
     ink.strokeStyle = 'white'; ink.lineWidth = 2; ink.stroke();
   }
   $('.poseHint').hidden = !showHint;
+  const optics = showOptics && inspection?.wrists.some(v => v.origin);
+  if (optics) drawInspection(ink, project, inspection, shownCloud);
   failure(ink, project, eventHit(event)?.xyz_mm);
   for (const group of candidates.values()) {
     if (group.visible) failure(ink, project, group.row?.collision?.xyz_mm, '#' + group.index);
   }
-  $('#plotEmpty').textContent = !bounds ? '暂无空间数据' : !Object.values(layers).some(Boolean) ? '图层已隐藏' : '';
+  $('#plotEmpty').textContent = !bounds ? '暂无空间数据' : !optics && !Object.values(layers).some(Boolean) ? '图层已隐藏' : '';
 }
 function changeView(yaw, tilt, zoom = 1) {
   view.yaw += yaw;
@@ -993,6 +1056,8 @@ function reset(title) {
   session = new AbortController();
   play(false);
   take = source = null;
+  inspection = shownCloud = undefined;
+  showOptics = true;
   signals(null, 0, -1);
   selected = sampleIndex = -2;
   position = 0;
