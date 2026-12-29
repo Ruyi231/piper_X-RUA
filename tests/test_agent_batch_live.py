@@ -25,6 +25,7 @@ def test_agent_batch_pick_and_place_once(tmp_path, monkeypatch):
             return transport(method, route, body, **kw)
 
         monkeypatch.setattr(rua.cli, 'send', send)
+        uid = http.post('/api/recordings/start').raise_for_status().json()['id']
         photo = rua.call('look')
         assert photo['ok'] and photo['motion_enabled']
         fid = photo['frame_id']
@@ -71,6 +72,21 @@ def test_agent_batch_pick_and_place_once(tmp_path, monkeypatch):
             r, g, b = np.asarray(image, int).transpose(2, 0, 1)
         new_pixel = centroid((r > 230) & (g < 130) & (b < 50))
         assert np.linalg.norm(np.array(new_pixel)-[u, v]) < 32
+        assert http.post('/api/recordings/stop').raise_for_status().json()['id'] == uid
+        rec = http.get('/api/recordings/'+uid).raise_for_status().json()
+        assert not rec['dropped'] and rec['status'] == 'ready'
+        compare, execute = [e for e in rec['events'] if 'pickup_checks' in e]
+        masks = compare['pickup_checks']
+        assert [mask['candidates'] for mask in masks] == [[0], [1]]
+        assert len({mask['cloud'] for mask in masks}) == 2
+        tags = {c['index']: c['pickup_view'] for c in rec['clouds'] if c['color'] == 'pickup'}
+        assert [tags[m['cloud']]['candidate'] for m in masks] == [0, 1]
+        assert sum(c['count'] for c in rec['clouds'] if c['color'] == 'pickup') <= 9000
+        assert execute['pickup_checks'][0]['candidates'] == [execute['submitted_candidate']] == [1]
+        for row, mask in zip(compare['evaluations'], masks, strict=True):
+            payload = row['grasp']['payload']
+            assert mask['matched_points'] == payload['samples']
+            assert mask['matched'] == (payload['mode'] == 'tracked')
         assert http.get('/api/state').json()['task_success']
 
 

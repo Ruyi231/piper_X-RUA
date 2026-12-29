@@ -46,7 +46,7 @@ class Stage:
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
-             predicted_holds=None, evidence=None, trace_leg=None):
+             predicted_holds=None, evidence=None, trace=None):
     """Use only FK, sensor feedback and observed surfaces outside explicit physics diagnostics."""
     d = copy(initial)
     m = d.model
@@ -146,6 +146,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 load = robot.world.payload
                 program.grasp['payload'] = dict(mode='tracked' if load else 'static',
                                                 samples=load.tree.n if load else 0, **detail)
+                if trace is not None:
+                    trace.pickup(i, arm, d, robot.world)
                 if not load and action.require_tracked_payload:
                     reason = detail.get('reason', 'no_anchor')
                     program.obstruction = dict(part='payload', arm=arm, holding=False, reason=reason)
@@ -202,8 +204,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             duration += command.report.duration_s
             if duration > 110:
                 return None, i, reject('整组运动超过 110 s，请拆分任务', 'TRAJECTORY_LIMIT')
-            if trace_leg is not None:
-                trace_leg(i, arm, start, command)
+            if trace is not None:
+                trace.leg(i, arm, start, command)
             # The planner's final FK query is a spline midpoint, not its endpoint.
             d.qpos[joints] = command.controls[-1, :6]
             if opening is not None:
@@ -424,7 +426,7 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None, trac
     else:
         prepared, index, error = _prepare(robot, initial, plan.arm, plan.actions, cancel, program=result,
                                           views=views, evidence=evidence,
-                                          trace_leg=trace.bind(plan, candidate) if trace is not None else None)
+                                          trace=trace.bind(plan, candidate) if trace is not None else None)
     if error:
         action = plan.actions[index]
         _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])

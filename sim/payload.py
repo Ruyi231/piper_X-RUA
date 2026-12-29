@@ -12,6 +12,9 @@ from .perception import MAX_HEIGHT, MAX_SPAN, spatial_samples
 from .safety import reject
 
 
+PICKUP_RADIUS = .12
+
+
 def tcp_frame(data, arm):
     site = data.site(arm+'_tcp')
     return site.xpos, site.xmat.reshape(3, 3)
@@ -160,7 +163,7 @@ def pickup_indices(world, data, arm, width_mm, *, evidence=None):
         return None
 
     origin, axes = tcp_frame(data, arm)
-    radius = .12
+    radius = PICKUP_RADIUS
     ids = _nearby(world, origin, radius)
     if len(ids) < 25:
         return unresolved('sparse_surface')

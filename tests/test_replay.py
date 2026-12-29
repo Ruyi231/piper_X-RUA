@@ -87,6 +87,17 @@ def test_rgbd_and_candidate_paths_are_distinct_from_actual_telemetry(tmp_path):
         for checked in [comparison['evaluations'][1], execution]:
             surface = checked['grasp']['payload']
             assert surface['mode'] == 'tracked' and min(surface['pad_cells']) >= 3 and 'reason' not in surface
+        for event, ids in ((comparison, [0, 1, 2]), (execution, [1])):
+            check, = event['pickup_checks']
+            assert check['candidates'] == ids and check['stage'] == 3 and check['arm'] == 'left'
+            response = event if event is execution else event['evaluations'][0]
+            assert check['matched'] and check['matched_points'] == response['grasp']['payload']['samples']
+            masks = [c for c in record['clouds'] if c['event'] == event['number']]
+            raw, mask = masks[:2]
+            assert raw['t_ms'] == mask['t_ms'] == check['t_ms']
+            assert mask['index'] == check['cloud'] and mask['color'] == 'pickup'
+            assert mask['pickup_view']['candidate'] == ids[0]
+            assert 0 < check['shown_matched'] <= mask['count'] <= 3000
         assert execution['submitted_candidate'] == 1 and execution['compared_event'] == 5
         assert {p['candidate'] for p in execution['paths']} == {1}
         paths = {(p['candidate'], p['kind']): p for p in comparison['paths']}

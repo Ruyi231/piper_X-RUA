@@ -76,23 +76,39 @@ def _waypoints(row, request, origins, index):
         _path(row, index, arm, 'request', points)
 
 
+def _partition(take, row, t, sample, source, color):
+    info, xyz = sample
+    check = dict(info, t_ms=t)
+    if color == 'pickup' and 'submitted_candidate' in row:
+        check['candidates'] = [row['submitted_candidate']]
+    if len(xyz):
+        colors = np.empty((len(xyz), 3), np.uint8)
+        n = info['shown_matched']
+        colors[:n], colors[n:] = (0, 133, 118), (199, 92, 26)
+        view = None
+        if color == 'pickup':
+            # Two grasps can share the clock, sample count and TCP position
+            # but have different attitudes. Bind each mask to its first plan.
+            view = dict(candidate=check['candidates'][0], arm=check['arm'], stage=check['stage'],
+                        shown_matched=n, tcp_mm=check['tcp_mm'])
+        check['cloud'] = _save_cloud(take, row, t, source, xyz*1000, colors, color=color, pickup_view=view)
+    return check
+
+
 def add_previews(take, start, trace, captured_ms):
     row = take.events.get(start)
     if row is None:
         return
     if trace.incomplete:
         take.dropped += 1
-    if trace.load_check is not None and captured_ms is not None:
-        # A registration shares its exact source time, not plan completion
-        # or a later release refresh. Never backfill a missing measurement.
-        info, xyz = trace.load_check
-        check = row['load_check'] = dict(info, t_ms=captured_ms)
-        if len(xyz):
-            colors = np.empty((len(xyz), 3), np.uint8)
-            n = info['shown_matched']
-            colors[:n], colors[n:] = (0, 133, 118), (199, 92, 26)
-            check['cloud'] = _save_cloud(take, row, captured_ms, '负载复核 · 当前观测', xyz*1000,
-                                         colors, color='registration')
+    if captured_ms is not None:
+        # Use the source exposure time, not plan completion or a release refresh.
+        if trace.load_check is not None:
+            row['load_check'] = _partition(take, row, captured_ms, trace.load_check,
+                                           '负载复核 · 当前观测', 'registration')
+        for sample in trace.pickup_masks():
+            check = _partition(take, row, captured_ms, sample, '初抓归属 · 观测表面', 'pickup')
+            row.setdefault('pickup_checks', []).append(check)
     for index, routes in trace.materialize().items():
         for arm, points in routes.items():
             _path(row, index, arm, 'preview', points)
@@ -137,6 +153,10 @@ def complete(take, start, end, action, result):
     if action == 'compare_programs':
         for evaluation in evaluations:
             if 'duplicate_of' in evaluation:
+                for check in row.get('pickup_checks', []):
+                    if evaluation['duplicate_of'] in check['candidates']:
+                        check['candidates'].append(evaluation['index'])
+                        check['candidates'].sort()
                 for path in list(row.get('paths', [])):
                     if path['kind'] == 'preview' and path['candidate'] == evaluation['duplicate_of']:
                         _path(row, evaluation['index'], path['arm'], 'preview', path['xyz_mm'])
@@ -222,7 +242,7 @@ def _palette(points):
     return np.rint([65, 133, 170]+z*[146, 63, -68]).astype(np.uint8)
 
 
-def _save_cloud(take, event, t, source, points, rgb=None, *, color=None, inspection_view=None):
+def _save_cloud(take, event, t, source, points, rgb=None, *, color=None, inspection_view=None, pickup_view=None):
     if not len(points):
         return
     if len(points) > 12000:
@@ -239,6 +259,8 @@ def _save_cloud(take, event, t, source, points, rgb=None, *, color=None, inspect
     meta = dict(index=index, event=event['number'], t_ms=t, count=len(data), source=source, color=color)
     if inspection_view is not None:
         meta['inspection_view'] = inspection_view
+    if pickup_view is not None:
+        meta['pickup_view'] = pickup_view
     take.bytes += save_json(take.folder / f'cloud-{index}.json', dict(**meta, points=data))
     take.clouds.append(meta)
     return index
