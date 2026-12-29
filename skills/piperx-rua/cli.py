@@ -174,6 +174,11 @@ def request(argv=None):
                 receipts.check_tracking_evidence(args, result)
             return result
         except (ValueError, OSError, HTTPException) as exc:
+            if cmd == 'compare-programs':
+                # No response means no verified geometry verdict. Keep raw CLI,
+                # concise CLI and SDK receipts equally ineligible for submission.
+                return dict(ok=False, code='UNKNOWN', executed=None, failure_phase='transport',
+                            failed_stage=route, message=f'{exc}; do not retry')
             if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
                 raise
             return dict(ok=False, code='UNKNOWN', message=f'{exc}; do not retry')

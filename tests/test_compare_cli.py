@@ -40,19 +40,16 @@ def test_compare_wire_evidence_and_local_diagnostics(client, brief):
     rows = [dict(index=0, ok=False, code='SELF_COLLISION', message='干涉', duration_s=0, contacts=[],
                  failed_index=0, failed_stage='move_linear', failed_arm='left', failed_waypoint_idx=0,
                  collision=dict(parts=['left_gripper_base', 'right_shank1'])),
-            dict(index=1, ok=True, code='OK', message='OK', duration_s=2.75, contacts=[
-                dict(arm='right', jaw_mm=39.9, expected_mm=40, bilateral=True),
-                dict(arm='left', jaw_mm=25.1, expected_mm=25, bilateral=True, same_load=True)])]
+            dict(index=1, ok=True, code='OK', message='OK', duration_s=2.75, contacts=[],
+                 runtime_checks=['grasp', 'transfer'])]
     raw = json.dumps([LEFT, RIGHT])
     args = ['compare-programs', '--frame-id', '001', '--programs']
     result = run(*args, *(['-', '--brief'] if brief else [raw]), stdin=raw if brief else '',
-                 reply=dict(ok=True, code='OK', steps=[], step_ms=240, evaluations=rows))
+                 reply=dict(ok=True, code='OK', preflight='geometry', steps=[], step_ms=240, evaluations=rows))
     assert result['ok'] and result['executed'] is False
+    assert result['preflight'] == 'geometry' and result['evaluations'] == rows
     if brief:
         assert result['passed_indices'] == [1]
-        assert result['evaluations'] == rows
-    else:
-        assert result['evaluations'] == rows
     assert run('diagnostics', result['diagnostics_id'], '--section', 'evaluations')['result'] == rows
     conn.request.assert_called_once()
     method, path, body, _ = conn.request.call_args.args
@@ -61,6 +58,27 @@ def test_compare_wire_evidence_and_local_diagnostics(client, brief):
         dict(arm='left', actions=[dict(MOVE, target_xyz_mm=[-12, 0, 100])]),
         dict(actions=[dict(RIGHT['actions'][0], expected_width_mm=40),
                       dict(RIGHT['actions'][1], expected_width_mm=25)])])
+
+
+@pytest.mark.parametrize('brief', [False, True])
+@pytest.mark.parametrize('geometry,contacts', [(False, False), (False, True), (True, True)])
+def test_old_or_mixed_comparison_is_not_a_geometry_pass(client, brief, geometry, contacts):
+    # A physical forecast from an older server is not evidence of a live grip.
+    run, conn = client
+    forecast = [dict(arm='right', jaw_mm=39.9, expected_mm=40, bilateral=True),
+                dict(arm='left', jaw_mm=25.1, expected_mm=25, bilateral=True, same_load=True)]
+    row = dict(index=0, ok=True, code='OK', contacts=forecast if contacts else [])
+    reply = dict(ok=True, code='OK', steps=[], evaluations=[row])
+    if geometry:
+        reply['preflight'] = 'geometry'
+    result = run('compare-programs', '--frame-id', 'f', '--programs', json.dumps([RIGHT]),
+                 *(['--brief'] if brief else []), reply=reply)
+    assert not result['ok'] and result['code'] == 'UNCONFIRMED' and result['executed'] is False
+    assert result['failed_stage'] == 'verify_comparison'
+    assert 'evaluations' not in result and 'passed_indices' not in result
+    saved = run('diagnostics', result['diagnostics_id'])['result']
+    assert saved['code'] == result['code'] and 'evaluations' not in saved
+    conn.request.assert_called_once()
 
 
 @pytest.mark.parametrize('evidence', [
@@ -85,7 +103,7 @@ def test_completed_compare_does_not_imply_any_pass(client, count):
                  failed_index=0, failed_stage='move_linear', failed_arm='left') for i in range(count)]
     plans = [dict(arm='left', actions=[dict(MOVE, target_xyz_mm=[i, 0, 100])]) for i in range(count)]
     result = run('compare-programs', '--frame-id', 'f', '--programs', json.dumps(plans), '--brief',
-                 reply=dict(ok=True, code='OK', steps=[], evaluations=rows))
+                 reply=dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=rows))
     assert result['ok'] and result['executed'] is False and result['passed_indices'] == []
     assert result['evaluations'] == rows
     conn.request.assert_called_once()
@@ -113,12 +131,17 @@ def test_nested_error_location(client):
     conn.request.assert_not_called()
 
 
-def test_compare_timeout_is_not_replayed(client):
+@pytest.mark.parametrize('brief', [False, True])
+def test_compare_timeout_is_not_replayed(client, brief):
     run, conn = client
     conn.getresponse.side_effect = TimeoutError('timeout')
-    result = run('compare-programs', '--frame-id', 'f', '--programs', json.dumps([LEFT]), '--brief')
-    assert not result['ok'] and result['code'] == 'UNKNOWN' and result['executed'] is False
+    result = run('compare-programs', '--frame-id', 'f', '--programs', json.dumps([LEFT]),
+                 *(['--brief'] if brief else []))
+    assert not result['ok'] and result['code'] == 'UNKNOWN' and result['executed'] is None
+    assert result['failure_phase'] == 'transport' and result['failed_stage'] == 'compare_programs'
     assert 'sent' not in result and 'passed_indices' not in result
+    saved = run('diagnostics', result['diagnostics_id'])['result']
+    assert saved['code'] == 'UNKNOWN' and saved['executed'] is None and 'evaluations' not in saved
     conn.request.assert_called_once()
 
 
@@ -126,7 +149,7 @@ def test_repaired_candidates_are_not_original_passes(client):
     run, conn = client
     patch = dict(ok=True, action_index=0, replacement=dict(type='move_spline'), reused_prefix_steps=13)
     row = dict(index=0, ok=False, code='SELF_COLLISION', repair=patch, similar_pickup_to=1)
-    reply = dict(ok=True, code='OK', steps=[], evaluations=[row])
+    reply = dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=[row])
     result = run('compare-programs', '--brief', '--frame-id', 'f',
                  '--programs', json.dumps([LEFT]), reply=reply)
     assert 'repair_retreat' not in json.loads(conn.request.call_args.args[2])
