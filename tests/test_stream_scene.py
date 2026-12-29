@@ -1,0 +1,59 @@
+"""The optimized live draw list is not a change to the camera or sensors."""
+import mujoco as mj
+import numpy as np
+import pytest
+
+from shared.schemas import CAMERAS
+from sim import perception
+from tests.rua_trials import OfflineRobot
+
+
+@pytest.fixture(scope='module')
+def robot():
+    driver = OfflineRobot()
+    yield driver
+    driver.close()
+
+
+@pytest.mark.parametrize('scene', ['single_pick_place', 'gso_semantic_sorting', 'kitchen_breakfast',
+                                   'kitchen_canister', 'pantry_drawer', 'pantry_shelf',
+                                   'workshop_bridge', 'workshop_keying'])
+def test_offscreen_culling_matches_full_draw_and_preserves_depth(robot, scene):
+    robot.reset(scene)
+    m = robot.model
+    mj.mj_step(m, robot._live, nstep=250)
+    original = m.geom_group.copy()
+    renderer = robot._graphics(robot.data)
+    gl = renderer.gl
+    buffer = None
+    for offset in (0., .45, -.42):
+        # Test only: articulate the camera mounts on a stopped copy. No
+        # unverified positions are sent to a running simulation or service.
+        for arm, sign in (('left', 1), ('right', -1)):
+            for name, scale in (('joint1', .5), ('joint5', .8), ('joint6', 1.)):
+                i = m.joint(arm+'_'+name).id
+                addr = m.jnt_qposadr[i]
+                robot._live.qpos[addr] = np.clip(m.key(scene).qpos[addr]+offset*sign*scale, *m.jnt_range[i])
+        snapshot = robot.data
+        qpos = snapshot.qpos.copy()
+        if not offset:
+            before = perception.capture(gl, snapshot, 'head_overview', depth=True)[0]
+        for camera in CAMERAS:
+            full = np.asarray(renderer.image(snapshot, camera, stream=True))
+            count = gl.scene.ngeom
+            streamed = np.asarray(robot.stream_image(camera))
+            if buffer is None:
+                buffer = renderer._stream.data
+                assert not np.shares_memory(buffer.model.geom_group, m.geom_group)
+            assert renderer._stream.data is buffer
+            assert gl.scene.ngeom <= count
+            if camera.endswith('_wrist') and not offset:
+                assert gl.scene.ngeom < count
+            assert streamed.shape == (480, 640, 3)
+            np.testing.assert_array_equal(streamed, full, err_msg=f'{scene} {camera} {offset}')
+            np.testing.assert_array_equal(robot._live.qpos, qpos)
+            np.testing.assert_array_equal(m.geom_group, original)
+        assert gl.scene.flags[mj.mjtRndFlag.mjRND_SHADOW]
+        if not offset:
+            after = perception.capture(gl, robot.data, 'head_overview', depth=True)[0]
+            np.testing.assert_array_equal(after, before)

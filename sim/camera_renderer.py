@@ -64,15 +64,27 @@ class CameraRenderer:
         self.gl.scene.flags[mj.mjtRndFlag.mjRND_SHADOW] = True
         self.gl.scene.flags[mj.mjtRndFlag.mjRND_SKYBOX] = True
         self.rgb = np.empty((480, 640, 3), dtype=np.uint8)
+        self._stream = None
+
+    def stream(self, snapshot, camera):
+        if self._stream is None:
+            from .stream_scene import StreamScene
+            self._stream = StreamScene(self.gl.model)
+        shadows = not camera.endswith('_wrist')
+        self._stream.update(self.gl.scene, camera, snapshot, shadows=shadows)
+        return self._read(shadows)
 
     def image(self, data, camera, *, stream=False):
         self.gl.update_scene(data, camera=camera)
+        return self._read(not (stream and camera.endswith('_wrist')))
+
+    def _read(self, shadows):
         flags = self.gl.scene.flags
         shadow = mj.mjtRndFlag.mjRND_SHADOW
         previous = bool(flags[shadow])
         # Keep both global shadow views and all stills. Wrist MJPEG only needs
         # contact detail; skip its two redundant full-scene shadow passes.
-        if stream and camera.endswith('_wrist'):
+        if not shadows:
             flags[shadow] = False
         try:
             self.gl.render(out=self.rgb)
