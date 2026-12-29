@@ -294,16 +294,16 @@ class Controller:
                     result = ActionResult(ok=False, code='UNSUPPORTED', message='RUA requires MuJoCo')
                 else:
                     inputs = req.model_dump()
-                    trace = None
+                    trace = captured_ms = None
                     if hasattr(self.driver, 'planning_views'):
                         inputs['views'] = await asyncio.get_running_loop().run_in_executor(
                             self.streams.worker, self.driver.planning_views)
-                        self.recordings.depth(start, '路径预检 · 双视角', inputs['views'])
+                        captured_ms = self.recordings.depth(start, '路径预检 · 双视角', inputs['views'])
                         trace = self.recordings.new_trace()
                         if trace is not None:
                             inputs['trace'] = trace
                     result = await asyncio.to_thread(method, **inputs, cancel=cancel)
-                    self.recordings.previews(start, trace)
+                    self.recordings.previews(start, trace, captured_ms)
             else:
                 method = self.driver.step if action == "step" else self.driver.gripper
                 result = await asyncio.to_thread(method, req, cancel)
@@ -362,7 +362,7 @@ class Controller:
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)
 
-        self.recordings.depth(start, '固定双视角', views)
+        captured_ms = self.recordings.depth(start, '固定双视角', views)
         scan = None
         if isinstance(req, InspectGraspsRequest) or (isinstance(req, (TidyRequest, AnalyzeRegionRequest)) and req.scan != 'off'):
             exposures = count()
@@ -401,7 +401,7 @@ class Controller:
             result = await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
                                              preview=action != 'execute_program', refresh=refresh, scan=scan,
                                              release_views=release_views, trace=trace)
-            self.recordings.previews(start, trace)
+            self.recordings.previews(start, trace, captured_ms)
             return result
         result = await asyncio.to_thread(_legacy_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh, scan=scan)

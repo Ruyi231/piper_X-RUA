@@ -66,6 +66,7 @@ def test_sdk_directed_scan_then_tracked_segment_and_fresh_release(tmp_path, monk
     monkeypatch.setattr(receipts, 'DIRECTORY', tmp_path/'receipts')
     with service(tmp_path/'episodes') as (http, _):
         monkeypatch.setenv('PIPERX_PORT', str(http.base_url.port))
+        uid = http.post('/api/recordings/start').raise_for_status().json()['id']
         photo = rua.call('look')
         with Image.open(photo['head_path']) as image:
             r, g, b = np.asarray(image, int).transpose(2, 0, 1)
@@ -103,3 +104,20 @@ def test_sdk_directed_scan_then_tracked_segment_and_fresh_release(tmp_path, monk
         released = batch.submit(0, authorized=True)
         assert released['ok'] and released['grip_state']['left'] == 'empty', released
         assert released['arm_finish']['left']['status'] == 'home_verified'
+        assert http.post('/api/recordings/stop').json()['id'] == uid
+        record = http.get('/api/recordings/'+uid).raise_for_status().json()
+        assert record['status'] == 'ready' and not record['dropped']
+        rechecked = [event for event in record['events'] if 'load_check' in event]
+        assert [e['action'] for e in rechecked] == ['compare_programs', 'execute_program']
+        for event in rechecked:
+            check = event['load_check']
+            assert check['wrist'] and check['matched'] and check['arm'] == 'left'
+            clouds = [c for c in record['clouds'] if c['event'] == event['number']]
+            depth, load = clouds[:2]
+            assert '持物腕 · left_wrist' in depth['source']
+            assert depth['t_ms'] == load['t_ms'] == check['t_ms']
+            assert load['color'] == 'registration' and load['index'] == check['cloud']
+            assert 0 < check['shown_matched'] <= check['matched_points']
+            assert check['shown_matched'] <= load['count'] <= 12000
+            assert np.linalg.norm(np.subtract(check['tcp_mm'], taken['arm_finish']['left']['xyz_mm'])) < 1.
+        assert '松爪复核' in clouds[-1]['source'] and clouds[-1]['t_ms'] > load['t_ms']

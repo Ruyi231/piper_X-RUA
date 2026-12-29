@@ -98,12 +98,14 @@ class Recordings:
         take = self.active
         if take and start >= take.start and views:
             # Use only registered colour, not a nearby JPEG from a live feed.
-            take.observation(replay_data.depth, start, take.ms(), source, views, region, inspection)
+            captured_ms = take.ms()
+            take.observation(replay_data.depth, start, captured_ms, source, views, region, inspection)
+            return captured_ms
 
-    def previews(self, start, trace):
+    def previews(self, start, trace, captured_ms):
         take = self.active
         if take and start >= take.start and trace is not None:
-            take.offer(replay_data.add_previews, take, start, trace)
+            take.offer(replay_data.add_previews, take, start, trace, captured_ms)
 
     def new_trace(self):
         take = self.active

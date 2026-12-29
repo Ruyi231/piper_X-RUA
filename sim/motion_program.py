@@ -440,7 +440,7 @@ def _compare(robot, req, cancel, views, refresh, result, trace=None):
         diagnostic = PhysicsBatch(robot, req.frame_id)
         initial, context = diagnostic.initial, robot
     else:
-        context = Kinematics(robot, views)
+        context = Kinematics(robot, views, trace=trace)
         initial, cache = context.initial, {}
     rows, seen = [], {}
     for index, plan in enumerate(req.programs):
@@ -551,7 +551,7 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
                                              index=0, count=len(req.actions))
         result.preflight = 'geometry'
         live = None if preview else robot.motion_token()
-        context = Kinematics(robot, views)
+        context = Kinematics(robot, views, trace=trace)
         initial = context.initial
         prepared = _compile(context, initial, req, cancel, views, result, trace=trace)
         if not result.ok:

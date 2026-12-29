@@ -76,12 +76,23 @@ def _waypoints(row, request, origins, index):
         _path(row, index, arm, 'request', points)
 
 
-def add_previews(take, start, trace):
+def add_previews(take, start, trace, captured_ms):
     row = take.events.get(start)
     if row is None:
         return
     if trace.incomplete:
         take.dropped += 1
+    if trace.load_check is not None and captured_ms is not None:
+        # A registration shares its exact source time, not plan completion
+        # or a later release refresh. Never backfill a missing measurement.
+        info, xyz = trace.load_check
+        check = row['load_check'] = dict(info, t_ms=captured_ms)
+        if len(xyz):
+            colors = np.empty((len(xyz), 3), np.uint8)
+            n = info['shown_matched']
+            colors[:n], colors[n:] = (0, 133, 118), (199, 92, 26)
+            check['cloud'] = _save_cloud(take, row, captured_ms, '负载复核 · 当前观测', xyz*1000,
+                                         colors, color='registration')
     for index, routes in trace.materialize().items():
         for arm, points in routes.items():
             _path(row, index, arm, 'preview', points)
@@ -230,6 +241,7 @@ def _save_cloud(take, event, t, source, points, rgb=None, *, color=None, inspect
         meta['inspection_view'] = inspection_view
     take.bytes += save_json(take.folder / f'cloud-{index}.json', dict(**meta, points=data))
     take.clouds.append(meta)
+    return index
 
 
 def depth(take, start, t, source, views, region=None, inspection=None):

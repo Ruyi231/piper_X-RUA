@@ -168,12 +168,15 @@ class ObservedWorld:
             self._views = (*self._views, (depth, camera))
             self._index(np.vstack((self.points, xyz[near])))
 
-    def resume(self, data, payload, *, holder_view=None):
+    def resume(self, data, payload, *, holder_view=None, trace=None):
         scene = copy(self)
         if holder_view is not None:
             scene._include_holder(data, payload, holder_view)
         scene.support = Support.detect(scene, data, payload.arm)
         ids = payload.match(scene, data)
+        if trace is not None:
+            trace.registration(payload.arm, tcp_frame(data, payload.arm)[0], payload.registration_radius,
+                               scene.tree, ids, wrist=len(scene._views) > len(self._views))
         if ids is None:
             return scene if holder_view is not None else self
         scene.payload = payload.refreshed(data, scene.points[ids])
@@ -303,7 +306,7 @@ def _surface_guard(model, arms, tree, *, contact=None, payload=None, pad_contact
 
 class Kinematics:
     """A disposable planning input. It cannot actuate, render or access the live scene."""
-    def __init__(self, source: PlanningSource, views):
+    def __init__(self, source: PlanningSource, views, *, trace=None):
         sample = source.sample_joints()
         self.model, self.allowed = robot_model()
         self.home = sample.home
@@ -322,7 +325,8 @@ class Kinematics:
         # itself. A failed match must not cause a new segmentation at the TCP.
         self.anchor = carry.payload if carry else None
         if self.anchor:
-            self.world = self.world.resume(self.initial, self.anchor, holder_view=views[0][1].get('holder_view'))
+            holder = views[0][1].get('holder_view')
+            self.world = self.world.resume(self.initial, self.anchor, holder_view=holder, trace=trace)
         elif len(self.loaded) == 1:
             arm, = self.loaded
             self.world = self.world.pickup(self.initial, arm, jaws[arm].opening_mm)

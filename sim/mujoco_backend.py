@@ -215,7 +215,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             return _stopped()
         try:
             # HTTP supplies GL-worker captures. Standalone callers own their GL context.
-            context = Kinematics(self, self.planning_views() if views is None else views)
+            context = Kinematics(self, self.planning_views() if views is None else views, trace=trace)
         except perception.VisionError as exc:
             return reject(str(exc), exc.code)
         if len(context.loaded) == 2:
