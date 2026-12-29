@@ -83,8 +83,8 @@ def comparison(*rows):
 
 def test_payload_evidence_in_each_brief_does_not_choose_a_candidate(sdk):
     summarize = importlib.import_module('receipts').summarize
-    tracked = dict(mode='tracked', samples=137)
-    static = dict(mode='static', samples=0)
+    tracked = dict(mode='tracked', samples=137, pad_cells=[20, 14])
+    static = dict(mode='static', samples=0, reason='missing_pad_support', pad_cells=[0, 91])
     result = comparison(*[dict(index=i, ok=True, code='OK', grasp={'payload': p, 'xyz_mm': [1, 2, 3]})
                           for i, p in enumerate([static, tracked])])
     brief = summarize('compare-programs', result)

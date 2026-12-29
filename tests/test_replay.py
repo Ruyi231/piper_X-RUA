@@ -84,6 +84,9 @@ def test_rgbd_and_candidate_paths_are_distinct_from_actual_telemetry(tmp_path):
         assert comparison['observation'] == execution['observation'] == 0
         assert comparison['request']['programs'][1] == execution['request']
         assert comparison['submissions'] == [dict(candidate=1, event=6)]
+        for checked in [comparison['evaluations'][1], execution]:
+            surface = checked['grasp']['payload']
+            assert surface['mode'] == 'tracked' and min(surface['pad_cells']) >= 3 and 'reason' not in surface
         assert execution['submitted_candidate'] == 1 and execution['compared_event'] == 5
         assert {p['candidate'] for p in execution['paths']} == {1}
         paths = {(p['candidate'], p['kind']): p for p in comparison['paths']}

@@ -290,6 +290,17 @@ function eventHit(event) {
   }
   return hit;
 }
+function surfaceDetail(parent, grasp) {
+  const load = grasp?.payload;
+  if (!load) return;
+  const causes = { sparse_surface: '表面点稀少', missing_pad_support: '指垫证据不足',
+    insufficient_topology: '连通性不确定', ambiguous_components: '无法确认单一连通面',
+    uncertain_extent: '边界不确定', fragmented_surface: '局部表面破碎', surrounding_surface: '下方有环绕表面' };
+  const hint = stamp(load.samples) && load.mode === 'tracked' ? '可见负载 ' + load.samples + ' 点' : '未跟踪负载';
+  const cells = list(load.pad_cells);
+  parent.append(el('span', join(hint, Object.hasOwn(causes, load.reason) && causes[load.reason],
+    cells.length === 2 && cells.every(stamp) && '指垫区 −Y/+Y ' + cells.join('/') + ' 格'), 'meta'));
+}
 function candidateDetail(group) {
   const { row, paths } = group;
   const line = el('button', '', 'evaluation'), key = el('i', '', 'key');
@@ -304,6 +315,7 @@ function candidateDetail(group) {
     heading.append('　', el('span', result, statusClass(row.ok)));
   }
   line.append(heading);
+  surfaceDetail(line, row?.grasp);
   if (row?.collision) line.append(el('span', collisionText(row.collision), 'bad'));
   if (row?.message) line.append(el('span', row.message));
   if (paths.length) {
@@ -433,6 +445,7 @@ function showDetail(event) {
   detail.append(el('p', timing, 'meta'));
   if (event.idle_ms >= 200) detail.append(el('p', '距上次请求结束 ' + clock(event.idle_ms) + '（期间无新请求）', 'meta'));
   showLinks(event);
+  surfaceDetail(detail, event.grasp);
   const failure = join(term(event.failure_phase), armName(event.failed_arm), term(event.failed_stage),
                        stamp(event.failed_index) && `第 ${event.failed_index + 1} 步`);
   if (failure) detail.append(el('p', '失败阶段：' + failure, 'bad'));

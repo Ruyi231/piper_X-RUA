@@ -104,7 +104,7 @@ def _load_evidence(row):
     payload = (row.get('grasp') or {}).get('payload')
     if not payload:
         return {}
-    return dict(payload={k: payload[k] for k in ('mode', 'samples') if k in payload})
+    return dict(payload={k: payload[k] for k in ('mode', 'samples', 'reason', 'pad_cells') if k in payload})
 
 
 def _failure_evidence(row):

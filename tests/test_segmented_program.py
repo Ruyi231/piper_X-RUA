@@ -26,7 +26,9 @@ def segment(robot, frame, actions, *, compare=False, finish='hold'):
         req = CompareProgramsRequest(frame_id=fid, programs=[dict(actions=actions, finish=finish)])
     else:
         req = plan
-    views = robot.skill_views(fid, program=True, moving_arm=plan.pickup_arm)
+    # Match Controller._skill: comparison uses one mask per candidate arm.
+    masks = dict(moving_arms=(plan.pickup_arm,) if plan.pickup_arm else ()) if compare else dict(moving_arm=plan.pickup_arm)
+    views = robot.skill_views(fid, program=True, **masks)
     return motion_program.run(robot, req, Event(), views, preview=compare,
                               refresh=lambda: robot.verification_views(fid, views))
 

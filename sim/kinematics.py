@@ -176,10 +176,10 @@ class ObservedWorld:
                 return True
         return False
 
-    def pickup(self, data, arm, width_mm):
+    def pickup(self, data, arm, width_mm, *, evidence=None):
         scene = copy(self)
         scene.support = Support.detect(self, data, arm)
-        ids = pickup_indices(scene, data, arm, width_mm)
+        ids = pickup_indices(scene, data, arm, width_mm, evidence=evidence)
         if ids is None:
             return self
         origin, axes = tcp_frame(data, arm)

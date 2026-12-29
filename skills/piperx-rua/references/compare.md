@@ -39,7 +39,7 @@ r = batch.compare(receipt_id=rid)
 
 - `compare-programs --frame-id ID --programs JSON [--brief]`，`-` 从 stdin 读 JSON。数组容量 1–4，每项 `{arm?, actions, finish?, hold_reason?}` 是同一阶段的一套候选动作。各项从同一初态独立预检，不串接、不实动、不自动选案。
 - `duplicate_of` 表示重复方案，`similar_pickup_to` 只表示起手夹姿相近，不说明路径相同或夹姿有错。`reused_prefix_steps` 是同批复用的预检步数，不是实动。
-- 首次抓取看每行 `payload`（预览/执行摘要在顶层）。`tracked` 表示按 `samples` 个可见表面样本验证负载，不能保证背面净空。`static` 或缺失不证明负载可穿过狭口或在下一段被追踪；若路线依赖这些证据，不能仅凭 `ok` 执行。先在同帧核对轮廓与净空，无法证实就停。
+- 首次抓取看每行 `payload`（预览/执行摘要在顶层）。`tracked` 表示按 `samples` 个可见表面样本验证负载，不能保证背面净空。`static` 或缺失不证明负载可穿过狭口或在下一段被追踪；若路线依赖这些证据，不能仅凭 `ok` 执行。`pad_cells` 为 TCP −Y/+Y 两侧覆盖的独立格数，不是实际接触；`reason` 区分缺侧面（`missing_pad_support`）、多连通面、碎片、周边包围或其他归属不足。自主核对轮廓和净空；需要补观测仅在获准且空爪时按 [感知规程](perception.md) 取新帧重验，无法证实就停。
 - 定位冲突看失败行的 `collision.kind`、`parts` 和 `xyz_mm`（如有）。`clearance_mm` 为有符号间隙，负值表示重叠；`kind=tcp` 时是相对 TCP 下限的余量。TCP 间距充足也可能有连杆碰撞。`normal_0_to_1` 是接触法向，不是可行路径。按 [诊断](recovery.md) 自主改案。
 
 ## PowerShell 等价入口

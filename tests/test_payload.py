@@ -70,6 +70,23 @@ def test_uncertain_identity_never_carves_a_jaw_volume():
         np.testing.assert_allclose(world.points*1000, cloud)
 
 
+def test_surface_rejection_reports_geometry_not_a_replacement_action():
+    data, points = frames(), surface()
+    for cloud, reason in [(points, None), (points[:10], 'sparse_surface'),
+                          (points[points[:, 1] < 10], 'missing_pad_support'),
+                          (points[abs(points[:, 1]) > 6], 'ambiguous_components')]:
+        world = ObservedWorld(cloud)
+        detail = {}
+        moving = world.pickup(data, 'left', 32., evidence=detail)
+        assert (moving is world) == (reason is not None)
+        assert detail.get('reason') == reason and set(detail) <= {'pad_cells', 'reason'}
+        if reason == 'missing_pad_support':
+            assert detail['pad_cells'][0] >= 3 and detail['pad_cells'][1] == 0
+        elif reason != 'sparse_surface':
+            assert min(detail['pad_cells']) >= 3
+        np.testing.assert_allclose(world.points*1000, cloud)
+
+
 def rotate_plan(yaw, z):
     # Recorded agent-selected waypoints are test fixtures, not a planning rule.
     def move(height, angle):

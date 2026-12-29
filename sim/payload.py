@@ -84,27 +84,37 @@ def _single_core(samples, edges, *, registered=None):
     return np.count_nonzero(sizes >= 25) == 1
 
 
-def pickup_indices(world, data, arm, width_mm):
+def pickup_indices(world, data, arm, width_mm, *, evidence=None):
     """Require one compact connected surface at BOTH jaw faces, not a TCP crop.
 
     Index the original returns so that even a nearby unassigned point remains
     an obstacle. No object identity, mesh, segmentation label or simulated pose.
     """
+    def unresolved(reason):
+        if evidence is not None:
+            evidence['reason'] = reason
+        return None
+
     origin, axes = tcp_frame(data, arm)
     radius = .12
     ids = _nearby(world, origin, radius)
     if len(ids) < 25:
-        return None
+        return unresolved('sparse_surface')
     points = world.points[ids]*1000
     local = (points-origin*1000) @ axes
     x, y, z = local.T
     face = (abs(x) <= 12) & (abs(z) <= 11) & (abs(abs(y)-width_mm/2) <= 3)
-    if min(np.count_nonzero(face & (y*sign > 0)) for sign in (-1, 1)) < 3:
-        return None
+    # Distinct observed cells by signed TCP Y. These are not measured
+    # contacts; a later bilateral close is still required.
+    cells = [len(spatial_samples(local[face & (y*sign > 0)])) for sign in (-1, 1)]
+    if evidence is not None:
+        evidence['pad_cells'] = cells
+    if min(cells) < 3:
+        return unresolved('missing_pad_support')
 
     graph = _surface_graph(points)
     if graph is None:
-        return None
+        return unresolved('insufficient_topology')
     samples, pairs, components, labels = graph
     votes = np.bincount(labels[face])
     label = votes.argmax()
@@ -112,17 +122,17 @@ def pickup_indices(world, data, arm, width_mm):
     # Competing components, clipped components and merged enclosures stay put.
     if (votes.sum()-votes[label] >= 3 or np.count_nonzero(components == label) < 25 or
             min(len(spatial_samples(local[chosen & face & (y*sign > 0)])) for sign in (-1, 1)) < 3):
-        return None
+        return unresolved('ambiguous_components')
     edges = pairs[components[pairs[:, 0]] == label]
     if not _single_core(samples, edges):
-        return None
+        return unresolved('ambiguous_components')
     target = points[chosen]
     span = np.ptp(target, axis=0)
     base = world.support.level*1000 if world.support else 0.
     if (np.linalg.norm(local[chosen], axis=1).max() >= radius*1000-4 or
             span.max() > MAX_SPAN or span[:2].min() > 100 or target[:, 2].min() < base or
             target[:, 2].max()-base > MAX_HEIGHT):
-        return None
+        return unresolved('uncertain_extent')
     # A fragmented silhouette or a surrounding lower rim may be a different
     # instance (e.g. picking a protruding object out of an enclosure). Never
     # convert an uncertain grouping into clearance for a return path.
@@ -133,15 +143,15 @@ def pickup_indices(world, data, arm, width_mm):
         # Veto even a loosely connected rival, or substantial fragmentation.
         # None of these points (even a single pixel) ever leaves the static tree.
         if len(fragments) > .02*np.count_nonzero(components == label):
-            return None
+            return unresolved('fragmented_surface')
         nearby = cKDTree(fragments).query_pairs(8., output_type='ndarray')
         if np.bincount(_components(len(fragments), nearby)).max() >= 12:
-            return None
+            return unresolved('fragmented_surface')
     dx, dy, dz = (target-origin*1000).T
     lower = (dz < -12) & (np.hypot(dx, dy) > width_mm/2+5)
     sectors, _ = np.histogram(np.arctan2(dy[lower], dx[lower]), 12, (-np.pi, np.pi))
     if np.count_nonzero(sectors >= 3) >= 9:
-        return None
+        return unresolved('surrounding_surface')
     return ids[chosen]
 
 

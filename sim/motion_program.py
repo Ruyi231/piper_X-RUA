@@ -138,10 +138,11 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             if error:
                 return None, i, error
             if geometry and name == 'close' and not donor:
-                robot.world = robot.world.pickup(d, arm, expected)
+                detail = {}
+                robot.world = robot.world.pickup(d, arm, expected, evidence=detail)
                 load = robot.world.payload
                 program.grasp['payload'] = dict(mode='tracked' if load else 'static',
-                                                samples=load.tree.n if load else 0)
+                                                samples=load.tree.n if load else 0, **detail)
             elif geometry and name == 'open':
                 robot.world = robot.world.release(d, arm, holds)
         elif action.type == 'assert_grasp':
