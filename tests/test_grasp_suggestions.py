@@ -7,7 +7,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from shared.schemas import EvaluateGraspsRequest
-from sim import local_grasps, perception
+from sim import surface_grasps, perception
 from sim.grasp_suggestions import suggest
 from sim.region_profile import summarize, summarize_patch
 from tests.test_local_grasps import _box, _segment, _wall
@@ -51,7 +51,7 @@ def test_weak_ambiguous_or_mismatched_evidence_never_reaches_planner(monkeypatch
     def unexpected(*args, **kwargs):
         pytest.fail('missing or inconsistent target evidence')
 
-    monkeypatch.setattr(local_grasps, 'propose', unexpected)
+    monkeypatch.setattr(surface_grasps, 'propose', unexpected)
     segment = _segment(_box(12, 10, 4, 32))
     points = segment.points
     geometry = summarize(segment, points[0])
@@ -67,12 +67,12 @@ def test_weak_ambiguous_or_mismatched_evidence_never_reaches_planner(monkeypatch
 def test_ignore_unsupported_pad_band_gap_variants_and_swapped_jaws(monkeypatch):
     segment = _segment(_box(12, 10, 4, 32))
     geometry = summarize(segment, segment.points[0])
-    pose = local_grasps.LocalCandidate('body', np.zeros(2), np.array([0., 0., 18.]),
+    pose = surface_grasps.LocalCandidate('body', np.zeros(2), np.array([0., 0., 18.]),
                                        Rotation.identity(), 20., 85., 32., opening_mm=42.)
     options = [replace(pose, xyz=pose.xyz + [0, 0, 40]), pose, replace(pose, opening_mm=32.),
                replace(pose, rotation=Rotation.from_euler('z', 180, degrees=True)),
                replace(pose, xyz=pose.xyz + [0, 0, 6])]
-    monkeypatch.setattr(local_grasps, 'propose', lambda *_: options)
+    monkeypatch.setattr(surface_grasps, 'propose', lambda *_: options)
     rows = suggest(segment, geometry)
     assert [row['xyz_mm'][2] for row in rows] == [18., 24.]
     assert all(row['opening_mm'] == 42 for row in rows)

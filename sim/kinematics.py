@@ -14,7 +14,7 @@ from . import perception
 from .ik_solver import arm_slice
 from .payload import Carry, Payload, Support, pickup_indices, tcp_frame
 from .safety import contact_error, neighbor_pairs, reject, unsafe
-from .scene_builder import ARMS, MODEL, OUT
+from .robot_assets import ARMS, MODEL, OUT
 
 
 @dataclass(frozen=True)

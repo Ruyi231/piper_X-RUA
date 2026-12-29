@@ -1,7 +1,7 @@
 """Optional world-mm pose hypotheses for a single measured region, not a motion plan."""
 import numpy as np
 
-from . import grasp_planner, local_grasps
+from . import surface_grasps
 from .perception import Segment
 
 
@@ -52,9 +52,9 @@ def suggest(segment: Segment | None, geometry: dict) -> list[dict]:
         return []
     try:
         # propose adds the target to the obstacle cloud for its swept-volume test.
-        options = local_grasps.propose(segment, segment.obstacles)
+        options = surface_grasps.propose(segment, segment.obstacles)
         # A broad silhouette alone need not support the width at the actual pads.
-        supported = [g for g in options if grasp_planner.closing_risk(points, g) is None]
+        supported = [g for g in options if surface_grasps.closing_risk(points, g) is None]
     except (ValueError, np.linalg.LinAlgError, FloatingPointError):
         # Includes VisionError (no grasp/clearance) and degenerate geometric fits.
         return []

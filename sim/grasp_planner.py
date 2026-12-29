@@ -1,40 +1,12 @@
-"""Tabletop parallel-jaw proposals from observed surfaces only (mm, degrees)."""
+"""Compatibility-only part requests for the original HTTP grasp endpoints."""
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .perception import VisionError
-
-
-@dataclass
-class Candidate:
-    part: str
-    center: np.ndarray
-    xyz: np.ndarray
-    rotation: Rotation
-    width: float
-    score: float
-    height: float
-    support_mm: float = 0.
-    rim_mm: float = 0.
-    loaded: bool = False
-    release_min: float = 0.
-
-    @property
-    def rpy(self):
-        return self.rotation.as_euler('xyz', degrees=True)
-
-    @property
-    def approach(self):
-        return -self.rotation.as_matrix()[:, 2]
-
-    def describe(self):
-        return dict(part=self.part, release_min_mm=self.release_min, protruding_load=self.loaded,
-                    support_mm=self.support_mm, rim_mm=self.rim_mm,
-                    xyz_mm=self.xyz.tolist(), rpy_deg=self.rpy.tolist(),
-                    approach=self.approach.tolist(), width_mm=self.width,
-                    opening_mm=min(100., self.width+22), score=self.score)
+from .surface_grasps import (Candidate, closing_risk, _closing_evidence, _directions,
+                             _rank_key, _score, _support, _tilts)
 
 
 @dataclass(frozen=True)
@@ -91,82 +63,6 @@ def ring_profile(points, support):
         if np.count_nonzero(abs(np.linalg.norm(lower-center, axis=1)-radius) < 5) >= 40:
             return Ring(center, radius, level, True)
     return Ring(*tip, top, False) if tip else None
-
-
-def _directions(xy):
-    # PCA supplies object axes; the minimum-area rectangle is less sensitive
-    # to the two cameras sampling opposite faces at different densities.
-    _, axes = np.linalg.eigh(np.cov(xy.T))
-    angles = np.arange(0., 90., 2.)
-    basis = np.array([np.cos(np.deg2rad(angles)), np.sin(np.deg2rad(angles))])
-    span = np.ptp(xy @ basis, axis=0)*np.ptp(xy @ np.vstack((-basis[1], basis[0])), axis=0)
-    best = angles[span.argmin()]
-    return [best, best+90, np.rad2deg(np.arctan2(*axes[::-1, 1])), 0., 45., -45.]
-
-
-def _support(xy, normal):
-    """PCA normals on the two support strips; reject isolated point contacts."""
-    depth = xy @ normal
-    lo, hi = np.percentile(depth, [.4, 99.6])
-    quality = []
-    for edge in (lo, hi):
-        strip = xy[abs(depth-edge) < 2.5]
-        if len(strip) < 4:
-            return 0., 0.
-        values, axes = np.linalg.eigh(np.cov(strip.T))
-        quality.append(abs(axes[:, 0] @ normal)*min(1., np.sqrt(max(0., values[1]))/4))
-    return hi-lo, min(quality)
-
-
-def _tilts(strategy, *, outward, dense=False):
-    # Pitch about the closing axis leaves both fingers level. An outward
-    # approach constraint may discard samples, never add favoured angles.
-    # Fixed views search one height; fusion spends its extra budget on
-    # multiple heights, yaws and openings instead.
-    angles = (10, 15, 22, 25, 40) if dense else (15, 25, 40)
-    grid = {'top': (0,), 'tilted': [t for a in angles for t in (a, -a)], 'side': (70, -70)}
-    return [t for kind, values in grid.items() if strategy in ('auto', kind)
-            for t in values if not outward or t >= 0]
-
-
-def _score(quality, contact, width, tilt, origin, center, mid):
-    # Use the same payload reference for all contact regions. Horizontal
-    # eccentricity increases load torque; a narrow grip is not itself better.
-    lever = np.linalg.norm(origin[:2]-center)
-    lost_margin = max(0., width+22-100)
-    score = (75*quality + 15*contact - .22*abs(tilt) - .20*lever
-             - .22*abs(origin[2]-mid) - .40*lost_margin)
-    return round(float(score), 10)  # Ignore roundoff in equivalent rotations.
-
-
-def _rank_key(g):
-    # Break ties by pose, not discovery order. Opposite jaw directions are
-    # equivalent for alignment with the nominal closing axis.
-    return (-g.score, -abs(g.rotation.as_matrix()[1, 1]), *g.xyz,
-            *g.rotation.as_quat(), g.width, getattr(g, 'opening_mm', 0.))
-
-
-def closing_risk(points, grasp):
-    """Compare the actual pad band with the silhouette and wider shank sweep."""
-    local = (points-grasp.xyz) @ grasp.rotation.as_matrix()
-    return _closing_evidence(*local.T, grasp.width)[0]
-
-
-def _closing_evidence(x, y, z, expected):
-    band = y[(abs(x) <= 12) & (abs(z) <= 10)]
-    if len(band) < 16 or np.count_nonzero(band < -2) < 4 or np.count_nonzero(band > 2) < 4:
-        return 'uncertain_width', 0.
-    low, high = np.percentile(band, [.4, 99.6])
-    width = high-low
-    if abs(width-expected) > 2 or abs(high+low) > 3:
-        return 'uncertain_width', 0.
-    # The shank's inner face is recessed just 2 mm from each pad. Keep
-    # 1 mm for compliance and registration; ignore isolated depth specks.
-    reach = abs(y[(abs(x) < 20) & (z > 9) & (z < 67)])
-    if np.count_nonzero((reach > width/2+1) & (reach < expected/2+34)) >= 3:
-        return 'shank_clearance', 0.
-    # Symmetric pad distances reduce the push before bilateral contact.
-    return None, 1.-abs(high+low)/3
 
 
 def candidates(points, part='auto', strategy='auto', *, segment=None, ring=None, upper_band=False):

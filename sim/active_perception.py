@@ -10,7 +10,7 @@ from scipy.ndimage import uniform_filter
 from scipy.spatial.transform import Rotation
 
 from shared.schemas import Arc, Linear, SkillProgress
-from . import frame_guard, grasp_planner, perception
+from . import frame_guard, perception
 from .ik_solver import pose
 from .kinematics import Kinematics
 from .motion_program import _execute, _prepare
@@ -67,27 +67,6 @@ def _survey(req, views, *, destination=None):
     elif segment.rim_mm > segment.support_mm+5:
         reason = 'occlusion'
     return Survey(uv, anchor, segment, reason, pitch)
-
-
-def assess(req, views):
-    survey = _survey(req, views, destination=req.destination_uv)
-    segment = survey.segment
-    if segment is None or req.scan == 'always':
-        return survey
-    if req.grasp_part == 'handle':
-        survey.reason = 'fine_part'
-    elif req.scan == 'auto' and not survey.reason:
-        # A dense lid can conceal a narrower wall or an overhanging shoulder.
-        # Check the preferred pose before spending time on whole-path IK.
-        try:
-            preferred = grasp_planner.candidates(segment.points, req.grasp_part, req.strategy, segment=segment)[0]
-        except VisionError as exc:
-            if exc.code not in ('NO_GRASP', 'GRIPPER_CLEARANCE'):
-                raise
-            survey.reason = exc.code
-        else:
-            survey.reason = grasp_planner.closing_risk(segment.points, preferred)
-    return survey
 
 
 def analyze_region(robot, req, views, refresh, capture, cancel, result):

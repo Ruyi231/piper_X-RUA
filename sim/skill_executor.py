@@ -1,4 +1,4 @@
-"""Single-admission local skills. Plan on disposable data; only the PD driver moves."""
+"""Compatibility HTTP executor. Agent-defined programs never call this module."""
 from copy import copy
 from time import perf_counter
 
@@ -320,8 +320,29 @@ def _plan_once(robot, req, cancel, views, *, fused=None, result=None):
     return prepared, result
 
 
+def _assess(req, views):
+    survey = active_perception._survey(req, views, destination=req.destination_uv)
+    segment = survey.segment
+    if segment is None or req.scan == 'always':
+        return survey
+    if req.grasp_part == 'handle':
+        survey.reason = 'fine_part'
+    elif req.scan == 'auto' and not survey.reason:
+        # A dense lid can conceal a narrower wall or an overhanging shoulder.
+        # Check the preferred pose before spending time on whole-path IK.
+        try:
+            preferred = grasp_planner.candidates(segment.points, req.grasp_part, req.strategy, segment=segment)[0]
+        except perception.VisionError as exc:
+            if exc.code not in ('NO_GRASP', 'GRIPPER_CLEARANCE'):
+                raise
+            survey.reason = exc.code
+        else:
+            survey.reason = grasp_planner.closing_risk(segment.points, preferred)
+    return survey
+
+
 def _active(robot, live, req, cancel, views, refresh, scan, result, start):
-    survey = active_perception.assess(req, views)
+    survey = _assess(req, views)
     if not survey.reason:
         # A simple target should incur no extra motion. Only missing geometric
         # evidence may upgrade a dry run to a survey, never a live failure.

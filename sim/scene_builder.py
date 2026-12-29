@@ -9,14 +9,11 @@ from scipy.spatial.transform import Rotation
 from shared.objects import GSO_BINS, GSO_HOMES, GSO_LAYOUTS, WORK_ITEMS
 from shared.scenes import SCENES
 from .ik_solver import arm_slice, solve
+from .robot_assets import ARMS, MODEL, OUT, ROOT
 from .safety import neighbor_pairs
 from .task_stations import STATIONS, add_station
 from .workcell import BASE_X, decor, studio, textures
 
-ROOT = Path(__file__).resolve().parents[1] / 'assets' / 'piper_x'
-OUT = ROOT / 'mjcf'
-MODEL = OUT / 'dual.xml'
-ARMS = ('left', 'right')
 # Cube y and bin y; the relay scene leaves (0,0) free for a table handoff.
 LAYOUTS = {'single_pick_place': (.1, -.1), 'bimanual_handover': (.2, -.2)}
 # Rigid risers keep vertical grasps away from the J4 stop at the far corners.
