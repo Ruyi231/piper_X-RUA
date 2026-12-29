@@ -27,6 +27,16 @@ class Channel:
         self.updated.set()
         self.updated = asyncio.Event()
 
+    def subscribe(self):
+        self.count += 1
+        self.active.set()
+
+    def unsubscribe(self):
+        self.count -= 1
+        if not self.count:
+            self.active.clear()
+            self.clear()
+
     def publish(self, jpeg):
         now = monotonic()
         if self.last:
@@ -52,6 +62,7 @@ class Streams:
         self.driver = driver
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="piper-render")
         self.channels = {name: Channel() for name in CAMERAS}
+        self.tap = None
         self.closed = False
         self.tasks = [asyncio.create_task(self._produce(k, v)) for k, v in self.channels.items()]
 
@@ -65,6 +76,16 @@ class Streams:
         # Timestamp the actual render start, not the executor submission.
         render = getattr(self.driver, 'stream_image', self.driver.render)
         return monotonic(), render(camera)
+
+    def set_tap(self, callback):
+        """An optional all-camera subscriber. No second render or JPEG encode."""
+        if (self.tap is None) != (callback is None):
+            for channel in self.channels.values():
+                if callback is None:
+                    channel.unsubscribe()
+                else:
+                    channel.subscribe()
+        self.tap = callback
 
     async def _produce(self, camera, channel):
         loop = asyncio.get_running_loop()
@@ -82,6 +103,12 @@ class Streams:
                     jpeg = await asyncio.to_thread(self.driver.encode_stream, jpeg, camera)
                 if generation == channel.generation:
                     channel.publish(jpeg)
+                    if self.tap is not None:
+                        try:
+                            self.tap(camera, start, jpeg)
+                        except Exception:
+                            log.exception('Frame recorder detached')
+                            self.set_tap(None)
                 del jpeg
             except Exception:
                 if generation != channel.generation:
@@ -101,8 +128,7 @@ class Streams:
 
     async def frames(self, camera: Camera):
         channel = self.channels[camera]
-        channel.count += 1
-        channel.active.set()
+        channel.subscribe()
         generation = channel.generation
         try:
             last = None
@@ -113,13 +139,11 @@ class Streams:
                 last = channel.sequence
                 yield channel.frame
         finally:
-            channel.count -= 1
-            if not channel.count:
-                channel.active.clear()
-                channel.clear()
+            channel.unsubscribe()
 
     async def close(self):
         self.closed = True
+        self.set_tap(None)
         for channel in self.channels.values():
             channel.clear()
         for task in self.tasks:

@@ -44,6 +44,13 @@ POST `/api/episode/start` `{task_name,notes?}` → `{episode_id}`；POST `/api/e
 
 GET `/api/stream/{cam_id}` → multipart/x-mixed-replace；每段 image/jpeg，640×480、质量 78、目标 12–15 Hz（GSO 场景验收下限 10 Hz）。cam_id 为 head_overview、table_side、left_wrist、right_wrist。每路仅缓存最新帧，无订阅不渲染。
 
+## 本地录像（非控制接口）
+
+- `POST /api/recordings/start`、`POST /api/recordings/stop` 空体 → `{ok,code,id?,message?}`；一次只录一份，不改变 Episode、控制权、相机帧令牌和急停锁存。手动停止等待文件封口，不等待运动完成；服务正常退出也封口。无订阅者时也录全部四路，复用同一批 640×480 JPEG，不渲染第二份。
+- `GET /api/recordings/status` → `{active:摘要或null}`；`GET /api/recordings` 另有按新到旧的 `recordings`。摘要含 `id,started_at,duration_ms,status,error,dropped,bytes,event_count,cloud_count`。后台队列满丢采样而不阻控制；`dropped` 为丢弃项总数。单次至多约 15 分钟 / 768 MiB 媒体 / 2048 请求，预留 1 GiB，不自动删除旧录像。状态 `recording/ready/limited/error`。
+- `GET /api/recordings/{id}` 获取已封口时间轴：`cameras[相机]` 是实际每帧拍摄时间（起录后 ms）；`samples` 是左右臂 TCP、RPY 与夹爪实测；`events` 记录实际到达的请求，未返回即停录标 `IN_PROGRESS`，不能据此认定成功或重试。无物体坐标真值、无 Agent 内部思考。数据存放在 `EPISODE_DIR` 同级的 `recordings/<32位小写hex>/`。
+- `GET /api/recordings/{id}/video/{camera}` 下载可独立播放的 MJPEG AVI（平均帧率）；`GET /api/recordings/{id}/frames/{camera}/{index}` 获取原始 JPEG，按 0 起帧号随机访问。浏览器回放用各自真实时间戳对齐，不用视频中的平均帧率推算。
+
 ## Robot-Use Agent（RUA，MuJoCo 仿真）
 
 以下 5 个接口均写 Episode，锁存期间返回 `ok=false,code=ESTOP_ACTIVE`，Mock 返回 `UNSUPPORTED`。参数非法为 HTTP 422。其余以 HTTP 200 JSON 内的 `ok`、`code`、`valid` 或 `reachable` 判断。原控制接口保持 `ActionResponse`；RUA 不返回物体真值。所有动作不得自动重试。

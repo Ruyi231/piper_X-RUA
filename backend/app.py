@@ -25,6 +25,7 @@ from shared.schemas import (
 )
 from .episode_logger import EpisodeLogger
 from .streams import Streams
+from . import recordings
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ class Controller:
             self.run_skill = run
         self.episodes = EpisodeLogger(directory)
         self.streams = Streams(driver)
+        self.recordings = recordings.Recordings(self.streams, directory.parent / 'recordings')
         self.lock = asyncio.Lock()
         self.cancel = None
         self.active_task = None
@@ -103,6 +105,7 @@ class Controller:
         self.last_action = ActionResult(**{k: fields[k] for k in ActionResult.model_fields})
         state = self.state()
         if entry is not None:
+            self.recordings.finish(start, entry, fields)
             entry.update(**result.model_dump(exclude={'geometry': {'points_mm'}}), step_ms=self.last_ms, after=state.model_dump())
         if entry is not None and entry['action'] in PROGRAMS:
             return ProgramResponse(**fields, step_ms=self.last_ms)
@@ -134,6 +137,7 @@ class Controller:
         # fresh photos, live depths, scans, resets or motion behind a read.
         start = monotonic()
         entry = self.episodes.begin(action, req, self.mode, self.state())
+        self.recordings.begin(start, entry)
         quick = action == 'look'
         frame_id = getattr(req, 'frame_id', None)
         blocker = self._sensor_blocker(action, frame_id)
@@ -169,6 +173,7 @@ class Controller:
                           motion_enabled=self.runtime == 'sim' and not self.estop,
                           scene=entry['before']['scene'], capture_ms=elapsed)
         # Avoid retaining large RGB-D arrays for the lifetime of an episode.
+        self.recordings.finish(start, entry, result)
         logged = result
         if entry['action'] == 'get_pointcloud':
             logged = {k: v for k, v in result.items() if k not in ('uv', 'xyz_mm')}
@@ -242,6 +247,7 @@ class Controller:
         before = self.state()
         before.estop = previous_latch
         entry = self.episodes.begin(action, req, self.mode, before)
+        self.recordings.begin(start, entry)
         if action == "estop":
             self.estop = req.active
             return self.finish(ActionResult(), start, entry)
@@ -405,7 +411,10 @@ class Controller:
                 await asyncio.gather(*self.sensors)
             await asyncio.to_thread(self.episodes.save, self.episodes.seal(task_success=self.driver.state().task_success))
         finally:
-            await self.streams.close()
+            try:
+                await self.recordings.stop()
+            finally:
+                await self.streams.close()
 
 
 def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | None = None) -> FastAPI:
@@ -421,6 +430,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
             await control.close()
 
     api = FastAPI(lifespan=lifespan)
+    recordings.install(api)
 
     @api.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
