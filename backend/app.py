@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 PROGRAMS = {"analyze_region", "compare_programs", "preview_trajectory", "execute_program", "evaluate_grasp", "evaluate_grasps", "inspect_grasps"}
 SKILLS = PROGRAMS | {"tidy_item", "plan_grasp", "pick_and_place", "execute_sequence"}
 PLANNING = {"move_arc", "move_trajectory", "check_reachability"}
+MAX_FRAME_READS = 8
 
 
 def make_backend() -> RobotBackend:
@@ -79,9 +80,10 @@ class Controller:
         self.lock = asyncio.Lock()
         self.cancel = None
         self.active_task = None
-        self.resetting = False
-        self.sensor_task = None
-        self.sensor_cancel = None
+        self.active_command = None
+        self.sensors = {}  # task -> (operation, frozen frame ID), event loop only
+        self.sensor_cancel = Event()
+        self.sensor_slots = asyncio.Semaphore(2)  # bound full-frame CPU/memory, GL stays single-threaded
         self.estop = False
         self.mode = "manual"
         self.last_command = None
@@ -112,26 +114,55 @@ class Controller:
             return PlanResponse(**fields, step_ms=self.last_ms)
         return ActionResponse(**fields, step_ms=self.last_ms, state=state)
 
+    def _sensor_blocker(self, action, frame_id):
+        if self.active_command == 'reset':
+            return 'reset', 'reset'
+        if self.sensors:
+            owner, token = next(iter(self.sensors.values()))
+            if not frame_id or not token:
+                return 'exclusive_sensor', owner
+            if token != frame_id:
+                return 'different_frame', owner
+            if len(self.sensors) >= MAX_FRAME_READS:
+                return 'frame_read_limit', owner
+        if action == 'look' and self.lock.locked():
+            return 'control', self.active_command
+        return None
+
     async def sensor(self, action, req):
-        # A single read-only job may overlap a move. Never queue stale photos
-        # behind other photos or allow the log to seal an unfinished entry.
+        # Only immutable reads of the SAME exposure can overlap. Never queue
+        # fresh photos, live depths, scans, resets or motion behind a read.
         start = monotonic()
         entry = self.episodes.begin(action, req, self.mode, self.state())
         quick = action == 'look'
-        busy = self.sensor_task is not None or self.resetting or (quick and self.lock.locked())
-        if self.estop or busy or not hasattr(self.driver, 'capture_observation'):
-            code = 'ESTOP_ACTIVE' if self.estop else ('BUSY' if busy else 'UNSUPPORTED')
-            return self._sensor_result(entry, start, dict(ok=False, code=code))
+        frame_id = getattr(req, 'frame_id', None)
+        blocker = self._sensor_blocker(action, frame_id)
+        if self.estop or (self.sensors and self.sensor_cancel.is_set()):
+            return self._sensor_result(entry, start, dict(ok=False, code='ESTOP_ACTIVE'))
+        if blocker:
+            reason, owner = blocker
+            return self._sensor_result(entry, start, dict(
+                ok=False, code='BUSY', busy_reason=reason, blocking_action=owner,
+                message=f'当前请求未获准：{owner} 占用（{reason}）', failure_phase='admission'))
+        if not hasattr(self.driver, 'capture_observation'):
+            return self._sensor_result(entry, start, dict(ok=False, code='UNSUPPORTED'))
         # A control-ready frame must not straddle a motion. Reserve admission
         # only for the short exposure/save, never while the agent reads it.
         if quick:
             await self.lock.acquire()
-        self.sensor_cancel = Event()
-        self.sensor_task = asyncio.create_task(self._sense(action, req, entry, start, self.sensor_cancel))
-        return await asyncio.shield(self.sensor_task)
+        if not self.sensors:
+            self.sensor_cancel = Event()
+        task = asyncio.create_task(self._sense(action, req, entry, start, self.sensor_cancel))
+        self.sensors[task] = (action, frame_id)
+        return await asyncio.shield(task)
 
     def _sensor_result(self, entry, start, result):
         elapsed = round((monotonic()-start)*1000, 3)
+        if not result['ok']:
+            result.update(executed=False, failed_stage=entry['action'])
+            result.setdefault('failure_phase', 'perception')
+            if entry['action'] == 'pixel_to_3d':
+                result.update(valid=False, xyz_mm=None, depth_m=None, height_above_table_mm=None)
         if entry['action'] == 'look':
             result.update(busy=self.lock.locked() or result['code'] == 'BUSY', estop=self.estop,
                           control_mode=self.mode, runtime=self.runtime,
@@ -145,46 +176,55 @@ class Controller:
         return result
 
     async def _sense(self, action, req, entry, start, cancel):
-        loop = asyncio.get_running_loop()
         try:
-            if action in ('look', 'observe'):
-                capture = self.driver.capture_observation
-                save = self.driver.save_observation
-                if action == 'look':
-                    save = partial(save, grid_camera='head_overview')
-                    capture = partial(capture, cameras=('head_overview', 'table_side'))
-                frame = await loop.run_in_executor(self.streams.worker, capture)
-                directory = self.episodes.directory.parent / 'observations' / frame[1]['frame_id']
-                payload = await asyncio.to_thread(save, frame, directory, req.overlay_grid)
-                if action == 'look':
-                    head = payload['cameras']['head_overview']
-                    payload = dict(frame_id=payload['frame_id'], head_path=head['rgb_path'],
-                                   grip_state=payload.get('grip_state'),
-                                   grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
-                                   jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
-            elif isinstance(req, RegionRequest):
-                from sim.perception import region
-                # Release the single GL worker before computing full-ROI statistics.
-                image = await loop.run_in_executor(self.streams.worker, self.driver.capture_region_depth, req)
-                if image is None:
-                    payload = dict(code='STALE_FRAME')
+            async with self.sensor_slots:
+                if cancel.is_set():
+                    payload = {}
                 else:
-                    payload = await asyncio.to_thread(region, *image, req, include_points=action == 'get_pointcloud')
-            else:
-                capture = partial(self.driver.pixel_to_3d, **req.model_dump())
-                payload = await loop.run_in_executor(self.streams.worker, capture)
+                    payload = await self._read_sensor(action, req)
+            token = getattr(req, 'frame_id', None)
+            if token and hasattr(self.driver, 'frame_current') and not self.driver.frame_current(token):
+                # An execution or scan can consume the token while CPU work is in flight.
+                payload = dict(code='STALE_FRAME')
             code = payload.pop('code', 'OK')
             result = dict(ok=code == 'OK', code=code, **payload)
-            if cancel.is_set():
-                result = dict(ok=False, code='ESTOP_ACTIVE')
         except Exception:
             logger.exception('RGB-D request failed')
             result = dict(ok=False, code='SENSOR_ERROR')
         finally:
-            self.sensor_task = self.sensor_cancel = None
+            self.sensors.pop(asyncio.current_task())
             if action == 'look':
                 self.lock.release()
+        if cancel.is_set():
+            result = dict(ok=False, code='ESTOP_ACTIVE')
         return self._sensor_result(entry, start, result)
+
+    async def _read_sensor(self, action, req):
+        loop = asyncio.get_running_loop()
+        if action in ('look', 'observe'):
+            capture = self.driver.capture_observation
+            save = self.driver.save_observation
+            if action == 'look':
+                save = partial(save, grid_camera='head_overview')
+                capture = partial(capture, cameras=('head_overview', 'table_side'))
+            frame = await loop.run_in_executor(self.streams.worker, capture)
+            directory = self.episodes.directory.parent / 'observations' / frame[1]['frame_id']
+            payload = await asyncio.to_thread(save, frame, directory, req.overlay_grid)
+            if action == 'observe':
+                return payload
+            head = payload['cameras']['head_overview']
+            return dict(frame_id=payload['frame_id'], head_path=head['rgb_path'],
+                        grip_state=payload.get('grip_state'),
+                        grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
+                        jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
+        if isinstance(req, RegionRequest):
+            from sim.perception import region
+            image = await loop.run_in_executor(self.streams.worker, self.driver.capture_region_depth, req)
+            if image is None:
+                return dict(code='STALE_FRAME')
+            return await asyncio.to_thread(region, *image, req, include_points=action == 'get_pointcloud')
+        capture = partial(self.driver.pixel_to_3d, **req.model_dump())
+        return await loop.run_in_executor(self.streams.worker, capture)
 
     async def command(self, action, req):
         start = self.last_command = monotonic()
@@ -197,7 +237,7 @@ class Controller:
             self.estop = True
             if self.cancel is not None:
                 self.cancel.set()
-            if self.sensor_cancel is not None:
+            if self.sensors:
                 self.sensor_cancel.set()
         before = self.state()
         before.estop = previous_latch
@@ -209,13 +249,17 @@ class Controller:
             return self.finish(ActionResult(ok=False, code="ESTOP_ACTIVE", message="E-stop latched"), start, entry)
         if self.runtime == 'shadow' and not read_only(action, req):
             return self.finish(ActionResult(ok=False, code='UNSUPPORTED', message='shadow 只读：禁止运动、近拍或复位'), start, entry)
-        if self.lock.locked() or (action == 'reset' and self.sensor_task):
-            return self.finish(ActionResult(ok=False, code="BUSY", message="Robot is busy"), start, entry)
+        if self.lock.locked() or (action == 'reset' and self.sensors):
+            owner = self.active_command or next(iter(self.sensors.values()), ('control', None))[0]
+            error = dict(ok=False, code="BUSY", message=f"当前请求未获准：{owner} 占用")
+            if action in SKILLS:
+                return self.finish(SkillResult(**error, failed_stage=action, failure_phase='admission'), start, entry)
+            return self.finish(ActionResult(**error), start, entry)
 
         # No suspension between the admission check and uncontended acquisition.
         await self.lock.acquire()
+        self.active_command = action
         if action == "reset":
-            self.resetting = True
             req = req.scene or before.scene
         self.cancel = Event()
         self.active_task = asyncio.create_task(self._execute(action, req, start, entry, self.cancel))
@@ -262,7 +306,7 @@ class Controller:
         finally:
             self.cancel = None
             self.active_task = None
-            self.resetting = False
+            self.active_command = None
             self.lock.release()
         return self.finish(result, start, entry)
 
@@ -357,8 +401,8 @@ class Controller:
         try:
             if self.active_task is not None:
                 await self.active_task
-            if self.sensor_task is not None:
-                await self.sensor_task
+            if self.sensors:
+                await asyncio.gather(*self.sensors)
             await asyncio.to_thread(self.episodes.save, self.episodes.seal(task_success=self.driver.state().task_success))
         finally:
             await self.streams.close()
@@ -498,7 +542,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     async def start(req: EpisodeStart) -> EpisodeStarted:
         control = api.state.control
         log = control.episodes
-        if control.lock.locked() or control.sensor_task or (log.current and not log.current["automatic"]):
+        if control.lock.locked() or control.sensors or (log.current and not log.current["automatic"]):
             raise HTTPException(409, "Busy or episode already started")
         previous = log.seal(task_success=control.driver.state().task_success)
         episode_id = log.start(req)
@@ -510,7 +554,7 @@ def create_app(backend: RobotBackend | None = None, episode_dir: str | Path | No
     async def stop(req: EpisodeStop) -> EpisodeSummary:
         control = api.state.control
         log = control.episodes
-        if control.lock.locked() or control.sensor_task or not log.current or log.current["automatic"]:
+        if control.lock.locked() or control.sensors or not log.current or log.current["automatic"]:
             raise HTTPException(409, "Busy or no explicit episode")
         episode = log.seal(req)
         await asyncio.to_thread(log.save, episode)

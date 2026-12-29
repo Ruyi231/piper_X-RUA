@@ -189,8 +189,11 @@ def request(argv=None):
         return receipts.receipt(cmd, result)
     if cmd == 'analyze-region':
         return receipts.archive(result, dict(result, executed=receipts.analysis_executed(result)))
-    if cmd in ('measure', 'cloud') and not result.get('ok'):
+    if cmd in ('measure', 'cloud', 'pixel2world', 'look', 'observe') and not result.get('ok'):
         import receipts
+        # These endpoints have no motion authority, even on older services
+        # which only reported {ok: false, code: BUSY}. Never infer this for scans.
+        result.update(executed=False, failed_stage=route.split('?')[0])
         return receipts.archive(result)
     if cmd in ('evaluate-grasp', 'evaluate-grasps', 'preview', 'compare-programs', 'inspect-grasps'):
         import receipts

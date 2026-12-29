@@ -12,6 +12,7 @@
 
 仅几何比较的本地输出丢失时，用事先保留的 ID、同一帧、原方案和相同选项恢复（原先启用过修复才传 `repair_retreat=True`），不发 HTTP：Python `d = rua.recover_comparison(rid, frame_id, programs)`；PowerShell `$batch | & $py $cli recover-comparison --receipt-id $rid --frame-id $id --programs - @opts`。只读 `diagnostic_only=true` 的 `result.evaluations` 辅助离线改案；不能据此发动作。无匹配、超时、实动或状态不明就停，不猜最新文件、不重发。
 
+- `BUSY` 立即停止，不重发。感知回执中的 `blocking_action`、`busy_reason` 指出被哪个请求占用；同帧测量不等于机械臂在动。仅本次只读请求可报 `executed=false`，前段动作另述。
 - `measure` / `cloud` 只读固定视图，出错用 `diagnostics_id` 看原结果。`EMPTY_SELECTION` 表示 Z 筛选为空，不是传感故障；按 `raw_z_range_mm` 同帧调整或移除 `--z-range`。`INSUFFICIENT_POINTS` 表示局部点不足，先调 ROI 或步长；授权内且本轮尚未主动分析时，可按 [目标分析](perception.md) 补观测一次。只读或禁止近拍不得移动。`SENSOR_ERROR` 是传感故障，立即停止，不以补拍代替排障。
 - `analyze-region --scan auto|always` 可能实动。成功后只复用返回的 `frame_id` 和 `geometry`；原帧及返回帧都不再补拍。主动分析失败、已拍仍不足或运动状态未知就停，不换命令追拍。
 - `GRASP_FAILED` 看 `steps[].contact.outcome`：`empty` 空夹，`one_sided` 单侧受阻或未形成同物双指接触，`minimum_reached` 到显式下限，`overload` 持续过载。`jaw_mm` 是实测开度，`stop_mm:0` 是自由闭合指令，不是夹稳开度。接手失败绝不释放交出臂或重发。

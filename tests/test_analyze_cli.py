@@ -143,3 +143,21 @@ def test_incomplete_analysis_is_not_confirmed(client, missing):
     if missing == 'steps':
         assert result['executed'] is None
     conn.request.assert_called_once()
+
+
+@pytest.mark.parametrize('args,stage', [
+    (('measure', *ROI), 'measure_geometry'), (('cloud', *ROI), 'get_pointcloud'),
+    (('pixel2world', '--cam', 'table_side', '--u', '1', '--v', '2'), 'pixel_to_3d'),
+    (('look',), 'look'), (('observe',), 'observe'),
+])
+def test_sensor_busy_receipt_on_legacy_or_current_server(client, args, stage):
+    run, conn = client
+    reply = dict(ok=False, code='BUSY')
+    if args[0] == 'cloud':
+        reply.update(busy_reason='exclusive_sensor', blocking_action='look')
+    result = run(*args, reply=reply)
+    assert result['executed'] is False and result['failed_stage'] == stage
+    assert reply.items() <= result.items()
+    uid = result.pop('diagnostics_id')
+    assert run('diagnostics', uid)['result'] == result
+    conn.request.assert_called_once()

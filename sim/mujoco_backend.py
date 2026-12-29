@@ -778,12 +778,24 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._comparison_cache = None
             return True
 
+    def frame_current(self, frame_id):
+        with self._lock:
+            return self._frame is not None and self._frame[0] == frame_id
+
     def capture_region_depth(self, req):
+        # GL worker only. Keep at most four immutable depth images for ONE
+        # token. Never consult this cache for registration or live verification.
         frame = self._frame
         if not frame or frame[0] != req.frame_id:
             return None
-        frozen = frame[1]
-        return perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
+        if getattr(self, '_depth_token', None) != req.frame_id:
+            self._depth_token, self._frozen_depth = req.frame_id, {}
+        if req.cam_id not in self._frozen_depth:
+            frozen = frame[1]
+            depth, params = perception.capture(self._graphics(frozen).gl, frozen, req.cam_id, depth=True)
+            depth.setflags(write=False)
+            self._frozen_depth[req.cam_id] = (depth, params)
+        return self._frozen_depth[req.cam_id]
 
     def region(self, req, *, include_points):
         image = self.capture_region_depth(req)
@@ -792,16 +804,15 @@ class MuJoCoBimanualBackend(RobotBackend):
         return perception.region(*image, req, include_points=include_points)
 
     def pixel_to_3d(self, cam_id, u, v, patch_radius=2, frame_id=None):
-        PixelRequest(cam_id=cam_id, u=u, v=v, patch_radius=patch_radius, frame_id=frame_id)
+        req = PixelRequest(cam_id=cam_id, u=u, v=v, patch_radius=patch_radius, frame_id=frame_id)
         if frame_id is None:
             data = self.data
+            image = perception.capture(self._graphics(data).gl, data, cam_id, depth=True)
         else:
-            frame = self._frame
-            if not frame or frame[0] != frame_id:
+            image = self.capture_region_depth(req)
+            if image is None:
                 return dict(valid=False, code='STALE_FRAME', xyz_mm=None, depth_m=None, height_above_table_mm=None)
-            data = frame[1]
-        depth, params = perception.capture(self._graphics(data).gl, data, cam_id, depth=True)
-        return perception.backproject(depth, params, u, v, patch_radius)
+        return perception.backproject(*image, u, v, patch_radius)
 
     def stream_image(self, camera):
         snapshot = self.data

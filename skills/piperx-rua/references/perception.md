@@ -33,7 +33,7 @@ $g | ConvertTo-Json -Depth 8
 
 ## 固定视图补测（只读）
 
-`measure` / `cloud` 仍只读指定相机的固定视图，不触发近拍，也不返回融合截面。按当前帧重选 ROI。优先 `measure` 看全部有效点的最小值、最大值、中位数和跨度；细窄边沿用 `--stride 1`。要逐像素点时才用 `cloud`，`uv` 与 `xyz_mm` 一一对应，超过 4096 个有效点会抽样并标记 `downsampled=true`，统计量仍基于全部 `valid_count` 个点。换 `--cam table_side` 时按侧图重选像素。抓放时在同帧量目标周围和落点的支撑面、边界、障碍与净空，不用落点像素直接代替释放 TCP。
+`measure` / `cloud` 仍只读指定相机的固定视图，不触发近拍，也不返回融合截面。按当前帧重选 ROI。只读补测可共用同一帧（最多 8 个并发），不要与拍照、近拍、预检、实动或复位并发。不同相机分别选像素；以同一个 `frame_id` 传给所有查询。优先 `measure` 看全部有效点的最小值、最大值、中位数和跨度；细窄边沿用 `--stride 1`。要逐像素点时才用 `cloud`，`uv` 与 `xyz_mm` 一一对应，超过 4096 个有效点会抽样并标记 `downsampled=true`，统计量仍基于全部 `valid_count` 个点。换 `--cam table_side` 时按侧图重选像素。抓放时在同帧量目标周围和落点的支撑面、边界、障碍与净空，不用落点像素直接代替释放 TCP。
 
 ```powershell
 & $py $cli measure --frame-id $id --roi $u0 $v0 $u1 $v1 --stride 2
