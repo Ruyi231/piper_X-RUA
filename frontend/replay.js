@@ -374,6 +374,11 @@ function showLinks(event) {
     button.onclick = () => showPhoto(capture, id, event);
     links.append(button);
   }
+  if (event.paths.length && capture && projectionCameras(capture).length) {
+    const button = el('button', '查看路径投影');
+    button.onclick = () => showProjection(capture, event);
+    links.append(button);
+  }
   if (links.childElementCount) detail.append(links);
 }
 function showAttachments(event) {
@@ -661,15 +666,18 @@ function drawBase(w, h, { project, cx, cy, z, step, axes }) {
   ctx.globalAlpha = 1;
 }
 function trace(ctx, project, side, color, start, end, width) {
-  let last;
+  let last, prior;
   ctx.beginPath();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.lineJoin = ctx.lineCap = 'round';
   for (let i = start; i <= end; i++) {
-    const p = take.samples[i][side]?.xyz_mm;
-    if (!point(p)) { last = null; continue; }
-    const [x, y] = project(p);
+    const sample = take.samples[i], p = sample[side]?.xyz_mm;
+    const pixel = point(p) && project(p);
+    if (!pixel) { last = null; continue; }
+    if (sample.t_ms - prior > 250) last = null;
+    prior = sample.t_ms;
+    const [x, y] = pixel;
     if (!last) ctx.moveTo(x, y);
     else if (Math.abs(x-last[0]) + Math.abs(y-last[1]) > .4 || i === end) ctx.lineTo(x, y);
     else continue;
@@ -677,41 +685,52 @@ function trace(ctx, project, side, color, start, end, width) {
   }
   ctx.stroke();
 }
-function curve(project, path, color) {
-  if (!layers[path.kind] || !path.xyz_mm.length) return;
+function curve(ctx, project, path, color, visible = layers) {
+  if (!visible[path.kind] || !path.xyz_mm.length) return;
   const points = path.xyz_mm.map(project);
   const request = path.kind === 'request';
-  ink.strokeStyle = color;
-  ink.lineWidth = request ? 1.3 : 2.6;
-  ink.setLineDash(request ? [] : [6,4]);
-  ink.beginPath();
-  ink.globalAlpha = request ? .46 : 1;
-  for (const [x,y] of points) ink.lineTo(x,y);
-  ink.stroke();
-  ink.globalAlpha = 1;
-  ink.setLineDash([]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = request ? 1.3 : 2.6;
+  ctx.setLineDash(request ? [] : [6,4]);
+  ctx.beginPath();
+  ctx.globalAlpha = request ? .46 : 1;
+  let started = false;
+  for (const p of points) {
+    if (!p) { started = false; continue; }
+    if (started) ctx.lineTo(...p); else ctx.moveTo(...p);
+    started = true;
+  }
+  // On RGB the only solid line is measured motion. Never present a
+  // requested chord through an obstacle as the path that was executed.
+  if (!request || visible.connectRequests !== false) ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([]);
   if (!request && points.length > 1) return;
-  ink.lineWidth = 2;
-  ink.fillStyle = 'white';
-  for (const [x,y] of points) {
-    ink.beginPath();
-    ink.moveTo(x,y-4); ink.lineTo(x+4,y); ink.lineTo(x,y+4); ink.lineTo(x-4,y);
-    ink.closePath();
-    ink.fill(); ink.stroke();
+  ctx.lineWidth = 2;
+  ctx.fillStyle = 'white';
+  for (const p of points) {
+    if (!p) continue;
+    const [x,y] = p;
+    ctx.beginPath();
+    ctx.moveTo(x,y-4); ctx.lineTo(x+4,y); ctx.lineTo(x,y+4); ctx.lineTo(x-4,y);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
   }
 }
-function failure(project, xyz, tag = '') {
-  if (!layers.collision || !point(xyz)) return;
-  const [x, y] = project(xyz);
-  ink.beginPath();
-  segment(ink, [x-5,y-5], [x+5,y+5]);
-  segment(ink, [x-5,y+5], [x+5,y-5]);
-  ink.strokeStyle = 'white'; ink.lineWidth = 6; ink.stroke();
-  ink.strokeStyle = '#d61e40'; ink.lineWidth = 3; ink.stroke();
+function failure(ctx, project, xyz, tag = '', visible = layers) {
+  if (!visible.collision || !point(xyz)) return;
+  const pixel = project(xyz);
+  if (!pixel) return;
+  const [x, y] = pixel;
+  ctx.beginPath();
+  segment(ctx, [x-5,y-5], [x+5,y+5]);
+  segment(ctx, [x-5,y+5], [x+5,y-5]);
+  ctx.strokeStyle = 'white'; ctx.lineWidth = 6; ctx.stroke();
+  ctx.strokeStyle = '#d61e40'; ctx.lineWidth = 3; ctx.stroke();
   if (tag) {
-    ink.font = 'bold 12px Consolas, monospace';
-    ink.strokeStyle = 'white'; ink.strokeText(tag, x+8, y-6);
-    ink.fillStyle = '#b51031'; ink.fillText(tag, x+8, y-6);
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.strokeStyle = 'white'; ctx.strokeText(tag, x+8, y-6);
+    ctx.fillStyle = '#b51031'; ctx.fillText(tag, x+8, y-6);
   }
 }
 function draw() {
@@ -739,7 +758,7 @@ function draw() {
     if (layers[side]) trace(ink, project, side, color, start, end, 3);
   }
   for (const group of candidates.values()) {
-    if (group.visible) for (const path of group.paths) curve(project, path, group.color);
+    if (group.visible) for (const path of group.paths) curve(ink, project, path, group.color);
   }
   for (const [side, color] of arms) {
     const p = take.samples[sampleIndex]?.[side]?.xyz_mm;
@@ -749,9 +768,9 @@ function draw() {
     ink.fillStyle = color; ink.fill();
     ink.strokeStyle = 'white'; ink.lineWidth = 2; ink.stroke();
   }
-  failure(project, eventHit(event)?.xyz_mm);
+  failure(ink, project, eventHit(event)?.xyz_mm);
   for (const group of candidates.values()) {
-    if (group.visible) failure(project, group.row?.collision?.xyz_mm, '#' + group.index);
+    if (group.visible) failure(ink, project, group.row?.collision?.xyz_mm, '#' + group.index);
   }
   $('#plotEmpty').textContent = !bounds ? '暂无空间数据' : !Object.values(layers).some(Boolean) ? '图层已隐藏' : '';
 }
@@ -885,7 +904,7 @@ $('#next').onclick = () => goEvent(selected + 1);
 $('#speed').onchange = () => { if (playing) play(true); };
 seek.oninput = () => { play(false); renderTime(Number(seek.value), true); };
 document.addEventListener('keydown', event => {
-  if (!take || $('#photo').open || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (!take || $('dialog[open]') || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === 'Escape') { enlarge(null); expandPlot(false); }
   if (event.code === 'Space' && !event.target.closest('button,select,summary')) {
     event.preventDefault();

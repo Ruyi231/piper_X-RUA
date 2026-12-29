@@ -198,9 +198,19 @@ i { display: inline-block; flex: none; font-style: normal; }
 #detail li::marker { color: var(--muted); }
 #detail .stageJump { display: inline; min-width: 0; height: auto; padding: 1px 4px; color: var(--teal); }
 #detail .stageJump.active { background: var(--mint); font-weight: 700; }
-#photo { padding: 0; border: 0; border-radius: 12px; color: var(--ink); max-width: 94vw; }
-#photo::backdrop { background: #122740b3; }
+#photo, #projected { padding: 0; border: 0; border-radius: 12px; color: var(--ink); max-width: 94vw; }
+#photo::backdrop, #projected::backdrop { background: #122740b3; }
 #photo button { margin-left: auto; }
+#projected canvas { display: block; width: clamp(min(92vw, 340px), min(92vw, 99vh), 900px); height: auto; }
+#projected .heading { flex-wrap: wrap; min-height: 44px; height: auto; gap: 4px; padding: 6px 8px; }
+#projected select { height: 30px; margin-left: 4px; font-size: 13px; }
+#projected .options { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
+#projected button { font-size: 13px; }
+#projected .options button { height: 26px; background: #f5f7f9; border-color: var(--edge); }
+#projected .options button[aria-pressed=true] { color: var(--ink); background: var(--mint); border-color: #a8dbd5; }
+#projected .options button[aria-pressed=false] { opacity: .65; text-decoration: line-through; }
+#projected p { padding: 8px 12px; color: var(--muted); font-size: 12px; }
+#savePlot { margin-left: auto; color: var(--teal); }
 #photo canvas { display: block; width: min(92vw, 98vh, 800px); height: auto; }
 #photo span { font-size: 12px; color: var(--muted); }
 #detail .key { margin-right: 6px; }

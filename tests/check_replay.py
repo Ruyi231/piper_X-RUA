@@ -85,6 +85,7 @@ def check_viewer(http, uid, out, *, folder=None):
             if not folder:
                 assert page.get_attribute('#ply', 'href').endswith('/points/4')
             screenshot('replay-plans')
+            check_projection(page, history, out)
             page.click('#fullPlot')
             settled()
             assert page.is_visible('.space.enlarged')
@@ -101,6 +102,17 @@ def check_viewer(http, uid, out, *, folder=None):
             page.get_by_text('查看提交 #1', exact=True).click()
             assert page.inner_text('#execution') == '已实动' and '#1' in page.inner_text('#candidates')
             assert page.locator('#detail button.stageJump').count() >= 6
+            page.get_by_text('查看路径投影', exact=True).click()
+            page.wait_for_selector('#savePlot:enabled')
+            projected = page.locator('#projected canvas')
+            page.select_option('#projected select', 'table_side')
+            page.wait_for_selector('#savePlot:enabled')
+            before = projected.screenshot()
+            if out:
+                page.locator('#projected').screenshot(path=out/'projected-motion.png')
+            page.get_by_text('左臂实测', exact=True).click()
+            assert projected.screenshot() != before
+            page.click('#closePlot')
             page.click('#detail button.stageJump[data-step="3"]')
             assert '夹持' in page.inner_text('#stage')
             page.select_option('#speed', '2')
@@ -196,6 +208,48 @@ def check_viewer(http, uid, out, *, folder=None):
             print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
+
+
+def check_projection(page, history, out):
+    """Use the recorded calibration independently, not live cameras or hardcoded pixels."""
+    import numpy as np
+    from PIL import Image
+
+    exposure, pixel, compare = (history['events'][i] for i in (0, 2, 5))
+    head = exposure['calibration']['head_overview']
+    uv = page.evaluate('([cam, p]) => recordedProjector(cam)(p)', [head, pixel['xyz_mm']])
+    np.testing.assert_allclose(uv, [pixel['request'][k]+.5 for k in ('u', 'v')], atol=1e-4)
+    assert page.evaluate('cam => recordedProjector(cam)([190,0,1300])', head) is None
+    assert page.evaluate('recordedProjector({})') is None
+    page.get_by_text('查看路径投影', exact=True).click()
+    page.wait_for_selector('#savePlot:enabled')
+    assert '实测' not in page.inner_text('#projected .options')
+    canvas = page.locator('#projected canvas')
+    for cam in ('head_overview', 'table_side'):
+        page.select_option('#projected select', cam)
+        page.wait_for_selector('#savePlot:enabled')
+        camera = exposure['calibration'][cam]
+        pose = np.array(camera['T_world_cam'])
+        hit = np.array(compare['collision']['xyz_mm']) / 1000
+        q = np.array(camera['K']) @ pose[:3, :3].T @ (hit - pose[:3, 3])
+        x, y = np.rint(q[:2]/q[2]).astype(int)
+        assert 0 <= x < 640 and 0 <= y < 480
+        with page.expect_download() as png:
+            page.click('#savePlot')
+        assert png.value.suggested_filename.endswith(f'-5-{cam}.png')
+        with Image.open(png.value.path()) as image:
+            assert image.size == (640, 514)
+            r, g, b = image.convert('RGB').getpixel((x, y))
+            assert r > 190 and g < 65 and b < 110, (cam, x, y, r, g, b)
+        if out:
+            png.value.save_as(out/('projection-'+cam+'.png'))
+        before = canvas.screenshot()
+        page.locator('#projected .options button').first.click()
+        assert canvas.screenshot() != before
+        page.locator('#projected .options button').first.click()
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#projected', state='hidden')
+    assert not page.locator('#candidates [aria-pressed=false]').count()
 
 
 def check_archives(page, history):

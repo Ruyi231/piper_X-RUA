@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./replay.css">
   <script src="./replay_source.js" defer></script>
   <script src="./replay_signals.js" defer></script>
+  <script src="./replay_projection.js" defer></script>
   <script src="./replay.js" defer></script>
 </head>
 <body>
@@ -168,6 +169,16 @@
   <dialog id="photo">
     <div class="heading"><h2>观测原图</h2><span></span><button aria-label="关闭原图">关闭</button></div>
     <canvas width="640" height="480"></canvas>
+  </dialog>
+  <dialog id="projected" aria-label="观测原图上的路径投影">
+    <div class="heading">
+      <h2>路径投影</h2><select aria-label="观测视角"></select>
+      <button id="savePlot" title="保存轨迹标注图">保存 PNG</button>
+      <button id="closePlot">关闭</button>
+    </div>
+    <div class="options" role="group" aria-label="投影图层"></div>
+    <canvas width="640" height="514" aria-label="投影叠加图；线条不代表可见性或通行许可"></canvas>
+    <p role="status"></p>
   </dialog>
 </body>
 </html>
