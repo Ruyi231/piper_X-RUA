@@ -84,6 +84,8 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
                                       head_mm_per_px=round(survey.pitch_mm, 3), views=[])
     if req.view_yaw_deg is not None:
         report['view_yaw_deg'] = req.view_yaw_deg  # requested centre, not a measured wrist pose
+    if req.view_yaws_deg is not None:
+        report['view_yaws_deg'] = list(req.view_yaws_deg)
     fused = None
     if req.scan != 'off' and survey.reason:
         if not capture or not refresh:
@@ -113,32 +115,38 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
     return result
 
 
-def _poses(data, arm, survey, *, view_yaw_deg=0.):
-    """Rotate a stereo pair around the focus, never the return pose.
-
-    The commanded central viewing direction is from the camera toward the
-    focus (+X at zero). Alternatives vary parallax, not the chosen direction.
-    """
-    tcp, rot = pose(data, arm)
-    cam = data.cam(arm+'_wrist')
-    mount = rot.inv().apply(cam.xpos-tcp)*1000
-    axes = rot.inv().as_matrix() @ cam.xmat.reshape(3, 3)
+def _focus(survey):
     focus = survey.anchor.copy()
     if survey.segment is not None:
         p = survey.segment.points
         focus[:2] = np.median(p[:, :2], axis=0)
         focus[2] = np.percentile(p[:, 2], 95)
-    # Two azimuths plus lateral parallax. Keep the TCP well above the
-    # highest visible surface, rather than driving the camera to the click.
-    for yaw, offset in ((15., 28.), (0., 38.), (9., 20.)):
+    return focus
+
+
+def _poses(data, arm, survey, *, view_yaw_deg=0., view_yaws_deg=None):
+    """A centre permits parallax alternatives. An ordered pair permits none."""
+    tcp, rot = pose(data, arm)
+    cam = data.cam(arm+'_wrist')
+    mount = rot.inv().apply(cam.xpos-tcp)*1000
+    axes = rot.inv().as_matrix() @ cam.xmat.reshape(3, 3)
+    focus = _focus(survey)
+    if view_yaws_deg is not None:
+        # Zero lateral shift: the horizontal eye-to-focus direction is
+        # exactly the requested bearing, not an implicit stereo centre.
+        pairs = [(view_yaws_deg, 0.)]
+    else:
+        pairs = [((view_yaw_deg-yaw, view_yaw_deg+yaw), offset)
+                 for yaw, offset in ((15., 28.), (0., 38.), (9., 20.))]
+    for angles, offset in pairs:
         pair = []
-        for sign in (-1, 1):
-            angle = view_yaw_deg + sign*yaw
+        for sign, angle in zip((-1, 1), angles):
             orientation = Rotation.from_euler('z', angle, degrees=True)
             ray = axes @ np.array([-sign*offset, -48., -205.])
             xyz = focus-orientation.apply(mount+ray)
             pair.append((xyz, [0., 0., angle]))
-        pair.sort(key=lambda p: np.linalg.norm(p[0]-tcp*1000))
+        if view_yaws_deg is None:
+            pair.sort(key=lambda p: np.linalg.norm(p[0]-tcp*1000))
         yield [Arc(type='move_arc', target_xyz_mm=pair[0][0], target_rpy_deg=pair[0][1], clearance_mm=25),
                Linear(type='move_linear', target_xyz_mm=pair[1][0], target_rpy_deg=pair[1][1]),
                Arc(type='move_arc', target_xyz_mm=tcp*1000, target_rpy_deg=rot.as_euler('xyz', degrees=True),
@@ -153,7 +161,8 @@ def plan_inspection(robot, req, survey, cancel, views):
         raise VisionError('夹爪已有负载，不能主动观察', 'BUSY')
     arms.sort(key=lambda a: np.linalg.norm(pose(data, a)[0]*1000-survey.anchor))
     for arm in arms:
-        for actions in _poses(data, arm, survey, view_yaw_deg=getattr(req, 'view_yaw_deg', None) or 0.):
+        for actions in _poses(data, arm, survey, view_yaw_deg=getattr(req, 'view_yaw_deg', None) or 0.,
+                              view_yaws_deg=getattr(req, 'view_yaws_deg', None)):
             if cancel.is_set():
                 raise InterruptedError
             stages, _, error = _prepare(context, data, arm, actions, cancel, protect=True)
@@ -188,6 +197,8 @@ def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, resul
     arm = stages[0].arm
     report = result.inspection
     report.update(arm=arm, views=[], motion_s=round(sum(s.command.report.duration_s for s in stages), 3))
+    if 'view_yaws_deg' in report:
+        report['focus_mm'] = _focus(survey).round(3).tolist()
     samples = []
 
     def expose(name):

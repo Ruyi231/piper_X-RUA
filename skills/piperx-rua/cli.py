@@ -62,6 +62,8 @@ def request(argv=None):
                          help='required for scans; auto only when both arms are authorized')
     analyze.add_argument('--view-yaw', dest='view_yaw_deg', type=float, metavar='DEG',
                          help='central wrist viewing direction, +X toward +Y; requires scan and left or right')
+    analyze.add_argument('--view-yaws', dest='view_yaws_deg', type=float, nargs=2, metavar=('W1', 'W2'),
+                         help='ordered wrist bearings, 30-120 degrees apart; instead of --view-yaw')
     for name in ('cloud', 'measure'):
         region = commands.add_parser(name)
         region.add_argument('--frame-id', required=True)
@@ -117,15 +119,18 @@ def request(argv=None):
         import receipts
     if cmd == 'diagnostics':
         return receipts.read(**args)
+    validate = cmd in ('preview', 'compare-programs', 'execute-program', 'check', 'move-traj',
+                       'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps')
+    if validate or cmd == 'analyze-region':
+        # Keep project imports off the emergency stop and observation paths.
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
     if cmd == 'analyze-region':
-        problem = None
-        if args['scan'] != 'off' and 'arm' not in args:
-            problem = '--scan auto/always requires --arm'
-        elif 'view_yaw_deg' in args:
-            if args['scan'] == 'off' or args.get('arm') not in ('left', 'right'):
-                problem = '--view-yaw requires --scan auto/always and --arm left/right'
-            elif not -180 <= args['view_yaw_deg'] <= 180:
-                problem = '--view-yaw must be in [-180, 180]'
+        from shared.inspection import inspection_issue
+        problem = inspection_issue(args['scan'], args.get('arm'), args.get('view_yaw_deg'),
+                                   args.get('view_yaws_deg'))
         if problem:
             invalid = dict(ok=False, code='INVALID_REQUEST', message=problem, failure_phase='local_validation',
                            sent=False, executed=False, steps=[])
@@ -133,13 +138,7 @@ def request(argv=None):
     if cmd in ('cloud', 'measure'):
         roi = args['roi']
         args['roi'] = [roi[:2], roi[2:]]
-    if cmd in ('preview', 'compare-programs', 'execute-program', 'check', 'move-traj',
-               'evaluate-grasp', 'evaluate-grasps', 'inspect-grasps'):
-        # Keep schema imports off the emergency stop and observation paths.
-        from pathlib import Path
-        root = str(Path(__file__).resolve().parents[2])
-        if root not in sys.path:
-            sys.path.insert(0, root)
+    if validate:
         from shared.rua_input import prepare
         invalid = prepare(cmd, args)
         if invalid:

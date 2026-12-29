@@ -80,6 +80,9 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
         for bad in [dict(scan='auto'), dict(scan='always'), dict(scan='on', arm='left'),
                     dict(view_yaw_deg=0, arm='left'), dict(view_yaw_deg=90, scan='always', arm='auto'),
                     *(dict(view_yaw_deg=v, scan='auto', arm='left') for v in (False, '30', -181, 181)),
+                    dict(view_yaws_deg=[0, 60], arm='auto', scan='always'),
+                    dict(view_yaws_deg=[0, 60], arm='left', view_yaw_deg=30, scan='auto'),
+                    dict(view_yaws_deg=[178, -172], arm='right', scan='always'),
                     dict(target_uv=[640, 255]), dict(grasp_part='body')]:
             denied = http.post(url, json=dict(request, **bad))
             assert denied.status_code == 422 and denied.json()['code'] == 'INVALID_REQUEST'
@@ -88,6 +91,10 @@ def test_live_analysis_admission_and_cancellation(tmp_path):
         assert near['executed'] is False and near['inspection']['reason'] == 'sufficient'
         assert near['frame_id'] == fid and near['geometry']['bands']
         assert 'grasp_suggestions' not in near['geometry']
+        directed = cli(http, 'analyze-region', '--frame-id', fid, '--target', 253, 255, '--brief',
+                       '--scan', 'auto', '--arm', 'left', '--view-yaws', 178, -142)
+        assert directed['inspection']['view_yaws_deg'] == [178., -142.] and not directed['executed']
+        assert directed['frame_id'] == fid
         assert http.post(url, json=dict(request, suggest_grasps='true')).status_code == 422
         suggested = cli(http, 'analyze-region', '--frame-id', fid, '--target', 253, 255,
                         '--suggest-grasps', '--brief')

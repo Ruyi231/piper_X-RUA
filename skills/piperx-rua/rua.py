@@ -27,16 +27,19 @@ def _vector(value, size=3):
     return list(value)
 
 
-def inspect(frame_id, target_uv, *, scan='off', arm=None, view_yaw_deg=None, suggest_grasps=False):
+def inspect(frame_id, target_uv, *, scan='off', arm=None, view_yaw_deg=None, view_yaws_deg=None,
+            suggest_grasps=False):
     """Analyze the chosen pixel. Wrist motion is opt-in; suggestions are not actions."""
     if not isinstance(suggest_grasps, bool):
         raise TypeError('suggest_grasps must be boolean')
     u, v = _vector(target_uv, 2)
     options = [] if arm is None else ['--arm', arm]
-    if view_yaw_deg is not None:
-        if isinstance(view_yaw_deg, bool) or not isinstance(view_yaw_deg, (int, float)):
-            raise TypeError('view_yaw_deg must be numeric')
-        options.extend(['--view-yaw', view_yaw_deg])
+    for flag, values in (('--view-yaw', [view_yaw_deg] if view_yaw_deg is not None else []),
+                         ('--view-yaws', _vector(view_yaws_deg, 2) if view_yaws_deg is not None else [])):
+        if values:
+            if any(isinstance(yaw, bool) or not isinstance(yaw, (int, float)) for yaw in values):
+                raise TypeError(f'{flag} must be numeric')
+            options.extend([flag, *values])
     if suggest_grasps:
         options.append('--suggest-grasps')
     return call('analyze-region', '--brief', '--frame-id', frame_id, '--target', u, v, '--scan', scan, *options)

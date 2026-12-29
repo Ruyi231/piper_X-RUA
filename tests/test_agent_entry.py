@@ -265,6 +265,30 @@ def test_inspect_suggestions_are_opt_in_and_do_not_choose_a_grasp(sdk):
                                                     arm='right', suggest_grasps=True)
 
 
+def test_inspection_pair_is_explicit_and_sent_in_original_order(sdk):
+    rua, send = sdk
+    for options in (dict(arm='auto'), dict(arm=None), dict(scan='off'), dict(view_yaw_deg=0),
+                    *(dict(view_yaws_deg=p) for p in [(0, 29.9), (-70, 60), (-180, 180), (181, 90), (0, float('inf'))])):
+        settings = dict(scan='always', arm='left', view_yaws_deg=[5, 60]) | options
+        result = rua.inspect('f', [128, 219], **settings)
+        assert result['code'] == 'INVALID_REQUEST' and result['sent'] is result['executed'] is False
+    for bad in [('0', 60), (False, 51)]:
+        with pytest.raises(TypeError):
+            rua.inspect('f', [128, 219], arm='right', scan='always', view_yaws_deg=bad)
+    for bad in ['30', [0], [0, 30, 60]]:
+        with pytest.raises(ValueError):
+            rua.inspect('f', [128, 219], arm='right', scan='auto', view_yaws_deg=bad)
+    send.assert_not_called()
+    pair = [174., -140.]
+    send.return_value = dict(ok=True, code='OK', steps=[], geometry=dict(count=23),
+                             inspection=dict(frame_id='f', reason='sufficient', view_yaws_deg=pair))
+    result = rua.inspect('f', [128, 219], arm='right', scan='auto', view_yaws_deg=tuple(pair))
+    assert not result['executed'] and result['inspection']['view_yaws_deg'] == pair
+    send.assert_called_once()
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='f', target_uv=[128, 219], arm='right',
+                                                    scan='auto', view_yaws_deg=pair)
+
+
 def test_explicit_view_is_not_a_grasp_or_an_implicit_permission(sdk):
     rua, send = sdk
     for fields in (dict(arm='right'), dict(scan='always', arm='auto'), dict(scan='auto')):
