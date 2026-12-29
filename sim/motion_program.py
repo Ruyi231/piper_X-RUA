@@ -90,8 +90,11 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             return None, i, reject('有负载时不能执行任务回位', 'BUSY')
         if len(holds) == 2 and name not in ('open', 'assert_grasp'):
             return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
-        if geometry and robot.loaded and robot.world.payload is None and (
-                donor or (carrying and name not in ('open', 'assert_grasp'))):
+        # A dual opening changes which TCP owns the remaining load, even
+        # without a release_to hint. Don't silently drop or transfer an
+        # unregistered anchor. A final in-place release is not a transfer.
+        changes_load = carrying and name != 'assert_grasp' and (name != 'open' or len(holds) > 1)
+        if geometry and robot.loaded and robot.world.payload is None and (donor or changes_load):
             program.obstruction = dict(part='payload', arm=donor or arm, holding=True,
                                        reason='unmatched' if robot.anchor else 'no_anchor')
             return None, i, unverified_payload()

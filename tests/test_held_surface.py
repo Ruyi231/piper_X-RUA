@@ -179,6 +179,51 @@ def test_unknown_surface_blocks_carry_receive_and_direct_paths_not_grip_check(mo
         robot.close()
 
 
+@pytest.mark.parametrize('holder,partner', [('left', 'right'), ('right', 'left')])
+@pytest.mark.parametrize('anchor', [False, True])
+def test_joint_hold_cannot_drop_an_unmatched_reference_during_release(monkeypatch, holder, partner, anchor):
+    """An explicit release_to is not proof that the new frame matches the load."""
+    from sim.kinematics import measured_fk
+    from sim.payload import Payload
+    from tests.test_payload import surface
+
+    robot = OfflineRobot()
+    try:
+        sample = robot.sample_joints()
+        actual = measured_fk(sample.positions)
+        marks = surface()*.001+actual.site(holder+'_tcp').xpos-[0., 0., .06]
+        payload = Payload.bind(actual, holder, marks) if anchor else None
+        holds = (Hold(holder, 32.), Hold(partner, 35.))
+        sensor = replace(sample, carry=Carry(holds, payload))
+        jaws = {h.arm: JawReading(h.reference_mm, True, (5., 5.)) for h in holds}
+        monkeypatch.setattr(robot, 'sample_joints', lambda: sensor)
+        monkeypatch.setattr(robot, 'read_jaw', jaws.__getitem__)
+        monkeypatch.setattr(robot, 'confirm_transfer', lambda *a: True)
+        monkeypatch.setattr(robot, '_submit', lambda *a, **k: pytest.fail('dispatched motion'))
+        views = table_views()
+
+        def preview(*actions):
+            req = ProgramRequest(frame_id='blind', actions=actions)
+            return motion_program.run(robot, req, Event(), views, preview=True, refresh=lambda: views)
+
+        confirm = dict(type='assert_grasp', arm=partner)
+        assert preview(confirm).ok
+        for arm, other in ((holder, partner), (partner, holder)):
+            for release in (grip(arm, 'open'), grip(arm, 'open', release_to=other)):
+                row = preview(confirm, release)
+                assert row.code == 'PAYLOAD_UNVERIFIED' and row.failed_index == 1, row
+                assert row.obstruction == dict(part='payload', arm=arm, holding=True,
+                                               reason='unmatched' if anchor else 'no_anchor')
+                assert row.failure_phase == 'preflight' and not row.steps
+        assert robot.sample_joints().carry.payload is payload
+        # Releasing the final load in place is still a distinct operation.
+        jaws[partner] = JawReading(100., False)
+        sensor = replace(sample, carry=Carry((holds[0],), payload))
+        assert preview(grip(holder, 'open')).ok
+    finally:
+        robot.close()
+
+
 @pytest.mark.parametrize('pause_above_destination', [False, True])
 def test_inverted_handle_two_camera_pick_reobserve_and_check_original_exit(pause_above_destination):
     """Recorded action inputs, not a planner recipe. No log or live server required."""
