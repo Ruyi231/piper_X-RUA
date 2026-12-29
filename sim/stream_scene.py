@@ -4,6 +4,10 @@ from copy import copy
 import mujoco as mj
 import numpy as np
 
+# Older bindings expose only the full position pass. The stream needs all
+# kinematics (including geoms, tendons, cameras and lights), not constraints.
+_update_poses = getattr(mj, 'mj_fwdKinematics', mj.mj_fwdPosition)
+
 
 class StreamScene:
     """Keep the expensive model and MjData allocations off the per-frame path.
@@ -24,17 +28,35 @@ class StreamScene:
                                             mj.mjtGeom.mjGEOM_SPHERE, mj.mjtGeom.mjGEOM_CAPSULE,
                                             mj.mjtGeom.mjGEOM_CYLINDER, mj.mjtGeom.mjGEOM_ELLIPSOID])
         self.lights = np.flatnonzero(m.light_castshadow & m.light_active)
+        fixed = mj.mjtCamLight.mjCAMLIGHT_FIXED
+        self._fixed_cameras = (m.cam_bodyid == 0) & (m.cam_mode == fixed)
+        self._fixed_shadows = np.all((m.light_bodyid[self.lights] == 0) & (m.light_mode[self.lights] == fixed))
+        self._world = m.geom_bodyid == 0
+        self._draw_lists = {}
         self.cam = mj.MjvCamera()
         self.cam.type = mj.mjtCamera.mjCAMERA_FIXED
 
     def update(self, scene, camera, snapshot, *, shadows):
         m, d = self.model, self.data
         d.time, d.qpos[:], d.mocap_pos[:], d.mocap_quat[:] = snapshot
-        mj.mj_fwdPosition(m, d)
-        self.cam.fixedcamid = m.cam(camera).id
-        mj.mjv_updateCamera(m, d, self.cam, scene)
-        m.geom_group[:] = self.groups
-        m.geom_group[self._outside(scene.camera, shadows)] = self.hidden_group
+        _update_poses(m, d)
+        cam_id = self.cam.fixedcamid = m.cam(camera).id
+        key = cam_id, shadows
+        groups = self._draw_lists.get(key)
+        if groups is None:
+            mj.mjv_updateCamera(m, d, self.cam, scene)
+            hidden = self._outside(scene.camera, shadows)
+            fixed = self._fixed_cameras[cam_id] and (not shadows or self._fixed_shadows)
+            if fixed:
+                # Only world decor can stay hidden. A body outside the view
+                # on frame one may later enter it or cast a visible shadow.
+                hidden &= self._world
+            m.geom_group[:] = self.groups
+            m.geom_group[hidden] = self.hidden_group
+            if fixed:
+                self._draw_lists[key] = m.geom_group.copy()
+        else:
+            m.geom_group[:] = groups
         mj.mjv_updateScene(m, d, self.options, None, self.cam, mj.mjtCatBit.mjCAT_ALL, scene)
 
     def _outside(self, eyes, shadows):

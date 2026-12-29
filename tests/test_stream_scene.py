@@ -5,6 +5,7 @@ import pytest
 
 from shared.schemas import CAMERAS
 from sim import perception
+from sim.stream_scene import StreamScene
 from tests.rua_trials import OfflineRobot
 
 
@@ -26,6 +27,71 @@ def test_prepare_graphics_does_not_expose_freeze_or_move(robot):
     assert live.time == before[0]
     np.testing.assert_array_equal(live.qpos, before[1])
     np.testing.assert_array_equal(live.ctrl, before[2])
+
+
+def _visibility_probe(monkeypatch, *, moving_light=False):
+    # The object starts outside the fixed camera and can move into the image.
+    source = mj.MjModel.from_xml_string("""
+        <mujoco><worldbody>
+          <camera name="fixed" pos="0 0 1"/>
+          <camera name="other" pos="3 0 1"/>
+          <camera name="tracking" mode="targetbody" target="mobile" pos="0 0 1"/>
+          <light type="directional" pos="0 0 2" castshadow="true"/>
+          <geom name="wall" type="box" size=".1 .1 .1" pos="3 0 0"/>
+          <body name="mobile" pos="3 0 0">
+            <freejoint/>
+            <geom name="piece" type="sphere" size=".03"/>
+            <camera name="mounted" pos="0 0 1"/>
+          </body>
+        </worldbody></mujoco>""")
+    if moving_light:
+        source.light_bodyid[0] = source.body('mobile').id
+    scene = mj.MjvScene(source, maxgeom=32)
+    draw = StreamScene(source)
+    data = mj.MjData(source)
+    calls = []
+    original = draw._outside
+
+    def count(eyes, shadows):
+        calls.append(shadows)
+        return original(eyes, shadows)
+
+    def update(camera, x, shadows=True):
+        data.qpos[0] = x
+        draw.update(scene, camera, (data.time, data.qpos, data.mocap_pos, data.mocap_quat), shadows=shadows)
+        return {source.geom(g.objid).name: g.pos.copy() for g in scene.geoms[:scene.ngeom]
+                if g.objtype == mj.mjtObj.mjOBJ_GEOM}
+
+    monkeypatch.setattr(draw, '_outside', count)
+    return update, calls
+
+
+def test_only_world_decor_visibility_is_reused(monkeypatch):
+    update, calls = _visibility_probe(monkeypatch)
+    assert 'wall' not in update('fixed', 3)
+    assert 'wall' in update('other', 3)
+    for x in (0., -.1, .2):
+        visible = update('fixed', x)
+        assert 'wall' not in visible
+        np.testing.assert_allclose(visible['piece'], [x, 0, 0])
+    assert calls == [True, True]
+    # Changing the shadow policy invalidates the draw list but not other views.
+    update('fixed', 0, False)
+    update('fixed', 0, False)
+    update('other', 0)
+    assert calls == [True, True, False]
+    for x in (3., 0.):
+        assert ('wall' in update('mounted', x, False)) == (x == 3.)
+        update('tracking', x)
+    assert calls[3:] == [False, True, False, True]
+
+
+def test_moving_shadow_light_disables_static_shadow_culling_cache(monkeypatch):
+    update, calls = _visibility_probe(monkeypatch, moving_light=True)
+    for shadows in (True, False):
+        update('fixed', 3, shadows)
+        update('fixed', 0, shadows)
+    assert calls == [True, True, False]
 
 
 @pytest.mark.parametrize('scene', ['single_pick_place', 'gso_semantic_sorting', 'kitchen_breakfast',
