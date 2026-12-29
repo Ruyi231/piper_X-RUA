@@ -7,13 +7,15 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 
 from shared.schemas import Camera
-from . import recording_store as store
+from . import recording_store as store, replay_data
 
 log = logging.getLogger(__name__)
 
 
 def _sample(driver):
     # Keep the preview independent of scene scores and simulator object state.
+    if hasattr(driver, 'telemetry'):
+        return driver.telemetry()
     state = driver.state()
     arms = {a: getattr(state, a).model_dump() for a in ('left', 'right')}
     if state.skill:
@@ -79,32 +81,40 @@ class Recordings:
     def begin(self, start, entry):
         take = self.active
         if take:
-            row = dict(t_ms=take.ms(start), action=entry['action'], code='IN_PROGRESS',
-                       ok=None, executed=None, arm=entry['params'].get('arm'))
-            take.offer(take.events.setdefault, start, row)
+            origins = {a: entry['before'][a]['xyz_mm'] for a in ('left', 'right')}
+            take.offer(replay_data.begin, take, start, entry['action'], entry['params'], origins)
 
     def finish(self, start, entry, result):
         take = self.active
         if take and start >= take.start:
-            take.offer(self._complete, take, start, take.ms(), entry['action'], result)
+            take.offer(replay_data.complete, take, start, take.ms(), entry['action'], result)
 
-    @staticmethod
-    def _complete(take, start, end, action, result):
-        row = take.events.get(start)
-        if row is None:
-            return
-        steps = result.get('steps') or []
-        executed = bool(steps)
-        if action in ('step', 'gripper', 'move_arc', 'move_trajectory'):
-            # Missing a positive driver acknowledgement is not proof of no motion.
-            executed = True if result['ok'] else None
-        row.update(end_ms=end, executed=executed)
-        for key in ('ok', 'code', 'message', 'failed_stage', 'failed_index', 'failed_arm',
-                    'failure_phase', 'blocking_action', 'busy_reason', 'planning_ms', 'steps',
-                    'collision', 'arm_finish', 'preflight', 'grip_state', 'limit_joints',
-                    'obstruction', 'pos_err_mm', 'rot_err_deg'):
-            if result.get(key) is not None:
-                row[key] = result[key]
+    def exposure(self, start, frame):
+        take = self.active
+        if take and start >= take.start:
+            take.observation(replay_data.exposure, start, frame)
+
+    def depth(self, start, source, views, *, region=None):
+        take = self.active
+        if take and start >= take.start and views:
+            # Use only registered colour, not a nearby JPEG from a live feed.
+            take.observation(replay_data.depth, start, take.ms(), source, views, region)
+
+    def previews(self, start, trace):
+        take = self.active
+        if take and start >= take.start and trace is not None:
+            take.offer(replay_data.add_previews, take, start, trace)
+
+    def new_trace(self):
+        take = self.active
+        factory = getattr(self.streams.driver, 'new_control_trace', None)
+        if take and factory:
+            try:
+                return factory()
+            except Exception:
+                log.exception('Skipped path capture')
+                take.dropped += 1
+        return None
 
 
 def install(api):
@@ -156,3 +166,13 @@ def install(api):
     @api.get('/api/recordings/{uid}/clouds/{index}')
     def cloud(uid: str, index: int):
         return FileResponse(path(uid, f'cloud-{index}.json'), media_type='application/json')
+
+    @api.get('/api/recordings/{uid}/points/{index}')
+    def points(uid: str, index: int):
+        data = replay_data.ply(path(uid, f'cloud-{index}.json'))
+        return Response(data, media_type='application/octet-stream',
+                        headers={'Content-Disposition': f'attachment; filename="{uid}-{index}.ply"'})
+
+    @api.get('/api/recordings/{uid}/observations/{number}/{camera}')
+    def snapshot(uid: str, number: int, camera: Camera):
+        return FileResponse(path(uid, f'snap-{number}-{camera}.png'), media_type='image/png')

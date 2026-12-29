@@ -186,7 +186,7 @@ class Controller:
                 if cancel.is_set():
                     payload = {}
                 else:
-                    payload = await self._read_sensor(action, req)
+                    payload = await self._read_sensor(action, req, start)
             token = getattr(req, 'frame_id', None)
             if token and hasattr(self.driver, 'frame_current') and not self.driver.frame_current(token):
                 # An execution or scan can consume the token while CPU work is in flight.
@@ -204,7 +204,7 @@ class Controller:
             result = dict(ok=False, code='ESTOP_ACTIVE')
         return self._sensor_result(entry, start, result)
 
-    async def _read_sensor(self, action, req):
+    async def _read_sensor(self, action, req, start):
         loop = asyncio.get_running_loop()
         if action in ('look', 'observe'):
             capture = self.driver.capture_observation
@@ -215,6 +215,7 @@ class Controller:
             frame = await loop.run_in_executor(self.streams.worker, capture)
             directory = self.episodes.directory.parent / 'observations' / frame[1]['frame_id']
             payload = await asyncio.to_thread(save, frame, directory, req.overlay_grid)
+            self.recordings.exposure(start, frame)
             if action == 'observe':
                 return payload
             head = payload['cameras']['head_overview']
@@ -227,6 +228,8 @@ class Controller:
             image = await loop.run_in_executor(self.streams.worker, self.driver.capture_region_depth, req)
             if image is None:
                 return dict(code='STALE_FRAME')
+            if action == 'measure_geometry':
+                self.recordings.depth(start, '测量 · '+req.cam_id, [image], region=req)
             return await asyncio.to_thread(region, *image, req, include_points=action == 'get_pointcloud')
         capture = partial(self.driver.pixel_to_3d, **req.model_dump())
         return await loop.run_in_executor(self.streams.worker, capture)
@@ -279,17 +282,23 @@ class Controller:
                 if result.ok and not cancel.is_set():
                     self.estop = False
             elif action in SKILLS:
-                result = await self._skill(action, req, cancel)
+                result = await self._skill(action, req, cancel, start)
             elif action in PLANNING:
                 method = getattr(self.driver, action, None)
                 if method is None:
                     result = ActionResult(ok=False, code='UNSUPPORTED', message='RUA requires MuJoCo')
                 else:
                     inputs = req.model_dump()
+                    trace = None
                     if hasattr(self.driver, 'planning_views'):
                         inputs['views'] = await asyncio.get_running_loop().run_in_executor(
                             self.streams.worker, self.driver.planning_views)
+                        self.recordings.depth(start, '路径预检 · 双视角', inputs['views'])
+                        trace = self.recordings.new_trace()
+                        if trace is not None:
+                            inputs['trace'] = trace
                     result = await asyncio.to_thread(method, **inputs, cancel=cancel)
+                    self.recordings.previews(start, trace)
             else:
                 method = self.driver.step if action == "step" else self.driver.gripper
                 result = await asyncio.to_thread(method, req, cancel)
@@ -316,7 +325,7 @@ class Controller:
             self.lock.release()
         return self.finish(result, start, entry)
 
-    async def _skill(self, action, req, cancel):
+    async def _skill(self, action, req, cancel, start):
         if self.run_skill is None:
             return SkillResult(ok=False, code='UNSUPPORTED', message='Skills require MuJoCo')
         views = refresh = None
@@ -348,10 +357,14 @@ class Controller:
             def refresh():
                 return self.streams.worker.submit(capture).result(timeout=2.)
 
+        self.recordings.depth(start, '固定双视角', views)
         scan = None
         if isinstance(req, InspectGraspsRequest) or (isinstance(req, (TidyRequest, AnalyzeRegionRequest)) and req.scan != 'off'):
             def scan(camera):
-                return self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
+                image = self.streams.worker.submit(self.driver.inspection_depth, camera).result(timeout=2.)
+                label = '近拍' if camera.endswith('_wrist') else '观察基准'
+                self.recordings.depth(start, label+' · '+camera, [image])
+                return image
         if action in PROGRAMS:
             def release_views():
                 # The pickup frame has already been consumed. Acquire both live
@@ -366,14 +379,23 @@ class Controller:
                         frame.cancel()
                         raise TimeoutError
                     try:
-                        return frame.result(timeout=.02)
+                        fresh = frame.result(timeout=.02)
+                        break
                     except TimeoutError:
                         continue
-                return frame.result()
+                else:
+                    fresh = frame.result()
+                self.recordings.depth(start, '松爪复核 · 双视角', fresh)
+                return fresh
 
-            return await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
-                                           preview=action != 'execute_program', refresh=refresh, scan=scan,
-                                           release_views=release_views)
+            trace = None
+            if isinstance(req, (ProgramRequest, CompareProgramsRequest)):
+                trace = self.recordings.new_trace()
+            result = await asyncio.to_thread(self.run_program, self.driver, req, cancel, views,
+                                             preview=action != 'execute_program', refresh=refresh, scan=scan,
+                                             release_views=release_views, trace=trace)
+            self.recordings.previews(start, trace)
+            return result
         result = await asyncio.to_thread(self.run_skill, self.driver, req, cancel, views,
                                          preview=action == 'plan_grasp', refresh=refresh, scan=scan)
         if action == 'tidy_item' and result.ok and not cancel.is_set():

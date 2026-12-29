@@ -167,21 +167,47 @@ class MuJoCoBimanualBackend(RobotBackend):
         return RobotState(scene=scene, skill=self.skill_progress, trajectory=progress, **task_state(d, scene, score),
                           camera_views=camera_views(d), **{a: _arm_state(d, a) for a in ARMS})
 
-    def check_reachability(self, arm, waypoints, *, cancel=None, views=None):
-        req = CheckRequest(arm=arm, waypoints=waypoints)
-        return self._plan(req, cancel or Event(), views=views, check=True)
+    @staticmethod
+    def new_control_trace():
+        from .control_trace import ControlTrace
+        return ControlTrace()
 
-    def move_trajectory(self, arm, waypoints, duration_s=None, max_speed_mps=.25, *, cancel=None, views=None):
+    def telemetry(self):
+        """Simultaneous arm feedback only. No scorecard or movable body metadata."""
+        with self._lock:
+            d, skill = copy(self._live), self.skill_progress
+            readings = {a: self._jaw_reading(self._live, a) for a in ARMS}
+            moving = self._motion
+            stage = {}
+            if skill:
+                stage.update(stage=skill.stage, arm=skill.arm, step=skill.index)
+            elif moving and moving.trajectory:
+                stage.update(stage='trajectory', arm=moving.arm,
+                             progress=min(1., moving.index/len(moving.controls)))
+        mj.mj_fwdPosition(d.model, d)
+        for a, jaw in readings.items():
+            state = _arm_state(d, a).model_dump()
+            if jaw.valid:
+                state.update(pad_normal_n=jaw.pad_normal_n, bilateral=jaw.bilateral)
+            stage[a] = state
+        return stage
+
+    def check_reachability(self, arm, waypoints, *, cancel=None, views=None, trace=None):
+        req = CheckRequest(arm=arm, waypoints=waypoints)
+        return self._plan(req, cancel or Event(), views=views, check=True, trace=trace)
+
+    def move_trajectory(self, arm, waypoints, duration_s=None, max_speed_mps=.25, *, cancel=None, views=None, trace=None):
         req = TrajectoryRequest(arm=arm, waypoints=waypoints, duration_s=duration_s,
                                 max_speed_mps=max_speed_mps)
-        return self._plan(req, cancel or Event(), views=views)
+        return self._plan(req, cancel or Event(), views=views, trace=trace)
 
-    def move_arc(self, arm, target_xyz_mm, target_rpy_deg=None, clearance_mm=80., duration_s=None, *, cancel=None, views=None):
+    def move_arc(self, arm, target_xyz_mm, target_rpy_deg=None, clearance_mm=80., duration_s=None, *,
+                 cancel=None, views=None, trace=None):
         req = ArcRequest(arm=arm, target_xyz_mm=target_xyz_mm, target_rpy_deg=target_rpy_deg,
                          clearance_mm=clearance_mm, duration_s=duration_s)
-        return self._plan(req, cancel or Event(), views=views)
+        return self._plan(req, cancel or Event(), views=views, trace=trace)
 
-    def _plan(self, req, cancel, *, views, check=False):
+    def _plan(self, req, cancel, *, views, check=False, trace=None):
         from .kinematics import Kinematics
         with self._lock:
             if self._motion is not None:
@@ -202,6 +228,8 @@ class MuJoCoBimanualBackend(RobotBackend):
         points = (trajectory_planner.arc_waypoints(pose(data, req.arm)[0], req.target_xyz_mm,
                                                    req.target_rpy_deg, req.clearance_mm)
                   if arc else req.waypoints)
+        if trace is not None:
+            start = data.qpos[arm_slice(data.model, req.arm)].copy()
         try:
             plan = trajectory_planner.plan(data, req.arm, points, context.home, context.allowed, cancel,
                                            arc=arc, guard=guard,
@@ -209,6 +237,8 @@ class MuJoCoBimanualBackend(RobotBackend):
                                            max_speed_mps=getattr(req, 'max_speed_mps', .25))
         except InterruptedError:
             return _stopped()
+        if trace is not None and plan.report.ok:
+            trace.direct(req.arm, start, plan)
         if check or not plan.report.ok:
             return plan.report
         return self.submit_plan(plan, req.arm, cancel, live, require_grasp=req.arm in context.loaded,

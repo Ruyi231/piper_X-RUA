@@ -46,7 +46,7 @@ class Stage:
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
-             predicted_holds=None, evidence=None):
+             predicted_holds=None, evidence=None, trace_leg=None):
     """Use only FK, sensor feedback and observed surfaces outside explicit physics diagnostics."""
     d = copy(initial)
     m = d.model
@@ -196,6 +196,8 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
             duration += command.report.duration_s
             if duration > 110:
                 return None, i, reject('整组运动超过 110 s，请拆分任务', 'TRAJECTORY_LIMIT')
+            if trace_leg is not None:
+                trace_leg(i, arm, start, command)
             # The planner's final FK query is a spline midpoint, not its endpoint.
             d.qpos[joints] = command.controls[-1, :6]
             if opening is not None:
@@ -405,7 +407,7 @@ def _preview(initial, prepared, cancel):
     return segments
 
 
-def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
+def _compile(robot, initial, plan, cancel, views, result, *, evidence=None, trace=None, candidate=0):
     plan = expand(plan)
     arms = [a.arm or plan.arm for a in plan.actions]
     result.selected_arm = arms[0] if len(set(arms)) == 1 else None
@@ -415,14 +417,15 @@ def _compile(robot, initial, plan, cancel, views, result, *, evidence=None):
                                                 evidence=evidence)
     else:
         prepared, index, error = _prepare(robot, initial, plan.arm, plan.actions, cancel, program=result,
-                                          views=views, evidence=evidence)
+                                          views=views, evidence=evidence,
+                                          trace_leg=trace.bind(plan, candidate) if trace is not None else None)
     if error:
         action = plan.actions[index]
         _failure(result, error, index, stage=getattr(action, 'action', action.type), arm=arms[index])
     return prepared
 
 
-def _compare(robot, req, cancel, views, refresh, result):
+def _compare(robot, req, cancel, views, refresh, result, trace=None):
     from .program_comparison import GeometryEvidence, program_key, similar_pickup
     from .retreat_planner import search
     result.preflight = req.preflight
@@ -462,7 +465,8 @@ def _compare(robot, req, cancel, views, refresh, result):
             verdict = ProgramResult(preflight=req.preflight)
             prefix = tuple((candidate.pickup_arm, part) for part in program_key(expand(candidate)))
             evidence = diagnostic.evidence(prefix) if physics else GeometryEvidence(cache, prefix)
-            _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence)
+            _compile(context, initial, candidate, cancel, local, verdict, evidence=evidence,
+                     trace=trace if candidate is plan else None, candidate=index)
             return verdict, evidence
 
         verdict, evidence = rehearse(plan)
@@ -501,7 +505,7 @@ def _compare(robot, req, cancel, views, refresh, result):
     return result
 
 
-def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views=None):
+def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views=None, trace=None):
     """No semantic policy or program selection. Only observation can choose an authorized arm."""
     start = perf_counter()
     analysis = isinstance(req, AnalyzeRegionRequest)
@@ -514,7 +518,7 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
             from .active_perception import analyze_region
             return analyze_region(robot, req, views, refresh, scan, cancel, result)
         if isinstance(req, CompareProgramsRequest):
-            return _compare(robot, req, cancel, views, refresh, result)
+            return _compare(robot, req, cancel, views, refresh, result, trace)
         if isinstance(req, EvaluateGraspsRequest):
             if isinstance(req, InspectGraspsRequest):
                 from .active_perception import inspect_candidates
@@ -550,7 +554,7 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
         live = None if preview else robot.motion_token()
         context = Kinematics(robot, views)
         initial = context.initial
-        prepared = _compile(context, initial, req, cancel, views, result)
+        prepared = _compile(context, initial, req, cancel, views, result, trace=trace)
         if not result.ok:
             return result
         if preview:

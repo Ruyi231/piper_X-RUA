@@ -7,7 +7,7 @@ from queue import Empty, Full, Queue
 import re
 from shutil import disk_usage
 from struct import Struct
-from threading import Event, Thread
+from threading import BoundedSemaphore, Event, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -94,6 +94,9 @@ class Take:
         self.status = 'recording'
         self.error = ''
         self.queue = Queue(maxsize=128)
+        self.large = BoundedSemaphore(4)
+        self.exposure = None  # at most one registered RGB frame, never serialized
+        self.comparison = None  # latest frame token + comparison, worker only
         self.stopping = Event()
         self.thread = Thread(target=self._write, name='piper-recorder', daemon=True)
         self.times = {camera: [] for camera in CAMERAS}
@@ -116,11 +119,28 @@ class Take:
 
     def offer(self, method, *args):
         if self.stopping.is_set():
-            return
+            return False
         try:
             self.queue.put_nowait((method, args))
+            return True
         except Full:
             self.dropped += 1
+            return False
+
+    def observation(self, method, *args):
+        """Separate cap for references to full RGB-D exposures (many MiB)."""
+        if not self.large.acquire(blocking=False):
+            self.dropped += 1
+            return
+
+        def consume():
+            try:
+                method(self, *args)
+            finally:
+                self.large.release()
+
+        if not self.offer(consume):
+            self.large.release()
 
     def frame(self, camera, start, jpeg):
         if start >= self.start:
@@ -177,10 +197,12 @@ class Take:
             self.error = '录像写入失败，部分画面可能缺失'
             self.stop()
             self.status = 'error'
+        self.exposure = self.comparison = None
         try:
             if self.status != 'error':
                 self.status = 'limited' if self.error else 'ready'
             events = list(self.events.values())
+            self.clouds.sort(key=lambda cloud: cloud['t_ms'])
             for entry in events:
                 entry.setdefault('end_ms', self.ms())
             manifest = dict(**self.summary(), version=1, cameras=self.times,
