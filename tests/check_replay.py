@@ -152,6 +152,7 @@ def check_viewer(http, uid, out, *, folder=None):
             assert page.locator('#detail button.stageJump.active').get_attribute('data-step') == '5'
             page.click('#chartToggle')
             assert page.is_visible('.feedback table')
+            check_missing_feedback(page, middle)
             plot = page.locator('#plot')
             before = page.locator('.viewport').screenshot()
             plot.press('ArrowRight')
@@ -208,6 +209,39 @@ def check_viewer(http, uid, out, *, folder=None):
             print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
+
+
+def check_missing_feedback(page, middle):
+    """No invented trace segment, marker, active step or grip during a sampling gap."""
+    result = page.evaluate("""start => {
+        const original = take.samples, saved = position;
+        const held = original.find(s => s.t_ms === start);
+        const calls = [];
+        const ctx = {beginPath(){}, stroke(){}, moveTo(){calls.push('M')}, lineTo(){calls.push('L')}};
+        try {
+            take.samples = [0,250,501,530,600,620].map((dt,i) =>
+                ({t_ms:start+dt, left:i===4 ? null : {xyz_mm:[i,0,0]}}));
+            trace(ctx, p=>p, 'left', 'black', 0, take.samples.length-1, 1);
+            take.samples = [held, {...held, t_ms:start+501}];
+            function at(ms) {
+                renderTime(start+ms, true);
+                return [sampleIndex, $('#stage').textContent,
+                        !!$('[data-field=pads] td.good'), !!$('.stageJump.active')];
+            }
+            const before = at(250), gap = at(251);
+            $('#chartToggle').click();
+            const label = $('#signals .left').textContent;
+            $('#chartToggle').click();
+            return {path:calls.join(''), before, gap, label, after:at(501)};
+        } finally {
+            take.samples = original;
+            renderTime(saved, true);
+        }
+    }""", middle)
+    assert result['path'] == 'MLMLM'
+    assert result['before'][2:] == result['after'][2:] == [True, True]
+    assert result['gap'][0] < 0 and result['gap'][1:] == ['采样中断', False, False]
+    assert '—' in result['label']
 
 
 def check_projection(page, history, out):

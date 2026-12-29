@@ -5,6 +5,8 @@ const list = value => Array.isArray(value) ? value : [];
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 const finite = Number.isFinite;
 const stamp = value => Number.isSafeInteger(value) && value >= 0;
+const SAMPLE_GAP_MS = 250;
+const MISSING_SAMPLE = -3;
 const point = p => Array.isArray(p) && finite(p[0]) && finite(p[1]) && finite(p[2]);
 const number = n => finite(n) ? n.toFixed(1) : '—';
 const statusClass = ok => ok === true ? 'good' : ok === false ? 'bad' : 'unknown';
@@ -474,8 +476,12 @@ function showDetail(event) {
 }
 function highlightStep() {
   const current = take.samples[sampleIndex];
+  const event = take.events[selected];
   for (const button of detail.querySelectorAll('.stageJump')) {
-    button.classList.toggle('active', current?.stage !== 'planning' && current?.step === Number(button.dataset.step));
+    const index = Number(button.dataset.step), step = event?.steps?.[index];
+    button.classList.toggle('active', Boolean(current && step && current.step === index &&
+      current.stage === step.stage && current.arm === step.arm &&
+      current.t_ms >= event.t_ms && current.t_ms <= event.end_ms));
   }
 }
 function selectEvent(index) {
@@ -506,7 +512,8 @@ function feedback(index) {
   const sample = take.samples[index];
   $('#sampleTime').textContent = sample ? clock(sample.t_ms) : '—';
   const stage = join(armName(sample?.arm), term(sample?.stage));
-  $('#stage').title = $('#stage').textContent = sample ? stage : take.samples.length ? '等待首个采样' : '无采样';
+  const missing = index === MISSING_SAMPLE ? '采样中断' : take.samples.length ? '等待首个采样' : '无采样';
+  $('#stage').title = $('#stage').textContent = sample ? stage : missing;
   const rows = $('tbody').rows;
   for (const [col, side] of ['left', 'right'].entries()) {
     const arm = sample?.[side];
@@ -675,7 +682,7 @@ function trace(ctx, project, side, color, start, end, width) {
     const sample = take.samples[i], p = sample[side]?.xyz_mm;
     const pixel = point(p) && project(p);
     if (!pixel) { last = null; continue; }
-    if (sample.t_ms - prior > 250) last = null;
+    if (sample.t_ms - prior > SAMPLE_GAP_MS) last = null;
     prior = sample.t_ms;
     const [x, y] = pixel;
     if (!last) ctx.moveTo(x, y);
@@ -752,7 +759,7 @@ function draw() {
   ink.clearRect(0, 0, w, h);
   ink.lineJoin = ink.lineCap = 'round';
   const event = take.events[selected];
-  const start = event ? Math.max(0, indexAt(take.samples, event.t_ms)) : 0;
+  const start = event ? indexAt(take.samples, event.t_ms-1)+1 : 0;
   const end = stamp(event?.end_ms) ? indexAt(take.samples, event.end_ms) : sampleIndex;
   for (const [side, color] of arms) {
     if (layers[side]) trace(ink, project, side, color, start, end, 3);
@@ -847,8 +854,9 @@ function renderTime(ms, jump = false, preferred) {
   for (const { id, frame } of cameras) frame(indexAt(take.cameras[id], position), jump);
   syncCloud(jump);
   const sample = indexAt(take.samples, position);
-  feedback(sample);
-  signals(take, position, sample);
+  const stale = sample >= 0 && position - take.samples[sample].t_ms > SAMPLE_GAP_MS;
+  feedback(stale ? MISSING_SAMPLE : sample);
+  signals(take, position, sampleIndex);
   let index = indexAt(take.events, position);
   // Simultaneous requests remain independently selectable.
   if (!jump && selected >= 0 && take.events[index]?.t_ms === take.events[selected].t_ms) index = selected;

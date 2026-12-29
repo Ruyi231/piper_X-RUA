@@ -31,7 +31,7 @@ function signalChart(root, colors, formatTime, seekTo) {
     const row = data.samples[at];
     // Don't turn missing force feedback into zero or a stale positive grip.
     colors.forEach(([side], i) => {
-      const x = row && ms - row.t_ms <= 250 ? value(row[side], key, n) : null;
+      const x = value(row?.[side], key, n);
       labels[i].textContent = (i ? '右 ' : '左 ') + (valid(x) ? x.toFixed(1) : '—');
     });
   }
@@ -96,7 +96,7 @@ function signalChart(root, colors, formatTime, seekTo) {
         const v = value(row[side], key, n);
         if (!valid(v)) { prev = null; continue; }
         const x = X(row.t_ms), y = Y(v);
-        if (!valid(prev) || row.t_ms-last > 250 || (key === 'rpy_deg' && Math.abs(v-prev) > 180)) {
+        if (!valid(prev) || row.t_ms-last > SAMPLE_GAP_MS || (key === 'rpy_deg' && Math.abs(v-prev) > 180)) {
           ctx.moveTo(x, y);
           ctx.fillRect(x-1, y-1, 2, 2);
         } else ctx.lineTo(x, y);
