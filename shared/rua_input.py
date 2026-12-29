@@ -77,6 +77,7 @@ def _task_end(program, hold_reason=None):
     if program.get('finish') not in (None, 'hold'):
         return
     active = set()
+    pickup = None
     completed = False
     last = {}
     for a in program['actions']:
@@ -86,9 +87,17 @@ def _task_end(program, hold_reason=None):
             completed = True
         if a.get('action') == 'close':
             active.add(arm)
+            if not a.get('receive_from'):
+                pickup = a
         elif a.get('action') == 'open' and arm in active:
             active.remove(arm)
             completed = True
+    # A declared continuation with a new load needs an anchor now. This
+    # constrains evidence, never the next move, arm or number of segments.
+    if hold_reason == 'continuation' and active and pickup is not None:
+        if pickup.get('require_tracked_payload') is False:
+            raise FinishError('跨段保留新负载需要可跟踪表面，不能设置 require_tracked_payload=false')
+        pickup['require_tracked_payload'] = True
     if not completed or active or any(t in ('standby', 'retreat') for t in last.values()) or all(
             t == 'return_home' for t in last.values()):
         return  # partial, loaded or already explicitly routed

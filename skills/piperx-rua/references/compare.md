@@ -6,6 +6,7 @@
 
 - 在任务末段明确指定 `finish='home'`，将应回位的手臂列入该段并验证回程。离线受阻可改案；后续依赖实测反馈时可另编独立阶段，不省略最终收尾。纯移动或持物等待不追加。明确指定上退或待机时分别用 `retreat`、`standby`。
 - 完整任务仅用户明确要求留位时可写 `finish='hold', hold_reason='user_requested'`；确有已授权的后续连续操作时用 `hold_reason='continuation'`，末段仍规划回位。不得虚构理由。单案 CLI 对应 `--finish hold --hold-reason …`。理由仅客户端校验，不传 HTTP。
+- 使用 `rua.segment`（或 `hold_reason=continuation`）新夹取且段末仍持物，客户端自动在初抓 `close` 要求 `require_tracked_payload:true`。独立段若离不开负载净空证据，也可显式加该字段。预检缺证据不动，不得改成普通模式绕过。它只要求当前帧能建立参考，不预排未来动作，不保证下一帧仍可见。
 - 按 `arm_finish[臂名].status` 逐臂报告：仅该段成功且 `home_verified` 可说“已归位”。`released` 只证实脱离接触，`local_retract` 是沿来路退开，`retreat` 是竖直上退，`standby` 是待机，`hold` 为保留末位。不得笼统说“已撤离”。缺反馈、超差或失败须说明未确认，不能补发。新图只验收物品，不替代 TCP 反馈。
 
 ## Python SDK

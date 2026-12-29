@@ -288,9 +288,12 @@ class ProgramGrip(Grip):
     receive_from: Arm | None = None
     release_to: Arm | None = None
     until: Literal['stable_contact'] | None = None
+    require_tracked_payload: StrictBool = False
 
     @model_validator(mode='after')
     def check_contact(self):
+        if self.require_tracked_payload and (self.action != 'close' or self.receive_from):
+            raise ValueError('Only an initial close can require tracked pickup geometry')
         if self.release_to and self.action != 'open':
             raise ValueError('Only open accepts release_to')
         if self.action == 'close':
@@ -362,6 +365,13 @@ class CompareProgramsRequest(Model):
     preflight: Literal['geometry', 'physics'] = 'geometry'
     frame_id: FrameId
     programs: list[ProgramPlan] = Field(min_length=1, max_length=4)
+
+    @model_validator(mode='after')
+    def geometric_evidence_only(self):
+        if self.preflight == 'physics' and any(isinstance(a, ProgramGrip) and a.require_tracked_payload
+                                               for plan in self.programs for a in plan.actions):
+            raise ValueError('Physics diagnostics cannot certify RGB-D pickup evidence')
+        return self
 
 
 class SkillProgress(Model):

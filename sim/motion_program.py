@@ -143,6 +143,11 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 load = robot.world.payload
                 program.grasp['payload'] = dict(mode='tracked' if load else 'static',
                                                 samples=load.tree.n if load else 0, **detail)
+                if not load and action.require_tracked_payload:
+                    reason = detail.get('reason', 'no_anchor')
+                    program.obstruction = dict(part='payload', arm=arm, holding=False, reason=reason)
+                    return None, i, reject(f'闭爪前未核实要求的负载表面（{reason}），本段未执行',
+                                           'PAYLOAD_UNVERIFIED')
             elif geometry and name == 'open':
                 robot.world = robot.world.release(d, arm, holds)
         elif action.type == 'assert_grasp':

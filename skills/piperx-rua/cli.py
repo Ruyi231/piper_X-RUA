@@ -167,7 +167,11 @@ def request(argv=None):
     def dispatch():
         try:
             # A cold GL context may need >4s for the first frame. One request only.
-            return send(method, route, body, timeout=8 if cmd == 'look' else 150)
+            result = send(method, route, body, timeout=8 if cmd == 'look' else 150)
+            if cmd in ('compare-programs', 'preview', 'execute-program'):
+                import receipts
+                receipts.check_tracking_evidence(args, result)
+            return result
         except (ValueError, OSError, HTTPException) as exc:
             if not brief and cmd not in ('analyze-region', 'measure', 'cloud'):
                 raise

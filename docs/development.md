@@ -27,7 +27,7 @@
 ## 场景、触碰与收尾
 
 - 新场景先登记 `shared/schemas.py` 的 `Scene` 与 `shared/scenes.py` 的公开说明。`shared/objects.py` 维护入盒布局及初始位，`sim/task_stations.py` 构造被动机构并逐物理步评分。`sim/task_state.py` 只供面板和日志使用，程序规划不得调用评分器或读取目标真值。旧名称入口隔离在 `sim/legacy_targets.py`，新任务不用名称查坐标。
-- `shared/rua_input.py` 在客户端预检和执行前为完整释放与空爪接触（含 `move_guarded`）统一补 `home`；完整任务留位要有 `hold_reason`，持物或纯移动不追加，原始 HTTP 省略仍不追加。验收使用新关节样本与标定 Home，不依赖接触脱离、指令目标或场景评分。`sim/task_finish.py` 的建议位置不是运动许可，收尾与末段同批编译、预检、跟踪，不能在 `finally`、急停或负载状态未知时发回位。Skill 说明工具与安全边界，不规定候选数量或避障顺序。Agent 按同帧反馈自主离线改案；只有获准的空臂才能配合避让，用户限定单臂时不得调用对侧。
+- `shared/rua_input.py` 在客户端预检和执行前为完整释放与空爪接触（含 `move_guarded`）统一补 `home`；完整任务留位要有 `hold_reason`，持物或纯移动不追加，原始 HTTP 省略仍不追加。声明继续的段若新夹取且段末仍持物，客户端在初抓闭爪添加 `require_tracked_payload`，由同一几何预检核实，不把其他候选的较弱通过结果用于此段。验收使用新关节样本与标定 Home，不依赖接触脱离、指令目标或场景评分。`sim/task_finish.py` 的建议位置不是运动许可，收尾与末段同批编译、预检、跟踪，不能在 `finally`、急停或负载状态未知时发回位。Skill 说明工具与安全边界，不规定候选数量或避障顺序。Agent 按同帧反馈自主离线改案；只有获准的空臂才能配合避让，用户限定单臂时不得调用对侧。
 - Agent 从 RGB-D 选择表面、入射姿态和行程。`sim/contact_motion.py` 用各指垫扫掠盒核对同帧表面；`sim/legacy_contact.py` 仅适配旧推按。`shared/guarded_contact.py` 的 `TouchGate` 只收法向力和采样时间；驱动声明 `contact_capabilities`，在仿真端隔离首触位置和同一接触体联锁。接触权限按工位能力、动作和指垫收窄，不可放宽普通动作或指杆、手掌的碰撞策略。真实设备仍需可校准的触觉、力限、权限及独立保护。
 - 回归：`tests/test_task_finish.py`、`tests/test_stations.py`、`tests/test_task_state.py`、`tests/test_contact_tasks.py`、`tests/test_guarded_motion.py`（未登记布局）、`tests/test_agent_batch_live.py`（双方案选择与实动）。独占测量用 `python -m tests.benchmark_tasks --images .tmp/task-views`，跑同一隔离服务上的四个新任务，每个 9 个 2 秒窗口；推按负载测试使用固定测试夹具，图像选点按键由独立 CLI 测试验证。
 

@@ -303,3 +303,57 @@ def test_agent_can_compare_and_submit_just_a_receive_from_an_existing_hold(sdk):
     assert json.loads(send.call_args.args[2]) == dict(frame_id='fresh', **plan)
     with pytest.raises(ValueError):
         batch.submit(0, authorized=True)
+
+
+def test_client_requires_tracking_only_when_a_new_pickup_continues(sdk):
+    rua, send = sdk
+    close = dict(type='gripper', action='close')
+    release = dict(type='gripper', action='open')
+    contact = dict(type='gripper', action='close', arm='right', receive_from='left')
+    first = rua.segment([close], arm='left')
+    completed = rua.segment([close, release], arm='left')
+    transferred = rua.segment([close, contact, dict(release, release_to='right')], arm='left')
+    chosen = rua.plan([close], arm='left', finish='hold', hold_reason='user_requested')
+    evidence = dict(mode='tracked', samples=202, pad_cells=[22, 49])
+    programs = [first, completed, transferred, chosen]
+    send.return_value = comparison(*(dict(index=i, ok=True, code='OK', grasp=dict(payload=evidence))
+                                     for i in range(len(programs))))
+    batch = rua.Batch('fresh', programs)
+    assert batch.compare()['passed_indices'] == [0, 1, 2, 3]
+    plans = json.loads(send.call_args.args[2])['programs']
+    expected = close | dict(require_tracked_payload=True)
+    assert plans[0]['actions'] == [expected] and plans[1]['actions'] == [close, release]
+    assert plans[2]['actions'] == [expected, contact, dict(release, release_to='right')]
+    assert plans[3]['actions'] == [close] and first['actions'] == [close]
+    send.return_value = dict(ok=True, code='OK', steps=[], preview=[], grasp=dict(payload=evidence))
+    assert rua.check_program('fresh', first)['ok']
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='fresh', **plans[0])
+    send.return_value = dict(ok=True, code='OK', steps=[dict(stage='close', arm='left')],
+                             grasp=dict(payload=evidence))
+    assert batch.submit(0, authorized=True)['executed']
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='fresh', **plans[0])
+
+
+def test_continuation_rejects_conflicting_or_missing_tracking_evidence(sdk):
+    rua, send = sdk
+    close = dict(type='gripper', action='close', arm='left')
+    disabled = rua.segment([dict(close, require_tracked_payload=False)])
+    assert rua.compare('f', [disabled])['sent'] is False
+    send.assert_not_called()
+    for unverified in (None, dict(mode='static', samples=0), dict(mode='tracked', samples=0)):
+        send.return_value = comparison(dict(index=0, ok=True, code='OK', grasp=dict(payload=unverified)))
+        batch = rua.Batch('f', [rua.segment([close])])
+        report = batch.compare()
+        assert not report['passed_indices'] and report['evaluations'][0]['code'] == 'UNCONFIRMED'
+        with pytest.raises(ValueError):
+            batch.submit(0, authorized=True)
+    assert send.call_count == 3
+
+
+def test_missing_payload_after_dispatch_cannot_be_mistaken_for_a_rejected_request(sdk):
+    rua, send = sdk
+    actions = [dict(type='gripper', action='close', arm='left', require_tracked_payload=True)]
+    send.return_value = dict(ok=True, code='OK', steps=[])
+    result = rua.call('execute-program', '--brief', '--frame-id', 'f', '--actions', actions)
+    assert not result['ok'] and result['code'] == 'UNCONFIRMED' and result['executed'] is None
+    send.assert_called_once()

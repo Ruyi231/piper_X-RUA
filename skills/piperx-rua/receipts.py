@@ -101,9 +101,39 @@ def check_home_evidence(request, result):
             return
 
 
+def check_tracking_evidence(request, result):
+    """A passing flag alone is not the requested measured surface."""
+    if result.get('ok') is not True:
+        return
+    plans = request.get('programs', [request])
+    if not any(a.get('require_tracked_payload') for plan in plans for a in plan['actions']):
+        return
+    if 'programs' in request:
+        rows = result.get('evaluations')
+        if (not isinstance(rows, list) or len(rows) != len(plans) or
+                any(not isinstance(row, dict) or row.get('index') != i for i, row in enumerate(rows))):
+            result.update(ok=False, code='UNCONFIRMED', message='候选回执不完整，禁止提交')
+            result.pop('evaluations', None)
+            return
+        pairs = zip(plans, rows)
+    else:
+        pairs = [(request, result)]
+    for plan, row in pairs:
+        if row.get('ok') is not True or not any(a.get('require_tracked_payload') for a in plan['actions']):
+            continue
+        evidence = _load_evidence(row).get('payload', {})
+        cells = evidence.get('pad_cells')
+        if (evidence.get('mode') != 'tracked' or type(evidence.get('samples')) is not int or
+                evidence['samples'] < 1 or not isinstance(cells, list) or len(cells) != 2 or
+                any(type(v) is not int or v < 3 for v in cells)):
+            row.update(ok=False, code='UNCONFIRMED', failed_stage='verify_payload',
+                       message='缺少要求的负载表面证据，禁止重发')
+
+
 def _load_evidence(row):
-    payload = (row.get('grasp') or {}).get('payload')
-    if not payload:
+    grasp = row.get('grasp')
+    payload = grasp.get('payload') if isinstance(grasp, dict) else None
+    if not isinstance(payload, dict):
         return {}
     return dict(payload={k: payload[k] for k in ('mode', 'samples', 'reason', 'pad_cells') if k in payload})
 
@@ -133,7 +163,7 @@ def summarize(command, result):
         executed = True
     elif offline:
         executed = False
-    elif result.get('status') == 422 or (steps == [] and not ok and code not in ('ESTOP_ACTIVE', 'UNKNOWN')
+    elif result.get('status') == 422 or (steps == [] and not ok and code not in ('ESTOP_ACTIVE', 'UNKNOWN', 'UNCONFIRMED')
                                         and not result.get('verification')):
         executed = False
     brief = dict(ok=ok, code=code, executed=executed)

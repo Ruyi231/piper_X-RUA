@@ -12,7 +12,7 @@
 
 上一段已成功且持物时，仅以新图与 `grip_state` 规划续段，勿补写前段动作。`GRASP_LOST`、接手失败或无法核实负载时不继续、不松爪。
 
-- `PAYLOAD_UNVERIFIED` 表示夹持反馈仍在，但负载表面无法安全配准；`obstruction.reason=no_anchor` 为没有可靠的参考表面，`unmatched` 为本帧与参考不符。不要报成空夹，不依据夹爪开度盲搬、松开或重抓。`GRASP_LOST` 则是夹持反馈已丢失或漂移。两者都停止并说明持物状态。
+- `PAYLOAD_UNVERIFIED` 先看 `obstruction.holding`。`false` 表示新抓前没有可跟踪的表面，本段未动；看 `payload.reason/pad_cells`，不要报成夹取失败。`true` 表示夹持反馈仍在，但负载表面无法安全配准；`obstruction.reason=no_anchor` 为没有可靠的参考表面，`unmatched` 为本帧与参考不符。不要报成空夹，不依据夹爪开度盲搬、松开或重抓。`GRASP_LOST` 则是夹持反馈已丢失或漂移。两者都停止并说明持物状态。
 
 仅几何比较的本地输出丢失时，用事先保留的 ID、同一帧与原方案恢复，不发 HTTP：Python `d = rua.recover_comparison(rid, frame_id, programs)`；PowerShell `$batch | & $py $cli recover-comparison --receipt-id $rid --frame-id $id --programs -`。只读 `diagnostic_only=true` 的 `result.evaluations` 辅助离线改案；不能据此发动作。无匹配、超时、实动或状态不明就停，不猜最新文件、不重发。
 
