@@ -207,6 +207,7 @@ function buildEvents() {
     markers.append(mark);
   });
   $('#eventCount').textContent = take.events.length;
+  $('#timingOpen').disabled = !take.events.length;
   $('#failCount').textContent = failures ? failures + ' 项失败' : '';
   if (!take.events.length) events.append(el('p', '本次录制没有事件', 'placeholder'));
 }
@@ -431,15 +432,16 @@ function showDetail(event) {
   execution.textContent = event.executed === true ? '已实动' : event.executed === false ? '未实动' : '实动未知';
   execution.className = 'pill' + (event.executed === true ? ' good' : '');
   const result = el('p', '', 'result');
-  const elapsed = stamp(event.end_ms) ? Math.max(0, event.end_ms - event.t_ms) + ' ms' : '耗时未知';
+  const {duration, gap} = take.schedule.rows[selected];
+  const elapsed = duration != null ? duration + ' ms' : '耗时未知';
   result.append(el('strong', join(term(event.action), armName(event.arm))), el('b', event.code || outcome(event.ok), statusClass(event.ok)),
                 el('span', elapsed, 'duration'));
   detail.append(result);
   const timing = join(stamp(event.number) && '事件 #' + event.number,
-                      clock(event.t_ms) + (stamp(event.end_ms) ? ' – ' + clock(event.end_ms) : ''),
+                      clock(event.t_ms) + (duration != null ? ' – ' + clock(event.end_ms) : ''),
                       finite(event.planning_ms) && '规划 ' + number(event.planning_ms) + ' ms');
   detail.append(el('p', timing, 'meta'));
-  if (event.idle_ms >= 200) detail.append(el('p', '距上次请求结束 ' + clock(event.idle_ms) + '（期间无新请求）', 'meta'));
+  if (gap >= 200) detail.append(el('p', '上个请求结束后间隔 ' + clock(gap) + '（未记录新请求）', 'meta'));
   showLinks(event);
   surfaceDetail(detail, event.grasp);
   const failure = join(term(event.failure_phase), armName(event.failed_arm), term(event.failed_stage),
@@ -456,6 +458,7 @@ function showDetail(event) {
     for (const [i, step] of steps.entries()) {
       if (!step) continue;
       const item = el('li');
+      item.dataset.step = i;
       const sample = samples.find(s => s.step === i && s.stage === step.stage && s.arm === step.arm);
       const name = join(armName(step.arm), term(step.stage));
       if (sample) {
@@ -467,6 +470,9 @@ function showDetail(event) {
       } else item.append(name);
       const ok = step.ok ?? (step.code ? step.code === 'OK' : null);
       item.append('　', el('span', join(step.code, step.message, finite(step.elapsed_ms) && number(step.elapsed_ms)+' ms'), statusClass(ok)));
+      const extra = join(i && finite(step.gap_ms) && step.gap_ms >= 1 && '与上一步间隔 '+number(step.gap_ms)+' ms',
+                         finite(step.release_check?.elapsed_ms) && '释放后复核 '+number(step.release_check.elapsed_ms)+' ms');
+      if (extra) item.append(el('p', extra, 'meta'));
       ol.append(item);
     }
     detail.append(ol);
@@ -920,6 +926,8 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) play(false); });
+$('#timingOpen').onclick = showTiming;
+$('#timingClose').onclick = () => $('#timing').close();
 
 function normalize(data, id) {
   if (data?.id !== id || !stamp(data.duration_ms)) throw new Error('录制索引无效');
@@ -931,15 +939,13 @@ function normalize(data, id) {
     camerasById[id] = times.every((t,i) => stamp(t) && (!i || t >= times[i-1])) ? times : [];
   }
   const events = timed(data.events);
-  let end = 0;
   for (const event of events) {
-    event.idle_ms = Math.max(0, event.t_ms - end);
-    end = Math.max(end, event.end_ms ?? event.t_ms);
     event.paths = list(event.paths).filter(p => p?.kind === 'request' || p?.kind === 'preview').map(p => ({
       ...p, label: String(p.label ?? '路径'), xyz_mm: list(p.xyz_mm).filter(point),
     }));
   }
-  return { ...data, cameras: camerasById, events, samples: timed(data.samples),
+  const schedule = requestSchedule({...data, events});
+  return { ...data, cameras: camerasById, events, schedule, samples: timed(data.samples),
            clouds: timed(data.clouds).filter(frame => stamp(frame.index)) };
 }
 function reset(title) {

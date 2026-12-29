@@ -10,6 +10,7 @@
   <script src="./replay_source.js" defer></script>
   <script src="./replay_signals.js" defer></script>
   <script src="./replay_projection.js" defer></script>
+  <script src="./replay_timing.js" defer></script>
   <script src="./replay.js" defer></script>
 </head>
 <body>
@@ -115,6 +116,7 @@
       <div class="heading">
         <h2><svg><use href="#list"/></svg>事件列表</h2>
         <span id="eventCount" class="pill"></span><span id="failCount"></span>
+        <button id="timingOpen" aria-haspopup="dialog" title="查看请求和步骤之间的时间间隔">耗时</button>
       </div>
       <div id="events"></div>
     </section>
@@ -166,6 +168,17 @@
       </table>
     </section>
   </main>
+  <dialog id="timing" aria-labelledby="timingTitle">
+    <div class="heading">
+      <h2 id="timingTitle"><svg><use href="#history"/></svg>请求耗时</h2>
+      <span id="timingSpan"></span><button id="timingClose">关闭</button>
+    </div>
+    <div id="timingStats"></div>
+    <p id="timingWarning" hidden>记录缺失或存在未结束的请求，不计算覆盖和间隔合计。</p>
+    <div id="timingChart"></div>
+    <p>点击请求定位录像。浅灰条为相邻请求之间的间隔，不含片头片尾，无法据此区分模型推理、网络或人工等待。</p>
+    <p>规划计时来自服务回执，不等于纯 IK 耗时。步间隔在同一请求内，可能包含释放后的复核，不可重复相加。</p>
+  </dialog>
   <dialog id="photo">
     <div class="heading"><h2>观测原图</h2><span></span><button aria-label="关闭原图">关闭</button></div>
     <canvas width="640" height="480"></canvas>

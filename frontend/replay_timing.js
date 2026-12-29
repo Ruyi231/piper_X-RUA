@@ -1,0 +1,104 @@
+'use strict';
+
+// Closed wall-clock intervals of recorded requests, not predicted phases.
+// The input events have already been sorted by their logged start times.
+function requestSchedule(recording) {
+  const { duration_ms: total, events } = recording;
+  let complete = !recording.dropped && !recording.error && recording.status !== 'error' &&
+    (recording.event_count == null || recording.event_count === events.length);
+  let covered = 0, gaps = 0, end = 0, longestGap, longestStepGap, slowest;
+  const rows = events.map((event, index) => {
+    const { t_ms: start, end_ms: stop } = event;
+    const finished = event.code !== 'IN_PROGRESS' && stamp(stop) && start <= stop && stop <= total;
+    const duration = finished ? stop-start : null;
+    const gap = index ? Math.max(0, start-end) : 0;
+    if (!finished) complete = false;
+    else {
+      covered += Math.max(0, stop - Math.max(start, end));
+      end = Math.max(end, stop);
+      gaps += gap;
+      if (gap && (!longestGap || gap > longestGap.ms)) longestGap = { ms: gap, index, start: start-gap };
+      if (!slowest || duration > slowest.ms) slowest = { ms: duration, index, start };
+    }
+    for (const [step, entry] of list(event.steps).entries()) {
+      const ms = entry?.gap_ms;
+      if (step && finite(ms) && ms >= 0 && (!longestStepGap || ms > longestStepGap.ms)) {
+        longestStepGap = { ms, index, step, start };
+      }
+    }
+    return {index, start, duration, gap};
+  });
+  // Missing events or unknown ends can manufacture an apparent idle period.
+  // Never attribute a gap to a model, a user or a particular queue.
+  if (!complete || !events.length) {
+    covered = gaps = longestGap = null;
+    for (const row of rows) row.gap = null;
+  }
+  return {rows, complete, covered, gaps, longestGap, longestStepGap, slowest};
+}
+
+function showTiming() {
+  if (!take) return;
+  play(false);
+  const dialog = $('#timing'), stats = $('#timingStats'), chart = $('#timingChart');
+  const {rows, complete, covered, gaps, longestGap, longestStepGap, slowest} = take.schedule;
+  stats.replaceChildren();
+  chart.replaceChildren();
+  const total = Math.max(1, take.duration_ms);
+  const ms = value => !finite(value) || value < 0 ? '—' :
+    value >= 1000 ? (value/1000).toFixed(3) + ' s' : +value.toFixed(2) + ' ms';
+
+  function locate({index, start, step}) {
+    dialog.close();
+    // Jumping to the gap before a request must not select its future result.
+    renderTime(start, true, start < take.events[index].t_ms ? undefined : index);
+    if (step != null) {
+      const row = detail.querySelector('li[data-step="' + step + '"]');
+      if (row) {
+        row.scrollIntoView({block: 'nearest'});
+        row.querySelector('.stageJump')?.click();
+      }
+    }
+  }
+  function metric(label, value, note, target) {
+    const cell = el(target ? 'button' : 'div');
+    cell.append(el('span', label), el('strong', ms(value)), el('small', note));
+    if (target) cell.onclick = () => locate(target);
+    stats.append(cell);
+  }
+  const ref = target => target ? '#' + take.events[target.index].number : '';
+  metric('请求覆盖', covered, '并发区间只计一次');
+  metric('请求间隔合计', gaps, longestGap ? '最长 ' + ms(longestGap.ms) + ' ↗' : '不计片头片尾', longestGap);
+  metric('最长已完成请求', slowest?.ms, slowest ? ref(slowest)+' '+term(take.events[slowest.index].action)+' ↗' : '', slowest);
+  metric('最长步间隔', longestStepGap?.ms, longestStepGap ?
+    ref(longestStepGap)+' 第 '+longestStepGap.step+' → '+(longestStepGap.step+1)+' 步 ↗' : '无间隔记录', longestStepGap);
+  $('#timingWarning').hidden = complete;
+  $('#timingSpan').textContent = clock(0, false)+' — '+clock(take.duration_ms);
+  const head = el('div', '', 'timeRow timeHead');
+  head.append(el('span', '请求 / 开始时间'), el('span', '录制时间轴'), el('span', '请求用时'), el('span', '规划计时'));
+  chart.append(head);
+  for (const row of rows) {
+    const event = take.events[row.index];
+    const name = term(event.action) || '事件';
+    const button = el('button', '', 'timeRow');
+    button.dataset.event = row.index;
+    const id = el('span', '#'+event.number+' '+name);
+    id.append(el('small', clock(row.start)));
+    const track = el('span', '', 'timeTrack');
+    function segment(start, length, cls) {
+      const bar = el('i', '', cls);
+      bar.style.left = clamp(start/total*100, 0, 100) + '%';
+      bar.style.width = length/total*100 + '%';
+      track.append(bar);
+    }
+    if (row.gap) segment(row.start-row.gap, row.gap, 'before');
+    segment(row.start, row.duration ?? 0, statusClass(event.ok));
+    const elapsed = row.duration == null ? '未知' : ms(row.duration);
+    button.append(id, track, el('span', elapsed), el('span', ms(event.planning_ms)));
+    button.title = join(name, clock(row.start), elapsed, row.gap && '之前间隔 '+ms(row.gap), event.code);
+    button.onclick = () => locate(row);
+    chart.append(button);
+  }
+  dialog.showModal();
+  chart.scrollTop = 0;
+}

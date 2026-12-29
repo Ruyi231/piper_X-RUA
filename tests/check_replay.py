@@ -54,6 +54,7 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            check_timing(page, history, screenshot)
             jump(1)
             page.get_by_text('查看观测选点', exact=True).click()
             page.wait_for_function("document.querySelector('#photo span').textContent.includes('ROI')")
@@ -195,6 +196,12 @@ def check_viewer(http, uid, out, *, folder=None):
                 assert page.locator('.feedback').evaluate(
                     '(el) => el.scrollWidth <= el.clientWidth + 2 && el.scrollHeight <= el.clientHeight + 2')
                 page.click('#chartToggle')
+                page.click('#timingOpen')
+                assert page.locator('#timing, #timingChart, #timingStats').evaluate_all(
+                    'els => els.every(el => el.scrollWidth <= el.clientWidth+2)')
+                if width == 390:
+                    screenshot('timing-mobile')
+                page.keyboard.press('Escape')
             page.click('#next')
             assert page.inner_text('#execution') == '已实动'
             page.click('#prev')
@@ -209,6 +216,45 @@ def check_viewer(http, uid, out, *, folder=None):
             print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
+
+
+def check_timing(page, history, screenshot):
+    """Concurrent events count once. A sealed partial action has no known finish."""
+    test = dict(duration_ms=1000, events=[
+        dict(t_ms=50, end_ms=270), dict(t_ms=80, end_ms=150), dict(t_ms=220, end_ms=300),
+        dict(t_ms=500, end_ms=900, steps=[{}, dict(gap_ms=17.1), dict(gap_ms=3.)]),
+    ])
+    schedule = page.evaluate('data => requestSchedule(data)', test)
+    assert schedule['covered'] == 650 and schedule['gaps'] == 200
+    assert schedule['longestGap'] == dict(index=3, start=300, ms=200)
+    assert schedule['longestStepGap'] == dict(index=3, start=500, ms=17.1, step=1)
+    for changed in (dict(dropped=1), dict(event_count=5),
+                    dict(events=test['events']+[dict(t_ms=912, end_ms=1000, code='IN_PROGRESS')])):
+        partial = page.evaluate('data => requestSchedule(data)', {**test, **changed})
+        assert partial['covered'] is partial['gaps'] is partial['longestGap'] is None
+        assert all(row['gap'] is None for row in partial['rows'])
+    assert partial['rows'][-1]['duration'] is None
+    page.click('#timingOpen')
+    assert page.locator('#timingChart button').count() == len(history['events'])
+    assert not page.is_visible('#timingWarning')
+    assert '候选对比' in page.inner_text('#timingChart')
+    steps = history['events'][6]['steps']
+    previous = max(range(1, len(steps)), key=lambda i: steps[i]['gap_ms'])
+    assert f'第 {previous} → {previous+1} 步' in page.inner_text('#timingStats')
+    screenshot('request-timing')
+    gap = page.evaluate('take.schedule.longestGap')
+    if gap:
+        page.get_by_role('button', name='请求间隔合计', exact=False).click()
+        assert int(page.input_value('#seek')) == gap['start']
+        assert page.locator('#events button').nth(gap['index']).get_attribute('aria-current') is None
+        page.click('#timingOpen')
+    page.click('#timingChart [data-event="5"]')
+    assert int(page.input_value('#seek')) == history['events'][5]['t_ms']
+    assert page.locator('#events button').nth(5).get_attribute('aria-current') == 'true'
+    page.click('#timingOpen')
+    page.get_by_role('button', name='最长步间隔', exact=False).click()
+    assert page.locator('#events button').nth(6).get_attribute('aria-current') == 'true'
+    assert '释放后复核' in page.inner_text('#detail') and '与上一步间隔' in page.inner_text('#detail')
 
 
 def check_missing_feedback(page, middle):
