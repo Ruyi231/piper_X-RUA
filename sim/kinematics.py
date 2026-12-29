@@ -89,12 +89,9 @@ class ObservedWorld:
         if not views or len(views) < 2:
             raise perception.VisionError('规划需要头、侧同步深度', 'SENSOR_ERROR')
         clouds = []
-        for depth, params in views[:2]:
-            mask = params.get('robot_depth_m')
-            if mask is None or mask.shape != depth.shape:
-                raise perception.VisionError('规划缺少同步机械臂投影', 'SENSOR_ERROR')
-            depth = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
-            xyz, _ = perception.masked_cloud(depth, dict(params, arm_depth_m=mask))
+        for view in views[:2]:
+            depth, params = perception.calibrated_depth(view, mask='robot_depth_m')
+            xyz, _ = perception.masked_cloud(depth, dict(params, arm_depth_m=params['robot_depth_m']))
             if not np.isfinite(xyz[..., 2]).any():
                 raise perception.VisionError('规划缺少有效环境深度', 'SENSOR_ERROR')
             clouds.append(xyz.reshape(-1, 3))
@@ -102,6 +99,8 @@ class ObservedWorld:
         if wrist is not None:
             clouds.append(wrist)
         eyes = np.array([np.asarray(params['T_world_cam'])[:3, 3] for _, params in views[:2]])
+        if not depth_evidence.stereo(eyes):
+            raise perception.VisionError('固定相机缺少独立视点', 'SENSOR_ERROR')
         scene = cls(np.vstack(clouds), eyes=eyes)
         scene._views = tuple(views[:2])  # current frame only; never stored in Carry
         return scene
@@ -147,22 +146,21 @@ class ObservedWorld:
         return in the registration neighbourhood goes through the same
         assignment as fixed camera returns; unmatched samples stay static.
         """
-        arm, (depth, camera) = view
-        mask = camera.get('robot_depth_m')
-        t = np.asarray(camera.get('T_world_cam'))
-        k = np.asarray(camera.get('K'))
+        if not isinstance(view, (tuple, list)) or len(view) != 2 or view[0] != payload.arm:
+            raise perception.VisionError('缺少持物臂对应的腕部深度', 'SENSOR_ERROR')
+        depth, camera = perception.calibrated_depth(view[1], mask='robot_depth_m')
+        if not np.any(np.isfinite(depth) & (depth > 0)):
+            raise perception.VisionError('持物腕部相机无有效深度', 'SENSOR_ERROR')
+        t = np.asarray(camera['T_world_cam'])
         measured = data.cam(payload.arm+'_wrist')
         basis = measured.xmat.reshape(3, 3)*[1., -1., -1.]
-        if (arm != payload.arm or mask is None or mask.shape != depth.shape or
-                k.shape != (3, 3) or not np.isfinite(k).all() or min(abs(k[0, 0]), abs(k[1, 1])) < 1 or
-                t.shape != (4, 4) or not np.isfinite(t).all() or
-                np.linalg.norm(t[:3, 3]-measured.xpos) > .002 or
+        if (np.linalg.norm(t[:3, 3]-measured.xpos) > .002 or
                 np.linalg.norm(t[:3, :3]-basis) > .02):
             raise perception.VisionError('持物腕部相机与实测姿态不一致', 'SENSOR_ERROR')
-        cloud, _ = perception.masked_cloud(depth, dict(camera, arm_depth_m=mask))
-        valid = np.isfinite(depth) & (depth > 0) & (cloud[..., 2] > 1.) & (cloud[..., 2] < 550.)
+        cloud, _ = perception.masked_cloud(depth, dict(camera, arm_depth_m=camera['robot_depth_m']))
+        valid = (cloud[..., 2] > 1.) & (cloud[..., 2] < 550.)
         xyz = cloud[valid]*.001
-        origin, _ = tcp_frame(data, arm)
+        origin, _ = tcp_frame(data, payload.arm)
         near = np.linalg.norm(xyz-origin, axis=1) <= payload.registration_radius
         if near.any():
             self._views = (*self._views, (depth, camera))

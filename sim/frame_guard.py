@@ -1,11 +1,24 @@
 """Registration of a user's RGB-D click. No robot, scene IDs or object metadata."""
 import numpy as np
 
-from .perception import VisionError
+from .perception import VisionError, calibrated_depth
 
 
 def _stale(reason):
     raise VisionError(reason + '，请重新拍照', 'STALE_FRAME')
+
+
+def depth_changes(a, b, *, require_overlap=False):
+    """A zero/negative device sample is a lost ray just like NaN or infinity."""
+    va, vb = np.isfinite(a) & (a > 0), np.isfinite(b) & (b > 0)
+    shared = va & vb
+    if require_overlap:
+        if not va.any():
+            raise VisionError('固定相机无有效深度', 'SENSOR_ERROR')
+        if not shared.any():
+            _stale('当前图像与参考图像缺少共同深度')
+    with np.errstate(invalid='ignore'):
+        return (va != vb) | (shared & (abs(a-b) > .005))
 
 
 def register(views, uv, *, destination=False):
@@ -76,7 +89,7 @@ def changed(previous, latest, target, destination):
     for u, v in (target, destination) if destination is not None else (target,):
         area = np.s_[max(0,v-36):v+37, max(0,u-36):u+37]
         a, b = previous[0][0][area], latest[0][0][area]
-        if np.count_nonzero((np.isfinite(a) != np.isfinite(b)) | (abs(a-b) > .005)) > 40:
+        if np.count_nonzero(depth_changes(a, b)) > 40:
             return True
     return False
 
@@ -85,16 +98,22 @@ def validate_program(views):
     """A world-space program cannot follow a shifted pixel. Never warp its waypoints."""
     if not views:
         _stale('程序引用的照片已失效')
+    if len(views) < 6:
+        raise VisionError('缺少完整的当前图像和参考图像', 'SENSOR_ERROR')
     for fresh, frozen in ((views[0], views[2]), (views[1], views[5])):
-        a, b = fresh[0], frozen[0]
-        if any(not np.allclose(fresh[1][k], frozen[1][k], atol=1e-6, rtol=0)
+        a, camera = calibrated_depth(fresh)
+        b, reference = calibrated_depth(frozen)
+        if a.shape != b.shape:
+            raise VisionError('当前与参考深度尺寸不匹配', 'SENSOR_ERROR')
+        if any(not np.allclose(camera[k], reference[k], atol=1e-6, rtol=0)
                for k in ('K', 'T_world_cam')):
             _stale('相机标定已变化')
-        valid = np.isfinite(a) & np.isfinite(b) & (a > 0) & (b > 0)
-        if not valid.any():
-            _stale('无有效深度')
-        diff = (np.isfinite(a) != np.isfinite(b)) | (valid & (abs(a-b) > .005))
+        diff = depth_changes(a, b, require_overlap=True)
         if fresh is views[0]:
+            for rgb in views[3:5]:
+                if (not isinstance(rgb, (tuple, list)) or not rgb or not isinstance(rgb[0], np.ndarray)
+                        or rgb[0].shape != (*a.shape, 3) or rgb[0].dtype != np.uint8):
+                    raise VisionError('头部彩色图与深度未对齐', 'SENSOR_ERROR')
             diff |= np.max(abs(views[3][0].astype(np.int16)-views[4][0]), axis=2) > 48
         # Reject coherent 4×4 patches; tolerate isolated silhouette jitter.
         if diff.any():

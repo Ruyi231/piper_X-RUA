@@ -94,6 +94,52 @@ class VisionError(ValueError):
         self.code = code
 
 
+def calibrated_depth(view, *, mask=None):
+    """Require a rectified pinhole image in metres, not a raw device buffer.
+
+    Reprojection uses all of K, whereas organized clouds use separable rays.
+    Accept signed fx and off-centre crops but never silently discard skew.
+    """
+    if not isinstance(view, (tuple, list)) or len(view) != 2:
+        raise VisionError('缺少同步深度及标定', 'SENSOR_ERROR')
+    depth, p = view
+    if (not isinstance(depth, np.ndarray) or depth.ndim != 2 or depth.dtype.kind != 'f'
+            or not depth.size or not isinstance(p, dict)):
+        raise VisionError('深度应为以米为单位的二维浮点图', 'SENSOR_ERROR')
+    try:
+        k, t = np.asarray(p.get('K')), np.asarray(p.get('T_world_cam'))
+    except (TypeError, ValueError) as exc:
+        raise VisionError('相机标定矩阵格式错误', 'SENSOR_ERROR') from exc
+    for key, expected in zip(('height', 'width'), depth.shape):
+        value = p.get(key, expected)
+        if not isinstance(value, (int, np.integer)) or isinstance(value, bool) or value != expected:
+            raise VisionError('标定图像尺寸与深度不一致', 'SENSOR_ERROR')
+    if (k.shape != (3, 3) or k.dtype.kind not in 'iuf' or not np.isfinite(k).all()
+            or abs(k[0, 0]) < 1 or k[1, 1] < 1 or k[0, 1] != 0 or k[1, 0] != 0
+            or not np.array_equal(k[2], [0, 0, 1])
+            or not isinstance(p.get('mirrored', False), (bool, np.bool_))
+            or p.get('mirrored', k[0, 0] < 0) != (k[0, 0] < 0)):
+        raise VisionError('镜像或针孔内参与图像不一致', 'SENSOR_ERROR')
+    if (t.shape != (4, 4) or t.dtype.kind not in 'iuf' or not np.isfinite(t).all()
+            or not np.array_equal(t[3], [0, 0, 0, 1])):
+        raise VisionError('相机外参格式错误', 'SENSOR_ERROR')
+    rotation = t[:3, :3].astype(float)
+    if (not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-5, rtol=0)
+            or np.linalg.det(rotation) <= 0):
+        raise VisionError('相机外参不是右手刚体变换', 'SENSOR_ERROR')
+    masks = p.get('arm_depth_by_side', {})
+    if not isinstance(masks, dict):
+        raise VisionError('分臂深度掩码格式错误', 'SENSOR_ERROR')
+    fields = {'robot_depth_m', 'arm_depth_m'}.intersection(p)
+    if mask:
+        fields.add(mask)
+    for projection in [*masks.values(), *(p.get(key) for key in fields)]:
+        if (not isinstance(projection, np.ndarray) or projection.dtype.kind != 'f'
+                or projection.shape != depth.shape):
+            raise VisionError('缺少与深度同步的机械臂投影', 'SENSOR_ERROR')
+    return depth, p
+
+
 def point_cloud(depth, params):
     """Organized world cloud in mm; signed fx already accounts for mirroring."""
     k, t = np.asarray(params['K']), np.asarray(params['T_world_cam'])
@@ -265,12 +311,13 @@ class ClearanceError(VisionError):
 
 def masked_cloud(depth, camera):
     """Exclude only measured arm returns, keeping registration images intact."""
+    valid = np.isfinite(depth) & (depth > 0)
     arm_depth = camera.get('arm_depth_m')
     if arm_depth is None:
-        return point_cloud(depth, camera), 0
+        return point_cloud(np.where(valid, depth, np.nan), camera), 0
     with np.errstate(invalid='ignore'):
-        own = np.isfinite(arm_depth) & (np.abs(depth-arm_depth) <= .0005)
-    return point_cloud(np.where(own, np.nan, depth), camera), int(own.sum())
+        own = valid & np.isfinite(arm_depth) & (arm_depth > 0) & (np.abs(depth-arm_depth) <= .0005)
+    return point_cloud(np.where(valid & ~own, depth, np.nan), camera), int(own.sum())
 
 
 def grasp_cloud(views):

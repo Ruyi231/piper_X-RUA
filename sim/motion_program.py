@@ -510,8 +510,6 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
     analysis = isinstance(req, AnalyzeRegionRequest)
     result = ProgramResult(selected_arm=None if analysis else getattr(req, 'arm', None))
     try:
-        if analysis and views and any(not np.any(np.isfinite(d) & (d > 0)) for d, _ in views[:2]):
-            raise perception.VisionError('固定相机无有效深度', 'SENSOR_ERROR')
         frame_guard.validate_program(views)
         if analysis:
             from .active_perception import analyze_region

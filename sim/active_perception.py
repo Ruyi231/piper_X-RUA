@@ -74,8 +74,8 @@ def analyze_region(robot, req, views, refresh, capture, cancel, result):
     from .region_profile import summarize, summarize_patch
     if cancel.is_set():
         raise InterruptedError
-    if any('arm_depth_m' not in params for _, params in views[:2]):
-        raise VisionError('缺少双臂深度掩码', 'SENSOR_ERROR')
+    for view in views[:2]:
+        perception.calibrated_depth(view, mask='arm_depth_m')
     survey = _survey(req, views)
     geometry = summarize(survey.segment, survey.anchor) if survey.segment else None
     if not survey.reason and geometry['low_evidence']:
@@ -165,7 +165,11 @@ def plan_inspection(robot, req, survey, cancel, views):
 
 
 def check_scene(before, latest, survey, destination):
-    if frame_guard.changed(before, latest, survey.uv, destination):
+    # An approach can cross a surface outside the click patch, including
+    # one only seen by the head. Validate both full frames before motion.
+    if len(before) >= 6:
+        frame_guard.validate_program(latest)
+    if frame_guard.changed(before[:5], latest[:5] if latest else None, survey.uv, destination):
         raise VisionError('观察期间目标或落点变化，不使用旧点云', 'STALE_FRAME')
     # A surface hidden in the head image may be visible only from the side.
     # Compare after returning to the starting pose, not during the wrist sweep.
@@ -174,7 +178,7 @@ def check_scene(before, latest, survey, destination):
     if a.shape != b.shape or any(not np.allclose(camera[k], other[k], atol=1e-6, rtol=0)
                                  for k in ('K', 'T_world_cam')):
         raise VisionError('侧面相机标定变化', 'STALE_FRAME')
-    change = (np.isfinite(a) != np.isfinite(b)) | (abs(a-b) > .005)
+    change = frame_guard.depth_changes(a, b)
     if change.any() and uniform_filter(change.astype(np.float32), size=5).max() >= .8:
         raise VisionError('侧面深度发生变化，丢弃局部点云', 'STALE_FRAME')
 
@@ -189,7 +193,7 @@ def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, resul
     def expose(name):
         if cancel.is_set():
             raise InterruptedError
-        depth, params = capture(name)
+        depth, params = perception.calibrated_depth(capture(name), mask='arm_depth_m')
         origin = np.asarray(params['T_world_cam'])[:3, 3]*1000
         report['views'].append(dict(camera=name, origin_mm=origin.round(2).tolist(),
                                     range_mm=round(float(np.linalg.norm(survey.anchor-origin)), 2)))
@@ -199,10 +203,11 @@ def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, resul
         expose(name)
     u, v = survey.uv
     depth, params = samples[0]
-    if not np.isfinite(depth[v, u]) or abs(depth[v, u]-params['arm_depth_m'][v, u]) <= .0005:
+    if not np.isfinite(depth[v, u]) or depth[v, u] <= 0:
+        raise VisionError('近拍前锚点深度失效', 'SENSOR_ERROR')
+    if abs(depth[v, u]-params['arm_depth_m'][v, u]) <= .0005:
         raise VisionError('目标被机械臂遮挡', 'SEGMENTATION_FAILED')
-    check_scene(views[:5], latest[:5] if (latest := refresh()) else None, survey,
-                getattr(req, 'destination_uv', None))
+    check_scene(views, refresh(), survey, getattr(req, 'destination_uv', None))
 
     def sample(step):
         if step.name == 'inspect':
@@ -215,8 +220,7 @@ def _round_trip(robot, live, req, survey, views, refresh, capture, cancel, resul
         raise InterruptedError
     # Recheck from the original viewpoint after the arm leaves the field.
     # Never treat an occluded region behind the moving wrist as observed.
-    check_scene(views[:5], latest[:5] if (latest := refresh()) else None, survey,
-                getattr(req, 'destination_uv', None))
+    check_scene(views, refresh(), survey, getattr(req, 'destination_uv', None))
     robot.skill_progress = SkillProgress(arm=arm, stage='fusion', index=0, count=0)
     a, b = (np.asarray(view['origin_mm']) for view in report['views'][2:])
     baseline = float(np.linalg.norm(a-b))
