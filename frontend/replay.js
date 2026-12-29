@@ -65,25 +65,10 @@ function indexAt(rows, ms) {
   }
   return lo - 1;
 }
-const api = '/api/recordings';
 const picker = $('#recording');
 const seek = $('#seek');
 let session, take, selected = -1, sampleIndex = -1, position = 0, playing = false;
-const resource = suffix => `${api}/${encodeURIComponent(take.id)}/${suffix}`;
-
-async function get(path, signal, binary = false, timeout = 12000) {
-  const limit = AbortSignal.timeout(timeout);
-  try {
-    const response = await fetch(path, { signal: AbortSignal.any([signal, limit]), redirect: 'error', cache: 'no-store' });
-    if (!response.ok) throw new Error(response.status === 404 ? '找不到录制文件' : `读取失败（${response.status}）`);
-    return await (binary ? response.blob() : response.json());
-  } catch (err) {
-    if (limit.aborted) throw new Error('读取超时');
-    if (err instanceof SyntaxError) throw new Error('录制数据格式异常');
-    if (err instanceof TypeError) throw new Error('无法连接录制服务');
-    throw err;
-  }
-}
+let source;
 
 // One worker per camera plus one for the cloud. During ordinary playback
 // finish the in-flight decode, skipping all queued frames but the newest.
@@ -142,7 +127,7 @@ const cameras = [
   find('.expand').onclick = picture.onclick = () => enlarge(figure.classList.contains('large') ? null : figure);
   $('#screens').append(figure);
   const frame = mediaSlot(async (index, signal) => {
-    const blob = await get(resource(`frames/${id}/${index}`), signal, true);
+    const blob = await source.frame(id, index, signal);
     if (signal.aborted) return;
     try { return await createImageBitmap(blob); }
     catch { throw new Error('画面解码失败'); }
@@ -180,7 +165,7 @@ async function download(id, name) {
   const { signal } = session;
   enableDownloads(true);
   try {
-    const file = await get(resource('video/' + id), signal, true, 120000);
+    const file = await source.video(id);
     if (signal.aborted) return;
     if (!file.size || /json|text/.test(file.type)) throw new Error('视频文件异常');
     const link = el('a');
@@ -364,7 +349,9 @@ function showPhoto(exposure, id, event) {
     ctx.lineWidth = 3; ctx.strokeStyle = '#09213d'; ctx.stroke();
     ctx.lineWidth = 1.5; ctx.strokeStyle = '#60ffca'; ctx.stroke();
   };
-  image.src = resource('observations/' + exposure.number + '/' + id);
+  const url = source.photo(exposure.number, id);
+  if (url) image.src = url;
+  else image.onerror();
 }
 $('#photo button').onclick = () => $('#photo').close();
 function showLinks(event) {
@@ -395,7 +382,9 @@ function showAttachments(event) {
     for (const { id, name } of cameras) {
       if (!list(event.snapshots).includes(id)) continue;
       const link = el('a', name + ' PNG ↗');
-      link.href = resource(`observations/${event.number}/${id}`);
+      const url = source.photo(event.number, id);
+      if (!url) continue;
+      link.href = url;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       links.append(link);
@@ -573,7 +562,7 @@ function fitData() {
   for (const p of cloud) include(p.xyz);
 }
 const cloudSlot = mediaSlot(async (index, signal) => {
-  const data = await get(resource('clouds/' + take.clouds[index].index), signal);
+  const data = await source.cloud(take.clouds[index].index, signal);
   if (!Array.isArray(data?.points)) throw new Error('点云格式异常');
   return data.points.filter(point).map(p => {
     const rgb = [3, 4, 5].map(i => finite(p[i]) ? clamp(p[i], 0, 255) : 144);
@@ -588,7 +577,7 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   info.textContent = join(cloud.length.toLocaleString('zh-CN') + ' 点', stamp(frame.event) && '#' + frame.event, mode, frame.source);
   info.title = join(info.textContent, clock(frame.t_ms));
   info.classList.remove('bad');
-  $('#ply').href = resource('points/' + frame.index);
+  source.ply($('#ply'), frame.index, data);
   $('#ply').hidden = !cloud.length;
   fitData();
   repaint(true);
@@ -597,6 +586,7 @@ const cloudSlot = mediaSlot(async (index, signal) => {
   cloudEvent = undefined;
   $('#ply').hidden = true;
   $('#ply').removeAttribute('href');
+  $('#ply').onclick = null;
   const info = $('#cloudInfo');
   info.textContent = info.title = text || (!layers.cloud ? '点云已隐藏' : take?.clouds.length ? '等待首帧' : '无点云');
   info.classList.toggle('bad', !!error);
@@ -929,7 +919,7 @@ function reset(title) {
   session?.abort();
   session = new AbortController();
   play(false);
-  take = null;
+  take = source = null;
   signals(null, 0, -1);
   selected = sampleIndex = -2;
   position = 0;
@@ -945,11 +935,14 @@ function reset(title) {
 }
 async function openTake(id) {
   const signal = reset('正在读取录制…');
-  const url = new URL(location.href);
-  url.searchParams.set('id', id);
-  history.replaceState(null, '', url);
+  if (!replaySource.local) {
+    const url = new URL(location.href);
+    url.searchParams.set('id', id);
+    history.replaceState(null, '', url);
+  }
   try {
-    const data = await get(api + '/' + encodeURIComponent(id), signal);
+    source = replaySource.open(id, signal);
+    const data = await source.manifest();
     if (signal.aborted) return;
     take = normalize(data, id);
     $('#empty').hidden = true;
@@ -982,13 +975,13 @@ async function openTake(id) {
     }
   }
 }
-async function refresh() {
+async function refresh(files) {
   const signal = reset('正在读取录制列表…');
-  const requested = new URL(location.href).searchParams.get('id');
+  const requested = !replaySource.local && new URL(location.href).searchParams.get('id');
   picker.disabled = true;
   picker.replaceChildren(new Option('读取中…', ''));
   try {
-    const data = await get(api, signal);
+    const data = await replaySource.catalogue(signal, files);
     if (signal.aborted) return;
     if (!Array.isArray(data?.recordings)) throw new Error('录制列表格式异常');
     const records = data.recordings.filter(r => typeof r?.id === 'string' && /^[\w-]+$/.test(r.id) &&
@@ -1008,7 +1001,8 @@ async function refresh() {
     }
     if (!records.length) {
       if (!active) picker.append(new Option('暂无历史录制', ''));
-      empty(active ? '正在录制' : '暂无历史录制', active ? '录制结束后，点击右上角刷新。' : '在控制面板完成录制后，可在这里回放。');
+      if (replaySource.local) empty('未找到已保存的录像', '请选择含 summary.json 和 manifest.json 的录像文件夹，或其上级目录。');
+      else empty(active ? '正在录制' : '暂无历史录制', active ? '录制结束后，点击右上角刷新。' : '在控制面板完成录制后，可在这里回放。');
       return;
     }
     picker.disabled = false;
@@ -1031,5 +1025,22 @@ async function refresh() {
   }
 }
 picker.onchange = () => { if (picker.value) openTake(picker.value); };
-$('#refresh').onclick = refresh;
-refresh();
+if (replaySource.local) {
+  const input = $('#folder'), open = $('#refresh');
+  $('h1 span').textContent = '离线回放';
+  open.classList.add('local');
+  open.textContent = '选目录';
+  label(open, '选择录像文件夹');
+  $('#browse').hidden = false;
+  open.onclick = $('#browse').onclick = () => { play(false); input.click(); };
+  input.onchange = () => {
+    const files = Array.from(input.files);
+    input.value = '';
+    if (files.length) refresh(files);
+  };
+  picker.replaceChildren(new Option('尚未选择目录', ''));
+  empty('离线查看任务录像', '选择 logs/recordings 或其中一段录像的文件夹。仅在本机读取，不上传，不连接仿真。');
+} else {
+  $('#refresh').onclick = () => refresh();
+  refresh();
+}

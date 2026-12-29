@@ -37,6 +37,7 @@ cd D:\agent_space\skydive-piperx-sim
 
 ![同一时钟下的四路视频、点云、轨迹与实测指力](docs/cameras/rua_replay.jpg)
 
+- **不启动仿真也能看**：在 Edge 中直接打开 [frontend/replay.html](frontend/replay.html)，点「选择录像文件夹」，选 `logs/recordings` 或其中一条的目录。只读本地文件，不向网络上传。选择复制的录像时要带上 `.idx`、`.avi`、JSON 和原图；目录中没有 `summary.json` 的未封口记录不会显示。
 - 点各路 **AVI** 或点云 **PLY** 下载。默认目录 `logs/recordings/<id>/`，保留整个目录才能交互回放。单个 AVI 用平均帧率，精确时间以回放页和 `manifest.json` 为准。使用默认启动器时，访问 `http://127.0.0.1:8000/replay.html`。
 - 记录的是**服务收到的请求和传感器信号**，不含模型思维链、未提交的备选路线、仿真物体真值或可再次执行的帧令牌。点云在已有测深时采样，不是每个视频帧都有新点云。间隔只表示未收到请求，不能据此判断模型在思考还是等待工具。
 - 默认关闭，单次最多约 15 分钟、768 MiB 媒体或 2048 个请求，磁盘预留 1 GiB。写入跟不上时显示丢弃数；正常关服会封口。不自动清理旧记录，不纳入 Git。分享前检查画面与请求参数。参见 [API 契约](contracts/api_contract.md)。
@@ -197,6 +198,8 @@ node --check frontend/panel.js
 python -m frontend.check_ui   # Mock：按钮、遥测、急停、窗口布局
 python -m tests.check_panel   # MuJoCo：面板实测、急停和点击控制
 python -m tests.check_replay --images .tmp/replay  # 独立录制与只读回放检查
+# 离线门禁复用 tests.test_replay.run_example 生成的一条测试录像：
+# python -m tests.check_replay --offline --fixture <测试录像目录>
 python -m tests.benchmark     # 4 路各 5 个 2 秒窗口，期间 20 次动作
 python -m tests.benchmark --continuous  # 10 秒连续动作，上一条完成后再发下一条
 python -m tests.benchmark --large       # 四路并发下 80/40 mm 大步往返
