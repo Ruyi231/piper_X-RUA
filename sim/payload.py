@@ -7,7 +7,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shared.feedback import Hold
-from .depth_evidence import stereo
+from .depth_evidence import appeared, stereo
 from .perception import MAX_HEIGHT, MAX_SPAN, spatial_samples
 from .safety import reject
 
@@ -206,6 +206,26 @@ def _anchored_tangents(reference, points, normals):
     return True
 
 
+def _supported_transition(reference, points):
+    """A newly occupied ray also needs 2-D support on the fixed surface.
+
+    Bound normal error separately: a second parallel sheet is not a grazing
+    sample. Near an edge a single tangent is poorly defined, so keep the
+    full 3-D registration check and require optical evidence as well.
+    """
+    for pt in points:
+        neighbours = reference.data[reference.query_ball_point(pt, .008)]
+        d = spatial_samples((neighbours-pt)*1000, pitch=1.)
+        if len(d) < 4:
+            return False
+        centre = d.mean(axis=0)
+        _, span, basis = np.linalg.svd(d-centre, full_matrices=False)
+        error = abs(centre @ basis[-1])
+        if span[1] < 2. or error > 1.5 or (span[-1] < .05 and error > .2):
+            return False
+    return True
+
+
 @dataclass(frozen=True)
 class Payload:
     arm: str
@@ -213,10 +233,11 @@ class Payload:
     radius: float
     anchor: int = 0  # original samples lead the array, never grow the registration target
     eyes: np.ndarray | None = None  # fixed RGB-D optical centres at pickup, TCP-local metres
+    before: tuple = ()  # conservative pickup range tiles, fixed in WORLD, not a route mask
 
     def refreshed(self, data, xyz):
         original = self.points_at(data)[:self.anchor or self.tree.n]
-        return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original), self.eyes)
+        return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original), self.eyes, self.before)
 
     def rebind(self, data, arm):
         eyes = self.eyes
@@ -224,16 +245,16 @@ class Payload:
             origin, axes = tcp_frame(data, self.arm)
             dest, basis = tcp_frame(data, arm)
             eyes = (eyes @ axes.T + origin - dest) @ basis
-        return Payload.bind(data, arm, self.points_at(data), self.anchor, eyes)
+        return Payload.bind(data, arm, self.points_at(data), self.anchor, eyes, self.before)
 
     @classmethod
-    def bind(cls, data, arm, xyz, anchor=0, eyes=None):
+    def bind(cls, data, arm, xyz, anchor=0, eyes=None, before=()):
         origin, axes = tcp_frame(data, arm)
         local = (xyz-origin) @ axes
         local.setflags(write=False)
         if eyes is not None:
             eyes.setflags(write=False)
-        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()), anchor, eyes)
+        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()), anchor, eyes, before)
 
     def points_at(self, data):
         origin, axes = tcp_frame(data, self.arm)
@@ -267,6 +288,36 @@ class Payload:
             if (gap*depth[:, None] <= .00325).all() and (ranges[idx] < depth[:, None]-.004).all():
                 return True
         return False
+
+    def _moved_piece(self, world, reference, patch, xyz, gaps, witnesses, *, split=None):
+        """Corroborate one disconnected patch. Never add synthetic pixels.
+
+        A large split must already have a measured occlusion bridge and
+        substantial two-way registration. A small strip lacks that evidence:
+        it must stay inside the original 4 mm graph radius, with independent
+        local surface support for each ambiguous pixel.
+        """
+        if not self.before or not stereo(self.eyes):
+            return False
+        fringe = gaps > .002
+        # A bridge already certifies the same <=1 mm samples as the
+        # all-tight split rule. Only the rest can need motion evidence.
+        verify = xyz if split is None else xyz[gaps > .001]
+        if not len(verify) or not appeared(self.before, verify).all() or fringe.sum() > 64:
+            return False
+        if split is None:
+            if gaps.max() > .004 or not _supported_transition(reference, patch[fringe]):
+                return False
+        else:
+            cells, primary = split
+            # One graph interval plus the tight registration residual.
+            if gaps.max() > .006 or np.median(cells) > .001 or np.mean(cells <= .002) < .9:
+                return False
+            if not fringe.any():
+                return True
+            if not primary and not self._shadowed(reference.data, patch[fringe]):
+                return False
+        return world.motion_supported(self.before, xyz[fringe], witnesses)
 
     def match(self, world, data):
         """Recover only fresh returns supported by the previous TCP-local surface.
@@ -318,19 +369,26 @@ class Payload:
         primary = max(patches, key=lambda label: patches[label].n)
         visible = patches[primary]
         previous = cKDTree(self.tree.data[self.anchor:]) if self.anchor else None
+        raw, _ = reference.query(local)
+        xyz = world.points[ids]
+        witnesses = xyz[raw <= .002]
         if len(patches) > 1:
             if not _masked_bridge(world, reference.data, origin, axes, patches.values()):
                 return None
             for label in patches:
-                if (dist[components == label] <= .001).all():
+                cells = dist[components == label]
+                if (cells <= .001).all():
+                    continue
+                member = labels == label
+                patch, fixed = local[member], raw[member]
+                if self._moved_piece(world, reference, patch, xyz[member], fixed, witnesses,
+                                     split=(cells, label == primary)):
                     continue
                 # Sparse views need two independent confirmations: tight
                 # registration to the fixed anchor AND repeat measurements
                 # in the preceding frame. Do not let the reference drift.
                 if not self.anchor:
                     return None
-                patch = local[labels == label]
-                fixed, _ = reference.query(patch)
                 prior, _ = previous.query(patch)
                 if (fixed.max() > .004 or np.median(fixed) > .001 or
                         np.median(prior) > .001 or np.mean(prior <= .003) < .9):
@@ -338,7 +396,6 @@ class Payload:
         # A disconnected return 2–4 mm from the pickup surface may be a
         # static obstacle. A coarse graph vote is not registration evidence.
         # Test the raw returns (not one convenient representative per cell).
-        raw, _ = reference.query(local)
         exact = np.bincount(labels, weights=raw > .002, minlength=len(count)) == 0
         matched = np.isin(labels, list(patches)) | exact[labels]
         # A metric graph can split off a grazing edge, even on a single
@@ -403,6 +460,17 @@ class Payload:
                                                labels[witness] == primary)
                 if normals is not None and _anchored_tangents(reference, local[test], normals @ axes):
                     matched[member] = True
+        # A slanted or curved edge can split into several columns without
+        # a single continuous line of pixels to the primary. Test only
+        # actual new returns, each against the original (never grown)
+        # anchor, conservatively pooled pre-grasp rays and fresh neighbours.
+        if self.before:
+            fragments = np.unique(labels[~matched & (count[labels] < 25)])
+            if 0 < len(fragments) <= 8:
+                for label in fragments:
+                    member = labels == label
+                    if self._moved_piece(world, reference, local[member], xyz[member], raw[member], witnesses):
+                        matched[member] = True
         return ids[matched]
 
     def receiver_contact(self, data, arm):

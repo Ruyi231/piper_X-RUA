@@ -37,6 +37,7 @@
 - 仿真接触权限由可信资产声明，见 `sim/safety.py::Surface`。MJCF `body.user[0]`：0 或缺省是障碍，1 仅指垫接触，2 允许双指夹持的自由物体，3 仅允许落在桌上的自由支撑体，4 指垫接触且允许落在桌面。5 仅兼容原有手动点动，程序仍限制到指垫；新物体用 2。权限按该刚体生效，不传给子节点。不在 UI 目录中查找物品决定可夹性，也不从 `freejoint`、颜色、名称或前缀推断。未知值、机器人或世界节点授权、非自由体的移动权限会拒绝加载。权限只限制驱动碰撞与同物联锁，不替代 RGB-D 预检或实测双侧夹持。
 - `analyze-region` 以已观测表面为输入；可选几何建议由 `sim/surface_grasps.py` 产生。指垫证据按独立空间格计数，重复射线不能当作多点支持。`payload.mode=static` 不是已验证的负载净空；`reason` 和 `pad_cells` 指出缺口。不要为了让预检通过而移除未归属点、用真值补齐或自动套用改案。
 - 跨段配准先确认固定锚点与新帧主表面双向重叠。掠视时相邻像素可能相隔超过 4 mm；`sim/depth_evidence.py` 只检查同帧独立的邻接像素、连续切平面与另一视角反证。`sim/payload.py` 要求原锚点的独立二维支持；较大片还需已测机器人遮挡。只归属实际采到的整片点，不增加注册半径，不用新归属证明其他点，不生成平面填洞。缺证据时仍作静态障碍。镜像、重放、深度阶跃及匿名物段间复核见 `tests/test_optical_fringe.py`。
+- 首抓双视角还保留世界系的保守首回波表（4×4 像素加一圈，取最小值向下取整；两路共 75 KiB）。仅用于检验「此处原来没有、现在有」的变化，不能证明路径净空。离散小片须在原锚点 4 mm 范围内，有二维支持和同期独立邻像素；被指爪分开的大片仍须遮挡桥和双向重合，非紧贴边缘另查新旧射线。未知、撞上机器人掩码、反证或重放不得提供新票。换手不平移旧相机，松开即丢弃。门禁见 `tests/test_temporal_support.py`。
 - `backend/recordings.py` 订阅现有 JPEG 和实测反馈，`backend/replay_data.py` 只处理已发生的观测、测量、预检、提交和回执。`sim/control_trace.py` 只从已编译控制量抽样做 FK，不产生运动许可。回放只发 GET，未成功封口或缺测时不要将缺失项显示成成功。录像文件按服务日志所在盘存放，独立于 Episode 生命周期。
 - `sim/stream_scene.py` 仅在专用渲染模型上剔除不可见几何，保留可能投进画面的阴影；不得修改实时模型的显示组、观察标定或深度掩码。改动后验 `tests/test_stream_scene.py`。独占测 `python -m tests.benchmark_worksites`，区分每路每 2 秒的接收速率、录像丢弃数和任务稳定评分。测试夹具检验可执行性，不表示多模态模型独立解题成功率。
 - `tests/test_rua_boundary.py` 防止控制路径读取任务目录和遗留策略；`tests/test_unseen_rua.py` 用匿名、旋转、局部缺失的几何测感知；`tests/test_kitchen_skill.py` 走隔离 HTTP/CLI 看图选点。浏览器门禁使用 `python -m tests.check_panel` 与 `python -m tests.check_replay`，不连接用户实例。

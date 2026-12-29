@@ -58,6 +58,80 @@ def _compatible(views, patch):
     return stereo(eyes) and not visibility(views, patch)[1].any()
 
 
+def freeze_ranges(views):
+    """Conservative *past* first returns, for motion evidence only.
+
+    At 640×480 this keeps two 38,400 byte tables, not the RGB-D frames.
+    Each 4×4 tile includes a one pixel guard. Unknown pixels and closer
+    occluders (including the robot) can only shorten the stored distance.
+    """
+    if not stereo([np.asarray(p['T_world_cam'])[:3, 3] for _, p in views]):
+        return ()
+    result = []
+    for depth, params in views[:2]:
+        h, w = depth.shape
+        if min(h, w) < 4:
+            return ()
+        valid = np.where(np.isfinite(depth) & (depth > 0), depth, 0.)
+        tiles = np.lib.stride_tricks.sliding_window_view(np.pad(valid, 1), (6, 6))[::4, ::4]
+        ranges = np.floor(1000*np.minimum(tiles.min(axis=(2, 3)), 4.)).astype(np.uint16)
+        k = np.array(params['K'], dtype=float)
+        k[:2, 2] -= 1.5
+        k[:2] /= 4.
+        pose = np.array(params['T_world_cam'], dtype=float)
+        for a in (k, pose, ranges):
+            a.setflags(write=False)
+        result.append((ranges, dict(K=k, T_world_cam=pose)))
+    return tuple(result)
+
+
+def appeared(before, xyz):
+    """A ray was measured well beyond this location before pickup.
+
+    This never establishes that a route is currently free. Reprojection
+    is in the fixed camera frame, *not* in the moving TCP frame.
+    """
+    empty = np.zeros(len(xyz), bool)
+    surface = np.zeros(len(xyz), bool)
+    for view in before:
+        ids, uv, z, _ = _project(view, xyz)
+        u, v = uv.T
+        old = view[0][v, u]
+        delta = old-z*1000
+        empty[ids] |= delta > 10.
+        surface[ids] |= (old > 0) & (abs(delta) <= 4.)
+    return empty & ~surface
+
+
+def motion_supported(before, views, patch, registered):
+    """Require direct, simultaneous rays, not recursively grown neighbours."""
+    if (not before or not len(patch) or not appeared(before, patch).all() or
+            not _compatible(views, patch)):
+        return False
+    for view in views:
+        depth = view[0]
+        _, uv = _returns(view, patch, exclude_robot=True)
+        if (len(uv) != len(patch) or (uv < 2).any() or
+                (uv >= np.array(depth.shape[::-1])-2).any()):
+            continue
+        # Each witness is an independent calibrated pixel tightly registered
+        # to the original pickup surface. A duplicate cannot cast two votes.
+        ids, xy = _returns(view, registered, exclude_robot=True)
+        if len(ids) < 2:
+            continue
+        index = np.full(depth.shape, -1, np.int32)
+        index[xy[:, 1], xy[:, 0]] = ids
+        dx, dy = np.mgrid[-2:3, -2:3].reshape(2, -1)
+        nearest = np.maximum(abs(dx), abs(dy)) == 1
+        u, v = uv.T
+        around = index[v[:, None]+dy, u[:, None]+dx]
+        gap = np.linalg.norm(registered[around]-patch[:, None, :], axis=2)
+        support = (around >= 0) & (gap <= .010) & ((dx != 0) | (dy != 0))
+        if (support.sum(axis=1) >= 2).all() and support[:, nearest].any(axis=1).all():
+            return True
+    return False
+
+
 def adjacent_silhouette(views, patch, body, *, registered=None):
     """One camera must see the entire strip next to two registered pixels
     with a continuing depth slope. A step to another surface is not a strip.

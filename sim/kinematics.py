@@ -124,6 +124,9 @@ class ObservedWorld:
     def fringe_normals(self, patch, body, primary):
         return depth_evidence.fringe_normals(self._views, patch, body, primary)
 
+    def motion_supported(self, before, patch, registered):
+        return depth_evidence.motion_supported(before, self._views, patch, registered)
+
     def pickup(self, data, arm, width_mm, *, evidence=None):
         scene = copy(self)
         scene.support = Support.detect(self, data, arm)
@@ -132,7 +135,8 @@ class ObservedWorld:
             return self
         origin, axes = tcp_frame(data, arm)
         eyes = None if self.eyes is None else (self.eyes-origin) @ axes
-        scene.payload = Payload.bind(data, arm, self.points[ids], eyes=eyes)
+        scene.payload = Payload.bind(data, arm, self.points[ids], eyes=eyes,
+                                     before=depth_evidence.freeze_ranges(self._views))
         scene._index(np.delete(self.points, ids, axis=0))
         return scene
 

@@ -3,6 +3,7 @@
 - 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- 盲测 4 例提起后被拦：指爪分割主表面、掠视列相邻但间距过大。抓取时仅保留两路 75 KiB 首回波下界；新帧须同时核实原锚点、遮挡关系、位置变化、独立光学邻点并查反证。旧深度不提供路径净空。4 例及另一种子暴露的 1 例均能实提、放回、实测回 Home。首次 17 失败，修后 62 通过，补护栏后 80 通过；含额外时序证据反例 832/832（`.tmp/{time-range-before,time-range01,time-range02,temporal-fuzz}.log`）。
 - 匿名平顶件隔离盲测初始种子 80947：16 组随机尺寸、质量、位置和朝向，固定视角 5 通过，单次定向腕拍后 13 通过且实提约 80 mm，9 组重拍后放回并回 Home；初抓前拒绝 3，续接拒绝 4。复测拒绝原因一致，未重试或用物体真值生成请求。相关门禁 37 通过（`.tmp/{unseen01.json,blind-capture01.log,bench-anon01.log}`）。
 - `rua.segment` / 声明 continuation 且新抓后继续持物：初抓 `close` 要求 `require_tracked_payload:true`。缺参考在本段实动前拦截（`PAYLOAD_UNVERIFIED, holding=false`），选臂和后续规划仍归 Agent，不影响单段释放或只接手。新增 4 项原失败；联测 112 通过，另 1 项测试误从轻量 look 读位姿，改读实测 arm_finish 后含回执 97 通过。隔离 SDK 选 60° 腕拍、预检、提起、重拍后再放回和归位均通过（`.tmp/{tracking-before,track-all01,track-all03}.log`）。
 - 反向测试发现旧 4 mm 邻域票可吸收未归属孤点，同格先到者也可遮蔽反证（2 失败）。改为逐原始点核验；曲面边缘另须起始前景和同图连续深度射线，不把这类证据递归扩散。首轮交接、再轮倒置负载各暴露 1 例保守拒绝；用同期连续主像素及前帧独立重复核实后，含原低位撞边、分段交接和 CLI 等 76 通过，镜像/换系/乱序与反例 832/832（`.tmp/fringe-loose-{before,01,02,03}.log`、`.tmp/fringe-fuzz2.log`）。
