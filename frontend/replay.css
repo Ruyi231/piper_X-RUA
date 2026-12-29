@@ -212,6 +212,10 @@ i { display: inline-block; flex: none; font-style: normal; }
 .pill.good { background: var(--mint); }
 .pill.bad { background: #ffebee; }
 #failCount, #execution, #stage { margin-left: auto; }
+#moments { width: 108px; height: 27px; padding: 0 5px; background: var(--mint); color: var(--teal);
+  font-size: 12px; font-weight: 600; }
+#moments option { background: white; color: var(--ink); }
+#moments:disabled { display: none; }
 #events, #detail { overflow: auto; }
 #events { padding: 4px; }
 #events button {

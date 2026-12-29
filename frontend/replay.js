@@ -401,12 +401,11 @@ function showLinks(event) {
   }
   if (links.childElementCount) detail.append(links);
 }
-let inspection, measurement, showOptics = true, shownCloud, loadCheck, localFit = false;
+let inspection, measurement, showOptics = true, shownCloud, pinnedCloud, loadCheck, localFit = false;
 function jumpCloud(frame) {
   play(false);
   if (!layers.cloud) $('#layers [data-layer=cloud]').click();
-  renderTime(frame.t_ms, true, selected);
-  cloudSlot(take.clouds.indexOf(frame), true);
+  renderTime(frame.t_ms, true, selected, take.clouds.indexOf(frame));
 }
 function markExposure() {
   for (const button of document.querySelectorAll('#viewpoints [data-cloud], .viewStats [data-cloud]')) {
@@ -955,15 +954,15 @@ $('#jawView').onclick = () => {
 };
 function syncCloud(jump) {
   const event = take.events[selected];
-  const index = indexAt(take.clouds, position);
+  const index = pinnedCloud ?? indexAt(take.clouds, position);
   const single = event?.action === 'pixel_to_3d';
   const region = ['get_pointcloud','measure_geometry'].includes(event?.action);
   const foreign = region && (!stamp(event.number) || event.number !== take.clouds[index]?.event);
   cloudSlot(layers.cloud && !single && !foreign ? index : -1, jump);
-  if (single || foreign) {
+  if (single || foreign || pinnedCloud === -1) {
     const info = $('#cloudInfo');
     const label = measurement?.xyz ? '像素 '+measurement.uv.join(', ')+' · Z '+number(measurement.xyz[2])+' mm' :
-      single ? '无有效反投影' : '无对应选区点云';
+      single ? '无有效反投影' : foreign ? '无对应选区点云' : '本次请求无点云';
     info.textContent = info.title = layers.cloud ? label : '点云已隐藏';
   }
 }
@@ -1022,7 +1021,8 @@ new ResizeObserver(() => repaint(true)).observe(plot);
 
 // Transport uses a monotonic clock, never the nominal frame rate of an AVI.
 let playFrame, origin, from;
-function renderTime(ms, jump = false, preferred) {
+function renderTime(ms, jump = false, preferred, cloudIndex) {
+  pinnedCloud = cloudIndex;
   position = clamp(Math.floor(ms), 0, take.duration_ms);
   seek.value = position;
   seek.style.setProperty('--progress', (take.duration_ms ? position/take.duration_ms*100 : 0) + '%');
@@ -1061,11 +1061,11 @@ function goEvent(index) {
   play(false);
   const row = take.events[index];
   const first = loadReport(row, take.clouds)?.frame ||
-    (stamp(row.number) && take.clouds.find(c => c.event === row.number));
+    (stamp(row.number) && take.clouds.find(c => c.event === row.number && c.t_ms >= row.t_ms &&
+      (!stamp(row.end_ms) || c.t_ms <= row.end_ms)));
   // A click on a measurement should show its own samples, not a stale
   // cloud from the previous request. Keep camera clocks synchronized.
-  renderTime(first?.t_ms ?? row.t_ms, true, index);
-  if (first && layers.cloud) cloudSlot(take.clouds.indexOf(first), true);
+  renderTime(first?.t_ms ?? row.t_ms, true, index, first ? take.clouds.indexOf(first) : -1);
 }
 function ticks() {
   if (!take) return;
@@ -1116,15 +1116,17 @@ function normalize(data, id) {
     }));
   }
   const schedule = requestSchedule({...data, events});
-  return { ...data, cameras: camerasById, events, schedule, samples: timed(data.samples),
-           clouds: timed(data.clouds).filter(frame => stamp(frame.index)) };
+  const record = { ...data, cameras: camerasById, events, schedule, samples: timed(data.samples),
+                   clouds: timed(data.clouds).filter(frame => stamp(frame.index)) };
+  record.moments = reviewMoments(record);
+  return record;
 }
 function reset(title) {
   session?.abort();
   session = new AbortController();
   play(false);
   take = source = null;
-  measurement = loadCheck = inspection = shownCloud = undefined;
+  measurement = loadCheck = inspection = shownCloud = pinnedCloud = undefined;
   localFit = false;
   showOptics = true;
   signals(null, 0, -1);
@@ -1173,6 +1175,7 @@ async function openTake(id) {
     fitData();
     resetView();
     buildEvents();
+    buildMoments();
     ticks();
     renderTime(0, true);
   } catch (err) {

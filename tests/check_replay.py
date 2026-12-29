@@ -264,6 +264,54 @@ def check_load(page, history, screenshot):
     print('passive registration, same-time raw toggle, local zoom, incomplete checks and 8 sizes PASS')
 
 
+def check_keyframes(page, history):
+    """Do not skip a five-ms response or two clouds sharing one tick."""
+    assert page.locator('#moments').is_enabled()
+    assert page.evaluate("""() => {
+        const e = {number:10, t_ms:5, end_ms:6, action:'pixel_to_3d',ok:true};
+        const img = {event:10,index:44,count:2,t_ms:6,source:'a'};
+        const sample = (events,clouds) => reviewMoments({duration_ms:20,events,clouds});
+        if (sample([e,e],[img]).length) return false;
+        const extra = {...img,event:12};
+        const shots = sample([e, {...e,number:12,t_ms:6,end_ms:20,ok:false,code:'REJECTED'}],
+            [{...img,t_ms:0},{...img,t_ms:7},img,{...extra,index:19}, {...extra,index:3}]);
+        return shots.length === 4 && shots[3].title.includes('REJECTED') &&
+          shots.map(m=>m.t_ms).join() === '6,6,6,20' &&
+          shots.map(m=>m.eventIndex).join() === '0,1,1,1' &&
+          shots.slice(0,3).map(m=>m.cloudIndex).join() === '2,3,4' &&
+          sample([{...e,code:'IN_PROGRESS'}],[]).length === 0;
+    }""")
+    cues = page.evaluate('take.moments')
+    ids = [c['cloudIndex'] for c in cues if c['kind'] == 'cloud']
+    assert sorted(ids) == list(range(len(history['clouds'])))
+    assert len(cues)+1 == page.locator('#moments option').count()
+    for i, cue in enumerate(cues):
+        event = history['events'][cue['eventIndex']]
+        if cue['kind'] == 'cloud':
+            frame = history['clouds'][cue['cloudIndex']]
+            assert frame['t_ms'] == cue['t_ms'] and frame['event'] == event['number']
+        else:
+            assert event['end_ms'] == cue['t_ms']
+            if event.get('evaluations'):
+                assert '通过' in cue['title']
+        page.select_option('#moments', str(i))
+        page.wait_for_function('() => !pendingDraw && cloudSlot.ready() && cameras.every(c=>c.frame.ready())')
+        assert page.evaluate('[playing,selected,position]') == [False, cue['eventIndex'], cue['t_ms']]
+        if cue.get('cloudIndex') is not None:
+            assert page.evaluate('shownCloud') == history['clouds'][cue['cloudIndex']]['index']
+        else:
+            assert page.is_hidden('#ply')
+        assert page.input_value('#moments') == ''
+        same_tick = i+1 < len(cues) and cues[i+1]['t_ms'] == cue['t_ms']
+        if cue['kind'] == 'cloud' and (same_tick or frame['color'] == 'registration'):
+            # Pin by array position even if a second file has the same timestamp.
+            for _ in range(2):
+                page.click('#layers button[data-layer=cloud]')
+            page.wait_for_function('() => !pendingDraw && cloudSlot.ready()')
+            assert page.evaluate('shownCloud') == frame['index']
+    print(len(cues),'keyframes: same-time clouds, actual request ends, no fabricated outcomes PASS')
+
+
 def check_measurements(page, history, jump, screenshot):
     """A single-pixel return must never look like the preceding request's cloud."""
     def settle():
@@ -368,6 +416,7 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            check_keyframes(page, history)
             checked = False
             for index, event in enumerate(history['events'][:-1]):
                 views = event.get('inspection', {}).get('views', [])

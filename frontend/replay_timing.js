@@ -37,6 +37,71 @@ function requestSchedule(recording) {
   return {rows, complete, covered, gaps, longestGap, longestStepGap, slowest};
 }
 
+// Build one list for manual review and movie inserts. Array positions refer
+// to the normalized timeline, never the file number or an assumed frame rate.
+function reviewMoments({duration_ms, events, clouds}) {
+  const points = [], byNumber = new Map();
+  events.forEach((event, eventIndex) => {
+    if (!stamp(event.number)) return;
+    byNumber.set(event.number, byNumber.has(event.number) ? null : {event, eventIndex});
+  });
+  clouds.forEach((frame, cloudIndex) => {
+    const entry = byNumber.get(frame.event);
+    if (!entry || !stamp(frame.count) || !frame.count || !stamp(frame.t_ms)) return;
+    const {event,eventIndex} = entry;
+    if (frame.t_ms < event.t_ms || frame.t_ms > duration_ms ||
+        (stamp(event.end_ms) && frame.t_ms > event.end_ms)) return;
+    const cue = {kind:'cloud', t_ms:frame.t_ms, eventIndex, cloudIndex,
+      title:join('#'+event.number, frame.source || '点云', 'C'+frame.index)};
+    points.push(cue);
+    entry.last = cue;
+  });
+  for (const entry of byNumber.values()) {
+    if (!entry) continue;
+    const {event,eventIndex,last} = entry;
+    const t = event.end_ms;
+    if (typeof event.ok !== 'boolean' || event.code === 'IN_PROGRESS' ||
+        !stamp(t) || t < event.t_ms || t > duration_ms) continue;
+    const rows = list(event.evaluations);
+    const result = !event.ok ? event.code || '失败' : rows.length ?
+      rows.filter(r=>r?.ok === true).length+'/'+rows.length+' 通过' : '成功';
+    if (last?.t_ms === t) {
+      last.title = join(last.title, result);
+    } else if (!last || !event.ok || rows.length || list(event.steps).length || list(event.paths).length) {
+      points.push({kind:'response', t_ms:t, eventIndex, cloudIndex:last?.cloudIndex ?? null,
+        title:join('#'+event.number, term(event.action), result)});
+    }
+  }
+  return points.sort((a,b) => a.t_ms-b.t_ms || a.eventIndex-b.eventIndex);
+}
+
+function buildMoments() {
+  const select = $('#moments');
+  const options = document.createDocumentFragment();
+  const title = new Option('关键帧 '+take.moments.length,'');
+  title.disabled = true;
+  options.append(title);
+  take.moments.forEach((m,i) => options.append(new Option(join(clock(m.t_ms),m.title),String(i))));
+  select.replaceChildren(options);
+  select.value = '';
+  select.disabled = !take.moments.length;
+  select.onchange = () => {
+    const key = select.value;
+    select.value = '';
+    if (key) goMoment(Number(key));
+  };
+}
+
+function goMoment(index) {
+  const cue = take?.moments[index];
+  if (!cue) return;
+  play(false);
+  if (cue.cloudIndex != null && !layers.cloud) $('#layers [data-layer=cloud]').click();
+  renderTime(cue.t_ms, true, cue.eventIndex, cue.cloudIndex ?? -1);
+  if (!showOptics && cue.cloudIndex != null && inspection) $('#optics')?.click();
+  return cue.title;
+}
+
 function showTiming() {
   if (!take) return;
   play(false);
