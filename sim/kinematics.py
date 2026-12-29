@@ -118,8 +118,8 @@ class ObservedWorld:
         ids = self.tree.query_ball_point(origin, .15)
         return ObservedWorld(self.points[ids]*1000, eyes=self.eyes)
 
-    def adjacent_silhouette(self, patch, body):
-        return depth_evidence.adjacent_silhouette(self._views, patch, body)
+    def adjacent_silhouette(self, patch, body, *, registered=None):
+        return depth_evidence.adjacent_silhouette(self._views, patch, body, registered=registered)
 
     def fringe_normals(self, patch, body, primary):
         return depth_evidence.fringe_normals(self._views, patch, body, primary)

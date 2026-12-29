@@ -47,6 +47,14 @@ def _grazing(fault=None, *, mirrored=False, yaw=0):
     # One real sample on the edge, plus a dense independent plane at pickup.
     old_edge, _ = rays(13, 11)
     anchor = np.vstack((main, old_edge))
+    if fault in ('loose', 'loose_single'):
+        # Every edge pixel has an anchor within 4 mm, but the nearest
+        # pickup support is not exact. The current image has no support.
+        extra, _ = rays(12.3, np.arange(7, 18))
+        anchor = np.vstack((main, extra))
+        depth[:, 12] = np.nan
+        if fault == 'loose_single':
+            edge = np.repeat(edge[-1:], 20, axis=0)
     eyes = np.array([[0., 0., .5], [0., .45, .33]])
     if fault == 'no_anchor_camera':
         eyes = None
@@ -89,7 +97,8 @@ def test_registered_strip_is_held_as_measured_without_filling_the_gap(mirror, ya
 
 
 @pytest.mark.parametrize('fault', ['gap', 'mask', 'step', 'contradiction', 'one', 'unregistered',
-                                   'no_anchor_camera', 'replayed_anchor', 'replayed_camera', 'line'])
+                                   'no_anchor_camera', 'replayed_anchor', 'replayed_camera', 'line',
+                                   'loose', 'loose_single'])
 def test_uncorroborated_strip_stays_an_obstacle(fault):
     data, world, held, edge = _grazing(fault)
     after = world.resume(data, held)
@@ -104,6 +113,53 @@ def test_pickup_anchor_cannot_be_a_repeated_line_or_parallel_plane():
     assert _anchored_tangents(cKDTree(plane), point, normal)
     for other in (plane+[0., 0., .0003], np.repeat(plane[:7], 200, axis=0)):
         assert not _anchored_tangents(cKDTree(other), point, normal)
+
+
+@pytest.mark.parametrize('bracket', [False, True])
+def test_curved_strip_needs_unbroken_measured_rays_and_two_primary_pixels(bracket):
+    from sim.depth_evidence import adjacent_silhouette
+    d = np.full((18, 20), np.nan)
+    k = np.array([[500., 0., 10.], [0., 500., 9.], [0., 0., 1.]])
+    cam = dict(T_world_cam=np.eye(4), K=k, robot_depth_m=np.zeros_like(d))
+    t = np.eye(4)
+    t[2, 3] = -.05
+    views = [(d, cam), (np.full_like(d, .3), dict(cam, T_world_cam=t))]
+
+    def point(du, z):
+        d[9, 10+du] = z
+        return np.array([[du*z/500., 0., z]])
+
+    edge = point(0, .5)
+    if bracket:
+        body = np.vstack((point(-1, .507), point(1, .493)))
+        ray = body[:0]
+    else:
+        body = np.vstack((point(2, .492), point(3, .4885)))
+        ray = point(1, .4955)
+        assert not adjacent_silhouette(views, edge, body, registered=body[:0])
+    assert adjacent_silhouette(views, edge, body, registered=ray)
+    assert not adjacent_silhouette(views, edge, body[:1], registered=ray)
+    cam['robot_depth_m'][9, 11] = d[9, 11]
+    assert not adjacent_silhouette(views, edge, body, registered=ray)
+    cam['robot_depth_m'][9, 11] = 0.
+    d[9, 11] = np.nan
+    assert not adjacent_silhouette(views, edge, body, registered=ray)
+
+
+@pytest.mark.parametrize('reverse', [True, False])
+def test_one_convenient_return_in_a_voxel_cannot_hide_a_second_obstacle(reverse):
+    data = frames()
+    x, y = np.mgrid[-12:1, -8:9]
+    plane = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 60.)))
+    anchor = Payload.bind(data, 'left', np.vstack((plane, [3.2, 0., 60.]))/1000)
+    # Both rays occupy one new voxel. Only the first is within 2 mm.
+    pair = np.array([[5.1, 0., 60.], [5.6, 0., 60.]])
+    world = ObservedWorld(np.vstack((plane, pair[::-1] if reverse else pair)))
+    after = world.resume(data, anchor)
+    assert after.payload is not None
+    assert after.tree.query(pair/1000)[0].max() < 1e-12
+    hit = after.payload.check_environment(after, np.array([.003, 0., .06]), np.eye(3))
+    assert hit and hit.code == 'OBSTACLE_COLLISION'
 
 
 @pytest.mark.parametrize('x,y,angle', [(-51, 96, 29), (27, -148, -21)])

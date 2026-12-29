@@ -335,45 +335,47 @@ class Payload:
                 if (fixed.max() > .004 or np.median(fixed) > .001 or
                         np.median(prior) > .001 or np.mean(prior <= .003) < .9):
                     return None
-        # A sparse silhouette can skip a pixel. Accept a fragment only
-        # with direct anchors and an unbroken narrow band along the core.
-        edge_dist, _ = visible.query(samples/1000, distance_upper_bound=.005)
-        adjacent = np.bincount(components, weights=np.isfinite(edge_dist)) == count
-        anchored = (support == count) | ((support >= 2) & adjacent)
-        if self.anchor:
-            # A single marginal pixel can cross the registration threshold
-            # after a handoff. Require support from the fixed anchor AND
-            # full corroboration by the last measured surface in this case.
-            prior, _ = self.tree.query(samples/1000, distance_upper_bound=.004)
-            repeated = np.bincount(components, weights=np.isfinite(prior)) == count
-            anchored |= (support > 0) & repeated & adjacent
-        exact = np.bincount(components, weights=dist <= .002) == count
-        matched = np.isin(labels, list(patches)) | exact[labels] | ((count[labels] < 25) & anchored[labels])
+        # A disconnected return 2–4 mm from the pickup surface may be a
+        # static obstacle. A coarse graph vote is not registration evidence.
+        # Test the raw returns (not one convenient representative per cell).
+        raw, _ = reference.query(local)
+        exact = np.bincount(labels, weights=raw > .002, minlength=len(count)) == 0
+        matched = np.isin(labels, list(patches)) | exact[labels]
         # A metric graph can split off a grazing edge, even on a single
         # plane. Only recover measured fragments with independent optical
         # evidence; do not dilate the collision mask or join neighbouring
         # returns just because they are close to the TCP.
         tight = np.bincount(components, weights=dist <= .001)
-        eligible = (tight >= .8*count) & (count >= 12)
+        eligible = (tight >= .8*count) & (count >= 25)
+        # Coarse 4 mm support may nominate but never confirm a small
+        # fragment. Require foreground at pickup and continuity in the
+        # current image as well as proximity to the current primary patch.
+        repeated = np.zeros(len(count), bool)
         if self.anchor:
-            eligible |= repeated & (count >= 8) & (count < 25)
+            # The pickup may not see the entire far side. Require every
+            # raw return in such a strip to repeat the preceding exposure.
+            prior, _ = previous.query(local, distance_upper_bound=.004)
+            repeated = (count >= 8) & (np.bincount(labels, weights=~np.isfinite(prior)) == 0)
+        small = (count < 25) & ((support >= 2) | (support == count) | repeated) & ~exact
+        if stereo(self.eyes) and np.count_nonzero(small) <= 8:
+            eligible |= small
         for label in np.flatnonzero(eligible & ~exact):
             member = labels == label
             if matched[member].all():
                 continue
             patch = local[member]
-            gaps, _ = reference.query(patch)
+            gaps = raw[member]
             unseen = patch[gaps > .002]
+            if small[label] and not repeated[label] and visible.query(patch)[0].max() > .005:
+                continue
             if not len(unseen) or not self._shadowed(reference.data, unseen):
                 continue
             if (np.mean(gaps <= .001) >= .8 and gaps.max() <= .005 and
                     _single_core(samples, pairs[components[pairs[:, 0]] == label])):
                 matched[member] = True
-            elif self.anchor and repeated[label] and count[label] < 25:
-                # Must also match the last registered surface and be a
-                # continuous one-pixel fringe of the current primary patch.
-                if (previous.query(patch)[0].max() <= .004 and
-                        world.adjacent_silhouette(world.points[ids[member]], world.points[ids[labels == primary]])):
+            elif small[label]:
+                if world.adjacent_silhouette(world.points[ids[member]], world.points[ids[labels == primary]],
+                                             registered=world.points[ids[raw <= .004]]):
                     matched[member] = True
         # A grazing view may sample the same facet in columns >4 mm apart.
         # Do not expand the metric graph. Only try isolated fragments after
@@ -381,7 +383,6 @@ class Payload:
         pending = np.bincount(labels[~matched], minlength=len(count)) > 0
         eligible = pending & (count >= 3) & (support >= 2) & ((count < 25) | (tight >= .8*count))
         if stereo(self.eyes) and 0 < np.count_nonzero(eligible) <= 8:
-            raw, _ = reference.query(local)
             witness = ((labels == primary) | exact[labels]) & (raw <= .002)
             for label in np.flatnonzero(eligible):
                 member = labels == label

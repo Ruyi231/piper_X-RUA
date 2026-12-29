@@ -53,24 +53,53 @@ def visibility(views, xyz):
     return hidden & ~contradicted, contradicted
 
 
-def adjacent_silhouette(views, patch, body):
+def _compatible(views, patch):
+    eyes = [np.asarray(params['T_world_cam'])[:3, 3] for _, params in views]
+    return stereo(eyes) and not visibility(views, patch)[1].any()
+
+
+def adjacent_silhouette(views, patch, body, *, registered=None):
     """One camera must see the entire strip next to two registered pixels
     with a continuing depth slope. A step to another surface is not a strip.
     """
+    # A curved silhouette may be up to two pixels wide. A marginal pixel
+    # cannot establish an edge on its own: require current measured
+    # continuity all the way to two primary pixels, with no depth veto.
+    curved = registered is not None
+    if curved and not _compatible(views, patch):
+        return False
+    border = 3 if curved else 2
     for view in views:
         depth = view[0]
-        _, uv = _returns(view, patch)
-        if len(uv) != len(patch) or (uv < 2).any() or (uv >= np.array(depth.shape[::-1])-2).any():
+        _, uv = _returns(view, patch, exclude_robot=curved)
+        if len(uv) != len(patch) or (uv < border).any() or (uv >= np.array(depth.shape[::-1])-border).any():
             continue
         accepted = np.zeros_like(depth, bool)
-        columns, rows = _returns(view, body)[1].T
+        columns, rows = _returns(view, body, exclude_robot=curved)[1].T
         accepted[rows, columns] = True
         u, v = (uv[:, None, :]+_NEIGHBORS).transpose(2, 0, 1)
         x, y = (uv[:, None, :]+2*_NEIGHBORS).transpose(2, 0, 1)
-        first = depth[v, u]-depth[uv[:, 1], uv[:, 0]][:, None]
+        centre = depth[uv[:, 1], uv[:, 0]][:, None]
+        first = depth[v, u]-centre
         second = depth[y, x]-depth[v, u]
         continuous = (first*second > 0) & (abs(first) <= .006) & (abs(first-second) <= .0025)
-        if (accepted[v, u] & accepted[y, x] & continuous).any(axis=1).all():
+        confirmed = accepted[v, u] & accepted[y, x] & continuous
+        if curved:
+            # An isolated return bracketed by the primary patch.
+            a, b = (uv[:, None, :]-_NEIGHBORS).transpose(2, 0, 1)
+            opposite = centre-depth[b, a]
+            confirmed |= (accepted[v, u] & accepted[b, a] & (opposite*first > 0) &
+                          (abs(first) <= .010) & (abs(first-opposite) <= .0005))
+            # One intermediate ray must itself register to the *fixed*
+            # pickup surface. Never chain through just-recovered fragments.
+            measured = np.zeros_like(depth, bool)
+            columns, rows = _returns(view, registered, exclude_robot=True)[1].T
+            measured[rows, columns] = True
+            a, b = (uv[:, None, :]+3*_NEIGHBORS).transpose(2, 0, 1)
+            third = depth[b, a]-depth[y, x]
+            confirmed |= (measured[v, u] & accepted[y, x] & accepted[b, a] & continuous &
+                          (second*third > 0) & (abs(second) <= .006) & (abs(second-third) <= .0025))
+        if confirmed.any(axis=1).all():
             return True
     return False
 
@@ -105,8 +134,7 @@ def _tangent(point, pixel, index, body, primary):
 
 def fringe_normals(views, patch, body, primary):
     """One live view must corroborate every tested point; another may veto."""
-    eyes = [np.asarray(params['T_world_cam'])[:3, 3] for _, params in views]
-    if not stereo(eyes) or visibility(views, patch)[1].any():
+    if not _compatible(views, patch):
         return None
     for view in views:
         depth = view[0]
