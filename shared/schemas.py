@@ -280,10 +280,13 @@ class ProgramGrip(Grip):
     expected_width_mm: Width | None = None
     min_opening_mm: Width | None = None
     receive_from: Arm | None = None
+    release_to: Arm | None = None
     until: Literal['stable_contact'] | None = None
 
     @model_validator(mode='after')
     def check_contact(self):
+        if self.release_to and self.action != 'open':
+            raise ValueError('Only open accepts release_to')
         if self.action == 'close':
             if (self.min_opening_mm is not None and self.expected_width_mm is not None and
                     self.min_opening_mm > self.expected_width_mm):
@@ -311,19 +314,36 @@ class ProgramPlan(Model):
             raise ValueError('Program exceeds 128 spline waypoints')
         if any(not (a.arm or self.arm) for a in self.actions):
             raise ValueError('Specify an arm per action or a default arm')
-        closes = [a for a in self.actions if isinstance(a, ProgramGrip) and a.action == 'close']
-        if closes and closes[0].receive_from:
-            raise ValueError('A receive requires a donor close in this program')
-        if len(closes) > 1:
-            donor = closes[0].arm or self.arm
-            if len(closes) > 2 or closes[1].receive_from != donor or (closes[1].arm or self.arm) == donor:
-                raise ValueError('Only one pickup and one explicit same-load receive are allowed')
+        # A segment may begin mid-task. Only reject contradictions visible
+        # here; actual starting contacts must be checked by the driver.
+        closed = set()
+        had_close = False
+        released = set()
+        for a in self.actions:
+            if not isinstance(a, ProgramGrip):
+                continue
+            arm = a.arm or self.arm
+            if a.action != 'close':
+                if a.release_to and (a.release_to == arm or a.release_to in released or arm in released):
+                    raise ValueError('release_to requires two distinct holding arms')
+                closed.discard(arm)
+                released.add(arm)
+                continue
+            if a.receive_from:
+                if a.receive_from == arm or a.receive_from in released:
+                    raise ValueError('receive_from must name the other, still holding arm')
+                closed.add(a.receive_from)
+            if arm in closed or (had_close and not a.receive_from):
+                raise ValueError('A second grip requires an explicit same-load receive')
+            had_close = True
+            closed.add(arm)
+            released.discard(arm)
         return self
 
     @property
     def pickup_arm(self) -> Arm | None:
         for a in self.actions:
-            if isinstance(a, ProgramGrip) and a.action == 'close':
+            if isinstance(a, ProgramGrip) and a.action == 'close' and not a.receive_from:
                 return a.arm or self.arm
         return None
 
@@ -447,6 +467,7 @@ class SkillResponse(SkillResult):
 class ProgramResult(SkillResult):
     # Execution only; never inferred from a successful preview or release.
     arm_finish: dict[Arm, dict] | None = None
+    grip_state: dict | None = None
     preflight: Literal['geometry', 'physics'] | None = None
     geometry: dict | None = None
     evaluations: list[dict] | None = None

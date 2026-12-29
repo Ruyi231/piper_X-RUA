@@ -1,5 +1,10 @@
 # 项目进度
 ## 当前阶段
+### 2026-12-29 · Agent 自选阶段，按实测状态续接
+- `0c24a5d`：仅离线诊断在恢复状态后重算接触力，不推进物理时间，修正缓存前缀后误判失夹。原 `295a9333…` 在本地要求交出臂同段重抓；现允许本段从持物、接手或条件松爪开始，不要求先写完后续路径。各段独立验证，拒绝不运行前缀或撤销上段。
+- `sim/payload.py`、`sim/kinematics.py`：保留夹持开度基准及 TCP 局部 RGB-D 表面，新帧核对双向重叠与连通性；未匹配点仍有碰撞保护，接手换系、失夹失效。`receive_from` 指定同物接手，`release_to` 条件松开；开爪前再次确认同物，双持不允许拖动。无任务图、物体真值或固定左右顺序。
+- `rua.segment`、Skill 双入口和参考文档：Agent 定臂序、段末与下一段；中段保持，成功后 `look` 重拍并核对 `grip_state`，只从新帧继续。隔离 GSO 杯五段（含抓稳后重拍、跨段接手和条件松开）、实时 HTTP 积木三段均入盒，预检拒绝仅阻断本段。相关回归 **148 通过**（`.tmp/segment-gate03.log`），技能双副本校验、101 个本地链接通过。未动用户服务或验证外部模型自主决策，服务需重启后加载。
+- 验证记录：全量首轮 473/474（`.tmp/segment-full01.log`，1286.84 s），唯一失败是旧进程的离线接触力恢复，已在修复后的 148 项回归中通过。独立轨迹入口同样拦截双持拖动，最后分段与 RUA 复测 **10 通过**（`.tmp/segment-direct.log`）。当前收集 475 项，含新增的角色诊断测试；结果为分批覆盖，未重跑第二轮全量。
 ### 2026-12-28 · Agent 自主规划与单案纠错
 - `8341bd3`：预检摘要保留净空点、IK 残差和触限关节。Skill 与入口不再规定多案、待机顺序、进场方向或固定预抓高度；仅授权内离线改案，整案通过后一次提交，实动失败即停。隔离 GSO 黄罐旋转 90° 测试中，第 6 项跨臂碰撞，调用方同帧新增空臂配合后单案通过，两轮预检均未实动。9 个相关测试文件 **128 通过**（140.44 s），入口与避让复测 4 通过，技能双副本校验、95 个链接及 7 段示例语法通过。未动用户服务，未实测外部模型决策。
 ### 2026-12-28 · RGB-D 负载与静态障碍分离
@@ -96,14 +101,8 @@
 - `sim/grasp_planner.py`、`sim/skill_executor.py`、`sim/placement_check.py`：按支撑面修正抓放高度，检查指垫和指杆净空，抬升越过盒沿；头图复核改查原支撑面是否露出。`shared/schemas.py`、`contracts/api_contract.md`、`skills/piperx-rua/SKILL.md`、`README.md`：区分 `SEGMENTATION_FAILED`、`GRIPPER_CLEARANCE`、`INVALID_DESTINATION`。仅适用可见低平面，不保证贴墙、堆叠、遮挡下成功。
 - `tests/test_container_perception.py`：6/12/20 mm 支撑面、低净空、无效选点和真实 CLI/HTTP。独立服务先入盒，再移开右臂拍照，一次 `tidy-item` 取黄罐放到木盒右侧，8.00 s，估计夹宽 35.58 mm、盒沿 52 mm、原支撑面露出率 91.5%，验收通过；[前后图](docs/cameras/container_extract.jpg)。未操作用户实例。
 - `python -m tests.benchmark --tidy`（GSO 加 `--scene gso_semantic_sorting`），四路 640×480、5×2 s：GSO 入盒均值 14.4–14.5 Hz、最低 13.5 Hz；经典均值 14.1–14.2 Hz、最低 14 Hz。服务 Python C 盘写入审计通过，未单独验证 MX350。
-## 2026-12-24 · 单次整理（历史，现仅 HTTP 兼容）
-- 旧 `/api/tidy_item` 按像素自动规划，含空闲臂避让与恢复、接触和前后 RGB-D 核验，不保证物品身份及落稳，已从技能移除。`tests/test_tidy.py`、`tests/test_placement_check.py` 隔离验证右臂抓杯把 8.88 s、左臂放黄罐入盒并回位 12.39 s（夹宽 33.31 mm），每件一次运动请求，急停 10.11 ms；不含 VLM 思考。图 `docs/cameras/tidy_item.jpg`。
-- `tests/benchmark.py --tidy`（`python -m tests.benchmark --tidy`，GSO 加 `--scene gso_semantic_sorting`）四路 640×480，5×2 s：积木 6.26 s，均值 14.2、最低 14 Hz；黄罐 13.35 s，均值 13.5、最低 11.5 Hz，峰值 387.6 MiB。两次服务 Python C 盘写入审计均通过。`frontend/panel.js`、`tests/check_panel.py`：node 语法、独立无头 Edge 两组 14 视口、整理进度与 ESC、原有按钮回归通过。未重启用户服务。
-## 2026-12-24 · 任务级抓取规划与本地执行
-- `sim/perception.py`、`sim/grasp_planner.py`：头/侧同步深度融合，5 mm 体素分离，PCA、支撑带法向、杯沿拟合和外伸杯把估计，按指垫净空、关节余量、运动代价排名。命名模式只覆盖内置蓝绿杯、橙色积木到收纳盒；其他目标由 Agent 指定头图像素，遮挡或歧义可拒绝。`handle` 不回退抓杯身。不读取物体坐标定位。
-- `sim/skill_executor.py`、`sim/mujoco_backend.py`：私有副本预检全序列后复用轨迹；双指接触、闭爪开度、失夹检测和在线安全检查，失败即停，夹持不焊接。不预测未来负载碰撞；保持夹持姿态不等于保证落稳，需复拍验收。
-- `backend/app.py`、`shared/schemas.py`、`skills/piperx-rua/`：`plan-grasp`、`pick-place`、`sequence`，一次准入、一个 Episode 动作含阶段耗时。家居分拣 `pick-place --arm right --object blue_mug --part handle`，单臂 `pick-place --arm left --object orange_cube`。操作见 `README.md`、`contracts/api_contract.md`。未改用户正在运行的实例。
-- `tests/test_skills.py`：左臂倾斜 22° 抓积木入盒回位 10.81 s；右臂按名称从 RGB-D 找杯把，俯仰 10°、偏航 7.68°、实测夹持宽 12.49 mm，入盒并回位 12.39 s。两次最大阶段调度间隔 0.048/0.057 ms（不含伺服到位时间）。急停 13.66 ms。另测错误部位、旧帧、空抓、预检原子性与互斥。实拍拼图：`docs/cameras/handle_pick.jpg`。
+## 2026-12-24 · 早期抓放（历史，仅 HTTP 兼容）
+- 旧像素整理、名称抓放与预演已退出技能入口。用头/侧 RGB-D 分离、PCA 和指垫净空排序；双指接触和开度监控失夹，不焊接。`tests/test_tidy.py`、`tests/test_placement_check.py`、`tests/test_skills.py` 曾验证积木、杯把和黄罐入盒与急停（10.11/13.66 ms）。图 `docs/cameras/tidy_item.jpg`、`docs/cameras/handle_pick.jpg`。当时四路实测最低 11.5 Hz，不含外部推理。
 - `frontend/panel.js`、`tests/check_panel.py`：node 语法和真实 Edge 两组 14 视口、单轨迹与任务进度、ESC 抢占、50 次回撤及三场景鼠标自动化通过。`sim/ik_solver.py`：复测曾出现右臂 IK 26.46 ms；新增点动平移候选缓存，复核起点、FK、限位和碰撞，复位清空，未改门禁。最终左右 50 步峰值 9.55/10.09 ms；双臂各 625/625 和 855/855 网格通过。
 - `backend/streams.py`、`sim/camera_renderer.py`：原基准部分窗口不足，改为单 GL + 并行 JPEG、定时漂移补偿，仅腕部实时流略去阴影，所有拍照与主侧实时保留阴影。`tests.benchmark --skill` 4×640×480、5×2 s：积木自动抓放回位 8.45 s，每路均值 14.0–14.1 Hz、最低 13.5，峰值 298.1 MiB；GSO 杯把 12.72 s，14.5–14.6 Hz、最低 14.0，420.7 MiB。Python 服务 C 盘写入审计通过；未单独验证 MX350，不含外部大模型推理。
 ## 2026-12-24 · Robot-Use Agent

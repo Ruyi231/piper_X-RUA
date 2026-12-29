@@ -24,7 +24,8 @@ def grip(arm, action, **kw):
 def test_no_implicit_second_pick_or_ambiguous_arm():
     for actions in ([dict(type='return_home')], [grip('left', 'close', expected_width_mm=40),
                      grip('right', 'close', expected_width_mm=40)],
-                    [grip('left', 'close', expected_width_mm=40, receive_from='right')]):
+                    [grip('left', 'close', expected_width_mm=40, receive_from='left')],
+                    [grip('left', 'open'), grip('right', 'close', receive_from='left')]):
         with pytest.raises(ValidationError):
             ProgramRequest(frame_id='f', actions=actions)
 
@@ -52,7 +53,7 @@ def test_rejected_later_step_and_preview_do_not_move():
         robot.close()
 
 
-def test_cli_serial_airborne_receive_then_release(tmp_path):
+def airborne_cube():
     left, right = 'left', 'right'
     up, tilted = [0, 0, 90], [0, -60, 90]
     actions = [line(left, 220, 120, up), line(left, 220, 40), grip(left, 'close'),
@@ -61,6 +62,12 @@ def test_cli_serial_airborne_receive_then_release(tmp_path):
                grip(right, 'close', receive_from=left), grip(left, 'open'),
                line(left, 120, 140), line(right, -24, 160), line(right, -224, 160),
                line(right, -224, 95), grip(right, 'open'), line(right, -224, 160)]
+    return actions
+
+
+def test_cli_serial_airborne_receive_then_release(tmp_path):
+    left, right = 'left', 'right'
+    actions = airborne_cube()
     with service(tmp_path/'episodes') as (http, _):
         cli(http, 'reset', '--scene', 'bimanual_handover')
         initial = cli(http, 'state')

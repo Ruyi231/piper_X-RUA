@@ -128,6 +128,8 @@ class MuJoCoBimanualBackend(RobotBackend):
             self._live, self.scene = d, scene
             self._station = StationMonitor(scene, m) if scene in STATIONS else None
             self._generation = object()
+            self._carry = None
+            self._carry_misses = 0
             self._arm_options = self._arm_views.get(variant, {})
             self._frame = None
             self._comparison_cache = None
@@ -176,8 +178,10 @@ class MuJoCoBimanualBackend(RobotBackend):
             context = Kinematics(self, self.planning_views() if views is None else views)
         except perception.VisionError as exc:
             return reject(str(exc), exc.code)
+        if len(context.loaded) == 2:
+            return reject('共同夹持期间禁止拖动另一臂', 'BUSY')
         data = context.initial
-        guard = context.guard(req.arm, data if req.arm in context.loaded else None)
+        guard = context.guard(req.arm, data if req.arm in context.loaded else None, pad_contacts=context.loaded)
         arc = isinstance(req, ArcRequest)
         points = (trajectory_planner.arc_waypoints(pose(data, req.arm)[0], req.target_xyz_mm,
                                                    req.target_rpy_deg, req.clearance_mm)
@@ -352,6 +356,9 @@ class MuJoCoBimanualBackend(RobotBackend):
 
     def _finish(self, result):
         motion = self._motion
+        # Any dispatched motion ends the old prediction, including manual
+        # controls and aborted programs. Only a verified segment can renew it.
+        self._carry = None
         if not result.ok:
             # Brake at the measured position. Never undo elapsed time, restore
             # object coordinates, or release a grasp on the other actuators.
@@ -392,7 +399,39 @@ class MuJoCoBimanualBackend(RobotBackend):
         from .kinematics import JointSample
         with self._lock:
             n = self.model.nu
-            return JointSample(self._live.qpos[:n].copy(), self.model.key(self.scene).qpos[:n].copy())
+            return JointSample(self._live.qpos[:n].copy(), self.model.key(self.scene).qpos[:n].copy(), self._carry)
+
+    def _grip_state(self, jaws):
+        # Caller holds the driver lock. Do not use the FK-only render copy
+        # for force measurements or expose simulator contact identities.
+        def status(j):
+            if not j.valid or j.bilateral is None:
+                return 'unknown'
+            if j.supports():
+                return 'holding'
+            return 'contact' if j.touching else 'empty'
+
+        state = {a: status(j) for a, j in jaws.items()}
+        state['same_load'] = False
+        if all(state[a] == 'holding' for a in ARMS):
+            held = self._contact_body(self._live, 'left')
+            state['same_load'] = bool(held is not None and held == self._contact_body(self._live, 'right'))
+        return state
+
+    def finish_segment(self, generation, holds, payload):
+        from .payload import Carry
+        with self._lock:
+            if generation is not self._generation or self._motion is not None:
+                return None
+            jaws = {a: self._jaw_reading(self._live, a) for a in ARMS}
+            state = self._grip_state(jaws)
+            if (set(holds) != {a for a in ARMS if jaws[a].supports()} or
+                    any(not h.valid(jaws[a]) for a, h in holds.items()) or
+                    (len(holds) == 2 and not state['same_load'])):
+                return None
+            self._carry = Carry(tuple(holds.values()), payload) if holds else None
+            self._carry_misses = 0
+            return state
 
     def joint_angles(self, arm):
         with self._lock:
@@ -483,6 +522,11 @@ class MuJoCoBimanualBackend(RobotBackend):
         if self._station is not None:
             self._station.update(d)
         if motion is None:
+            if self._carry:
+                lost = any(not h.valid(self._jaw_reading(d, h.arm)) for h in self._carry.holds)
+                self._carry_misses = self._carry_misses+1 if lost else 0
+                if self._carry_misses >= 10:
+                    self._carry = self._frame = self._comparison_cache = None
             return
         if motion.cancel.is_set():
             return self._finish(_stopped())
@@ -615,6 +659,7 @@ class MuJoCoBimanualBackend(RobotBackend):
         with self._lock:
             live = self._live
             data = copy(live)
+            grip_state = self._grip_state({a: self._jaw_reading(live, a) for a in ARMS})
         mj.mj_fwdPosition(data.model, data)
         gl = self._graphics(data).gl
         images = {cam: perception.capture(gl, data, cam) for cam in cameras}
@@ -623,7 +668,7 @@ class MuJoCoBimanualBackend(RobotBackend):
             if live is self._live:
                 self._frame = (frame_id, data, images.get('head_overview'))
                 self._comparison_cache = None
-        return images, dict(frame_id=frame_id, time_s=data.time,
+        return images, dict(frame_id=frame_id, time_s=data.time, grip_state=grip_state,
                             **{a: _arm_state(data, a).model_dump() for a in ARMS})
 
     @staticmethod

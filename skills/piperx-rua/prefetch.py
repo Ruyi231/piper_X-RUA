@@ -54,6 +54,13 @@ def look():
         if runtime not in ('sim', 'shadow') or type(enabled) is not bool or (runtime == 'shadow' and enabled):
             raise ValueError
         frame.update(runtime=runtime, motion_enabled=enabled)
+        grip = result.get('grip_state')
+        if grip is not None:
+            allowed = ('empty', 'holding', 'contact', 'unknown')
+            if (not isinstance(grip, dict) or type(grip.get('same_load')) is not bool or
+                    any(grip.get(a) not in allowed for a in ('left', 'right'))):
+                raise ValueError
+            frame['grip_state'] = {k: grip[k] for k in ('left', 'right', 'same_load')}
         for key, name in [('grid_path', 'head_overview_grid.png'), ('head_path', 'head_overview.png'),
                           ('side_path', 'table_side.png')]:
             path = Path(result[key])

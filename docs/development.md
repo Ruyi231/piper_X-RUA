@@ -19,7 +19,7 @@
 - `backend/app.py` 负责启动模式、互斥、急停和帧生命周期。`sim` 为仿真，`shadow` 在相同数据源上只准观测和几何预检；`real` 拒绝启动。模式不等于用户授权。预拍脚本只传递已验证的模式和运动许可，不替代服务端准入。
 - `sim/kinematics.py` 只需要关节读数、标称 home、夹爪传感器及校准的 RGB-D。MuJoCo 仍用作固定工位与机器人 FK/碰撞库，Mink 负责 IK；不是完整场景的未来预测。新工位必须改用已标定的机械臂模型、桌面与安装位，并通过关节顺序、相机外参、深度单位和时间同步检查。不可把未观测空间当作已验证的净空。
 - 普通任务和新任务同样由 Agent 按 RGB-D 指定夹点、臂、XYZ+RPY、航点和 `finish`。新增场景只扩展仿真资产、驱动能力、说明与验收，不在技能、几何或执行层按物体名、场景 ID、评分或 `kind` 选择动作。旧自动抓放仅保留 HTTP 兼容和隔离测试，不在技能文档、CLI 或 SDK 暴露，Agent 不可调用或回退。`sim/grasp_suggestions.py` 只在请求时给几何建议；不替代 Agent 的选择或执行前预检。
-- `sim/motion_program.py` 按 Agent 指定的动作顺序编译；`sim/program_comparison.py` 只在同批比较中共享几何前缀。`sim/serial_program.py` 和 `sim/rollout_cache.py` 承载显式物理诊断。不能把该诊断的输出送回规划器作抓取证据或作为控制指令。
+- `sim/motion_program.py` 只编译 Agent 提交的当前段，不规定臂序、段数或任务图。段内所有动作与收尾须通过，禁止自动运行失败案的前缀。成功后重拍，下一段按新帧与实测夹持开始；接手可引用上段的交出臂，不能要求重复抓取。`sim/payload.py` 的跨段依据只含传感器夹持约束和 TCP 局部 RGB-D 表面。新帧须重新核实，不把程序、候选或接触体 ID 副本交给规划层。`sim/program_comparison.py` 只在同批比较中共享几何前缀。`sim/serial_program.py` 和 `sim/rollout_cache.py` 承载显式物理诊断。不能把该诊断的输出送回规划器作抓取证据或作为控制指令。
 - `shared/grip_control.py` 的 `AdaptiveClose` 只接收 `JawReading`、速度、行程终点和采样时间。`sim/jaw_feedback.py` 负责把限力请求换成耦合双指的 PD 预紧量，不改 TCP 或物体坐标。单侧接触以低力缓慢加压，持续受阻、过载或反馈异常即停；稳定后保留 PD 指令，以实测开度监控漂移。执行器限力不等于指垫峰值上限，阈值仅用于当前仿真。
 - `shared/feedback.py` 的 `force_n` 表示可选的整体夹持力，`pad_normal_n` 为可选的独立指垫反馈。无独立夹持证据时置 `bilateral=None`，不能把电流、开度不变或堵转当作双指接触。交接还需独立同物判定。`sim/mujoco_backend.py` 中的接触体联锁只属于仿真驱动。真机要另接关节与夹爪采集、轨迹跟踪、失联停机、硬件急停和负载确认；缺信号不得松开交出臂。`shadow` 不能代替这些验收。
 - 验证使用 `tests/live.py` 隔离端口或 `OfflineRobot`。优先跑 `tests/test_runtime.py`、`tests/test_geometry_planning.py`、`tests/test_feedback_gate.py`、`tests/test_analyze_region.py`。四路流与测试套件错开测量：`python -m tests.benchmark --program --scene gso_semantic_sorting`，再将 `--program` 换为 `--scan`。
@@ -27,7 +27,7 @@
 ## 场景、触碰与收尾
 
 - 新场景先登记 `shared/schemas.py` 的 `Scene` 与 `shared/scenes.py` 的公开说明。`shared/objects.py` 维护入盒布局及初始位，`sim/task_stations.py` 构造被动机构并逐物理步评分。`sim/task_state.py` 只供面板和日志使用，程序规划不得调用评分器或读取目标真值。旧名称入口隔离在 `sim/legacy_targets.py`，新任务不用名称查坐标。
-- `shared/rua_input.py` 在客户端预检和执行前为完整释放与空爪接触（含 `move_guarded`）统一补 `home`；完整任务留位要有 `hold_reason`，持物或纯移动不追加，原始 HTTP 省略仍不追加。验收使用新关节样本与标定 Home，不依赖接触脱离、指令目标或场景评分。`sim/task_finish.py` 的建议位置不是运动许可，收尾与主程序同批编译、预检、跟踪，不能在 `finally`、急停或负载状态未知时发回位。Skill 说明工具与安全边界，不规定候选数量或避障顺序。Agent 按同帧反馈自主离线改案；只有获准的空臂才能配合避让，用户限定单臂时不得调用对侧。
+- `shared/rua_input.py` 在客户端预检和执行前为完整释放与空爪接触（含 `move_guarded`）统一补 `home`；完整任务留位要有 `hold_reason`，持物或纯移动不追加，原始 HTTP 省略仍不追加。验收使用新关节样本与标定 Home，不依赖接触脱离、指令目标或场景评分。`sim/task_finish.py` 的建议位置不是运动许可，收尾与末段同批编译、预检、跟踪，不能在 `finally`、急停或负载状态未知时发回位。Skill 说明工具与安全边界，不规定候选数量或避障顺序。Agent 按同帧反馈自主离线改案；只有获准的空臂才能配合避让，用户限定单臂时不得调用对侧。
 - Agent 从 RGB-D 选择表面、入射姿态和行程。`sim/contact_motion.py` 用各指垫扫掠盒核对同帧表面；`sim/legacy_contact.py` 仅适配旧推按。`shared/guarded_contact.py` 的 `TouchGate` 只收法向力和采样时间；驱动声明 `contact_capabilities`，在仿真端隔离首触位置和同一接触体联锁。接触权限按工位能力、动作和指垫收窄，不可放宽普通动作或指杆、手掌的碰撞策略。真实设备仍需可校准的触觉、力限、权限及独立保护。
 - 回归：`tests/test_task_finish.py`、`tests/test_stations.py`、`tests/test_task_state.py`、`tests/test_contact_tasks.py`、`tests/test_guarded_motion.py`（未登记布局）、`tests/test_agent_batch_live.py`（双方案选择与实动）。独占测量用 `python -m tests.benchmark_tasks --images .tmp/task-views`，跑同一隔离服务上的四个新任务，每个 9 个 2 秒窗口；推按负载测试使用固定测试夹具，图像选点按键由独立 CLI 测试验证。
 

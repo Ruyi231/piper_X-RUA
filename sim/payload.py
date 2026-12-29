@@ -6,6 +6,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from shared.feedback import Hold
 from .perception import MAX_HEIGHT, MAX_SPAN
 from .safety import reject
 
@@ -38,18 +39,10 @@ def pickup_indices(world, data, arm, width_mm):
     if min(np.count_nonzero(face & (y*sign > 0)) for sign in (-1, 1)) < 3:
         return None
 
-    # Bound memory with 1 mm voxels. Use a metric graph rather than joining
-    # diagonally adjacent, potentially distant points in large voxels.
-    cells = np.floor(points).astype(int)
-    cells -= cells.min(axis=0)
-    keys = np.ravel_multi_index(cells.T, cells.max(axis=0)+1)
-    _, keep, inverse = np.unique(keys, return_index=True, return_inverse=True)
-    if not 25 <= len(keep) <= 32000:
+    graph = _surface_graph(points)
+    if graph is None:
         return None
-    samples = points[keep]
-    pairs = cKDTree(samples).query_pairs(4., output_type='ndarray')
-    components = _components(len(samples), pairs)
-    labels = components[inverse]
+    samples, pairs, components, labels = graph
     votes = np.bincount(labels[face])
     label = votes.argmax()
     chosen = labels == label
@@ -84,22 +77,102 @@ def pickup_indices(world, data, arm, width_mm):
     return ids[chosen]
 
 
+def _surface_graph(points):
+    # Bound memory with 1 mm voxels. Use a metric graph rather than joining
+    # diagonally adjacent, potentially distant points in large voxels.
+    cells = np.floor(points).astype(int)
+    cells -= cells.min(axis=0)
+    keys = np.ravel_multi_index(cells.T, cells.max(axis=0)+1)
+    _, keep, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    if not 25 <= len(keep) <= 32000:
+        return None
+    samples = points[keep]
+    pairs = cKDTree(samples).query_pairs(4., output_type='ndarray')
+    components = _components(len(samples), pairs)
+    return samples, pairs, components, components[inverse]
+
+
 @dataclass(frozen=True)
 class Payload:
     arm: str
     tree: cKDTree  # observed points in the holder's TCP frame, metres
     radius: float
+    anchor: int = 0  # original samples lead the array, never grow the registration target
+
+    def refreshed(self, data, xyz):
+        original = self.points_at(data)[:self.anchor or self.tree.n]
+        return Payload.bind(data, self.arm, np.vstack((original, xyz)), len(original))
+
+    def rebind(self, data, arm):
+        return Payload.bind(data, arm, self.points_at(data), self.anchor)
 
     @classmethod
-    def bind(cls, data, arm, xyz):
+    def bind(cls, data, arm, xyz, anchor=0):
         origin, axes = tcp_frame(data, arm)
         local = (xyz-origin) @ axes
         local.setflags(write=False)
-        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()))
+        return cls(arm, cKDTree(local), float(np.linalg.norm(local, axis=1).max()), anchor)
 
     def points_at(self, data):
         origin, axes = tcp_frame(data, self.arm)
         return self.tree.data @ axes.T + origin
+
+    def match(self, world, data):
+        """Recover only fresh returns supported by the previous TCP-local surface.
+
+        Pad occlusion can hide either side after pickup. Require substantial
+        overlap in *both* directions, not arbitrary points near the wrist.
+        Unmatched pixels stay in the static collision tree.
+        """
+        origin, axes = tcp_frame(data, self.arm)
+        radius = self.radius+.024
+        ids = np.asarray(world.tree.query_ball_point(origin, radius), dtype=int)
+        if len(ids) < 25:
+            return None
+        local = (world.points[ids]-origin) @ axes
+        graph = _surface_graph(local*1000)
+        if graph is None:
+            return None
+        samples, _, components, labels = graph
+        reference = cKDTree(self.tree.data[:self.anchor]) if self.anchor else self.tree
+        dist, _ = reference.query(samples/1000)
+        # Allow a changed viewpoint to reveal the contiguous silhouette, not
+        # a second body or an arbitrary crop of nearby static obstacles.
+        count = np.bincount(components)
+        support = np.bincount(components, weights=dist <= .004)
+        # A jaw can split off small, accurately registered patches. Only
+        # a component that explains a substantial portion of the original
+        # surface is eligible to establish identity; reject competing cores.
+        candidates = np.flatnonzero((count >= 25) & (support >= .80*count))
+        if len(candidates) > 8:
+            return None
+        primary = None
+        for label in candidates:
+            core = components == label
+            candidate = cKDTree(samples[core]/1000)
+            back, _ = candidate.query(reference.data, distance_upper_bound=.004)
+            if np.isfinite(back).mean() < .15:
+                continue
+            if primary is not None or np.median(dist[core]) > .0025 or dist[core].max() > .018:
+                return None
+            primary, visible = label, candidate
+        if primary is None:
+            return None
+        # A sparse silhouette can skip a pixel. Accept a fragment only
+        # with direct anchors and an unbroken narrow band along the core.
+        edge_dist, _ = visible.query(samples/1000, distance_upper_bound=.005)
+        adjacent = np.bincount(components, weights=np.isfinite(edge_dist)) == count
+        anchored = (support == count) | ((support >= 2) & adjacent)
+        if self.anchor:
+            # A single marginal pixel can cross the registration threshold
+            # after a handoff. Require support from the fixed anchor AND
+            # full corroboration by the last measured surface in this case.
+            prior, _ = self.tree.query(samples/1000, distance_upper_bound=.004)
+            repeated = np.bincount(components, weights=np.isfinite(prior)) == count
+            anchored |= (support > 0) & repeated & adjacent
+        exact = np.bincount(components, weights=dist <= .002) == count
+        matched = (labels == primary) | exact[labels] | ((count[labels] < 25) & anchored[labels])
+        return ids[matched]
 
     def receiver_contact(self, data, arm):
         """Optical stop for load-vs-receiver FK only. Not a servo setpoint."""
@@ -137,3 +210,10 @@ class Payload:
             return reject('负载与可见障碍物冲突', 'OBSTACLE_COLLISION',
                           collision=dict(kind='payload', parts=[self.arm+'_payload', 'RGB-D'],
                                          xyz_mm=(xyz[idx]*1000).round(2).tolist()))
+
+
+@dataclass(frozen=True)
+class Carry:
+    """Evidence from the last successful segment, never commands or a task cursor."""
+    holds: tuple[Hold, ...]
+    payload: Payload | None

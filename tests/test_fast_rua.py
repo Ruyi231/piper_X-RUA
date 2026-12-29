@@ -70,6 +70,11 @@ def test_hook_propagates_only_valid_runtime_authority(rua, monkeypatch, tmp_path
     reply.update(runtime='shadow', motion_enabled=False)
     frame = hook.look()
     assert frame['code'] == 'OK' and frame['runtime'] == 'shadow' and frame['motion_enabled'] is False
+    reply.update(grip_state=dict(left='holding', right='contact', same_load=False, extra='untrusted'))
+    assert hook.look()['grip_state'] == dict(left='holding', right='contact', same_load=False)
+    reply['grip_state']['left'] = 'untrusted'
+    assert hook.look()['code'] == 'UNAVAILABLE'
+    reply.pop('grip_state')
     for runtime, enabled in [('shadow', True), ('real', True), ('sim', 'true')]:
         reply.update(runtime=runtime, motion_enabled=enabled)
         assert hook.look()['code'] == 'UNAVAILABLE'

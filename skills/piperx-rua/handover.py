@@ -6,14 +6,20 @@ MOVES = ('move_linear', 'move_pose', 'move_arc', 'move_spline')
 
 def _roles(program):
     actions = program['actions']
-    closes = [i for i, a in enumerate(actions) if a.get('action') == 'close']
-    if len(closes) != 2:
-        return None
-    pickup, receive = closes
-    donor, receiver = (actions[i].get('arm') or program.get('arm') for i in closes)
-    if {donor, receiver} != {'left', 'right'} or actions[receive].get('receive_from') != donor:
-        return None
-    return donor, receiver, pickup, receive
+    # The first explicit transfer defines these optional pre-entry hints.
+    # No local pickup is needed for a load held across a segment boundary.
+    pickups = {}
+    for i, action in enumerate(actions):
+        if action.get('action') != 'close':
+            continue
+        arm = action.get('arm') or program.get('arm')
+        donor = action.get('receive_from')
+        if donor:
+            if {donor, arm} == {'left', 'right'}:
+                return donor, arm, pickups.get(donor, 0), i
+            return None
+        pickups[arm] = i
+    return None
 
 
 def _moves_by(program, arm, before):
@@ -26,8 +32,8 @@ def with_standby(program, move):
     roles = _roles(program)
     if not roles or move.get('arm') != roles[1] or move.get('type') not in MOVES:
         raise ValueError('expected an explicit receiver move and same-load handover')
-    _, receiver, pickup, _ = roles
-    if _moves_by(program, receiver, pickup):
+    _, receiver, pickup, receive = roles
+    if _moves_by(program, receiver, pickup or receive):
         raise ValueError('revise the existing receiver standby instead of stacking moves')
     return deepcopy(dict(program, actions=[move, *program['actions']]))
 

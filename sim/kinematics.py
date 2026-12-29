@@ -9,10 +9,10 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial import cKDTree
 
-from shared.feedback import GripperFeedback
+from shared.feedback import GripperFeedback, Hold
 from . import perception
 from .ik_solver import arm_slice
-from .payload import Payload, pickup_indices, tcp_frame
+from .payload import Carry, Payload, pickup_indices, tcp_frame
 from .safety import contact_error, neighbor_pairs, reject, unsafe
 from .scene_builder import ARMS, MODEL, OUT
 
@@ -21,6 +21,7 @@ from .scene_builder import ARMS, MODEL, OUT
 class JointSample:
     positions: np.ndarray
     home: np.ndarray
+    carry: Carry | None = None
 
 
 class PlanningSource(GripperFeedback, Protocol):
@@ -95,17 +96,25 @@ class ObservedWorld:
         scene._index(np.delete(self.points, ids, axis=0))
         return scene
 
+    def resume(self, data, payload):
+        ids = payload.match(self, data)
+        if ids is None:
+            return self
+        scene = copy(self)
+        scene.payload = payload.refreshed(data, self.points[ids])
+        scene._index(np.delete(self.points, ids, axis=0))
+        return scene
+
     def release(self, data, arm, holds):
         if self.payload is None or arm != self.payload.arm:
             return self
         scene = copy(self)
-        xyz = self.payload.points_at(data)
         if holds:  # Explicit same-load transfer: re-express, don't re-segment.
-            scene.payload = Payload.bind(data, next(iter(holds)), xyz)
+            scene.payload = self.payload.rebind(data, next(iter(holds)))
         else:
             # A prediction for this plan only. Do not reapply sensor cropping.
             scene.payload = None
-            scene._index(np.vstack((self.points, xyz)))
+            scene._index(np.vstack((self.points, self.payload.points_at(data))))
         return scene
 
     def guard(self, model, arm, contact=None, *, pad_contacts=()):
@@ -198,8 +207,20 @@ class Kinematics:
         self.initial = mj.MjData(self.model)
         self.initial.qpos[:] = sample.positions
         mj.mj_fwdPosition(self.model, self.initial)
-        self.loaded = {a for a in ARMS if source.read_jaw(a).supports()}
+        jaws = {a: source.read_jaw(a) for a in ARMS}
+        self.holds = {a: Hold(a, j.opening_mm) for a, j in jaws.items() if j.supports()}
+        self.loaded = set(self.holds)
         self.world = ObservedWorld.from_views(views)
+        carry = sample.carry
+        if carry:
+            if self.loaded != {h.arm for h in carry.holds} or any(not h.valid(jaws[h.arm]) for h in carry.holds):
+                raise perception.VisionError('上段夹持已丢失或开度漂移', 'GRASP_LOST')
+            self.holds = {h.arm: h for h in carry.holds}
+        if carry and carry.payload:
+            self.world = self.world.resume(self.initial, carry.payload)
+        elif len(self.loaded) == 1:
+            arm, = self.loaded
+            self.world = self.world.pickup(self.initial, arm, jaws[arm].opening_mm)
 
     @staticmethod
     def policy(arm, pads, protect):

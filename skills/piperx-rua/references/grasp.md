@@ -7,4 +7,4 @@
 3. 夹姿评估可选，不要求额外生成候选。同一臂一次可传 1–32 项 `[{'xyz_mm': xyz, 'rpy_deg': rpy, 'opening_mm': opening}, ...]` 给 `rua.evaluate_grasps(frame_id, arm, candidates)` 或以 JSON 从 stdin 传 `evaluate-grasps --arm $arm --frame-id $id --candidates -`。核对各项 `ok` 与失败原因，按 `obstruction.part/xyz_mm/tcp_bounds_mm` 调整未限定的自由度。夹姿通过不保证整段可达。
 4. `expected_width_mm` 仅为可选净空参考，默认省略，不能缩小估宽绕过检查。仅有明确保护下限时给 `close` 传 `min_opening_mm`。不预设夹紧开度，不补发闭爪。单侧受阻由控制器限力找正，空夹、持续受阻、过载或滑落即停。
 
-将选定的完整 XYZ、RPY 和开度原样用于 [动作程序](trajectory.md)，按 [整案预检](compare.md) 核对程序。不因离线拒绝再近拍，也不换用自动抓放。
+将选定的完整 XYZ、RPY 和开度原样用于 [动作程序](trajectory.md)，按 [本段预检](compare.md) 核对程序。不因离线拒绝再近拍，也不换用自动抓放。

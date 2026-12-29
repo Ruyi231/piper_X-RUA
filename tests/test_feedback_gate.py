@@ -70,3 +70,18 @@ def test_receiver_evidence_is_checked_again_before_release():
     result = _execute(source, None, actions, Event(), ProgramResult())
     assert result.code == 'GRASP_FAILED' and result.failed_index == 3
     assert source.calls == ['close', 'close']
+
+
+@pytest.mark.parametrize('other', [JawReading(100., False), JawReading(40., False, (3., 0.)),
+                                   JawReading(40., None), JawReading(56., True)])
+def test_segment_cannot_open_on_lost_unconfirmed_or_drifting_partner(other):
+    source = SensorsOnly()
+    source.jaws.update(left=JawReading(40., True), right=other)
+    expected = {arm: Hold(arm, 40.) for arm in source.jaws}
+    actions = [stage('left', 'open', release_to='right')]
+    result = _execute(source, None, actions, Event(), ProgramResult(), guarded=expected)
+    assert result.code == 'GRASP_LOST' and not result.steps and not source.calls
+    # The condition is still required if the other side was already absent
+    # at the start of a new request, not just after the check.
+    result = _execute(source, None, actions, Event(), ProgramResult())
+    assert result.code == 'GRASP_FAILED' and not source.calls

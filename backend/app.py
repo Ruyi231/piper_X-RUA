@@ -159,6 +159,7 @@ class Controller:
                 if action == 'look':
                     head = payload['cameras']['head_overview']
                     payload = dict(frame_id=payload['frame_id'], head_path=head['rgb_path'],
+                                   grip_state=payload.get('grip_state'),
                                    grid_path=head['grid_path'], side_path=payload['cameras']['table_side']['rgb_path'],
                                    jaw_mm={a: round(payload[a]['jaw_mm'], 1) for a in ('left', 'right')})
             elif isinstance(req, RegionRequest):

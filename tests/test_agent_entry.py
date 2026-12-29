@@ -214,3 +214,22 @@ def test_inspect_suggestions_are_opt_in_and_do_not_choose_a_grasp(sdk):
     assert send.call_args.args[1] == 'analyze_region'
     assert json.loads(send.call_args.args[2]) == dict(frame_id='f', target_uv=[12, 71], scan='auto',
                                                     arm='right', suggest_grasps=True)
+
+
+def test_agent_can_compare_and_submit_just_a_receive_from_an_existing_hold(sdk):
+    rua, send = sdk
+    actions = [dict(type='gripper', arm='left', action='close', receive_from='right')]
+    part = rua.segment(actions)
+    batch = rua.Batch('fresh', [part])
+    send.return_value = comparison(dict(index=0, ok=True, code='OK'))
+    assert batch.compare()['passed_indices'] == [0]
+    plan = dict(actions=actions, finish='hold')
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='fresh', programs=[plan])
+    state = dict(left='holding', right='holding', same_load=True)
+    send.return_value = dict(ok=True, code='OK', steps=[dict(arm='left', stage='close', same_load=True)],
+                             grip_state=state)
+    result = batch.submit(0, authorized=True)
+    assert result['grip_state'] == state and result['transfers'][0]['same_load'] is True
+    assert json.loads(send.call_args.args[2]) == dict(frame_id='fresh', **plan)
+    with pytest.raises(ValueError):
+        batch.submit(0, authorized=True)

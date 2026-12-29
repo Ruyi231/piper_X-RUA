@@ -93,7 +93,7 @@ def test_completed_compare_does_not_imply_any_pass(client, count):
 
 @pytest.mark.parametrize('raw', ['[', '[]', json.dumps([LEFT] * 5), json.dumps([LEFT, dict(actions=[MOVE])]),
                                  json.dumps([LEFT, dict(LEFT, frame_id='other')]),
-                                 json.dumps([LEFT, dict(arm='right', actions=[RIGHT['actions'][1]])])])
+                                 json.dumps([LEFT, dict(arm='right', actions=[dict(RIGHT['actions'][1], receive_from='left')])])])
 def test_invalid_group_rejects_entire_request(client, raw):
     run, conn = client
     result = run('compare-programs', '--frame-id', 'f', '--programs', raw, '--brief')

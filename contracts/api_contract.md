@@ -76,20 +76,24 @@ MuJoCo 后台线程独占实时步进，步长 0.002 s。`step` 和 `gripper` �
 
 指定手臂后，抓取净空与目标证据检查仅排除与该臂当前 FK 投影同像素且光轴深度相差 ≤0.5 mm 的观测点。`grasp.excluded_arm_samples` 为两幅图合计排除的样本数，不是目标附近碰撞点数量。保留前景、另一臂及未知遮挡，未填补不可见表面。`preview_trajectory`、`execute_program` 和 `compare_programs` 每组独立使用首次抓取动作的有效 `arm`；原始 RGB-D 配准、IK 和物理碰撞检查不做此过滤。
 
-默认由 Agent 指定整案。`rua.Batch` 保存输入副本，在同帧几何比较成功后由调用者显式选择通过的索引，提交前消耗该批次，超时不重试。只读 `check-program`/`preview` 不授予提交权限。单次提交限制属于该 SDK 实例，不是服务端幂等凭证；HTTP 执行总会独立验证帧、预检并检查运行时反馈。
+一次请求的程序表示 Agent 自选的**当前段**，不要求包含将来动作。该段完整预检失败不下发任何动作；已经执行过的其他段不回滚。成功后重新 `look`，下一段换新帧、新批次，旧帧失效。段内实动失败即停，不自动补发、重试或执行部分方案。`rua.segment(actions, arm=...)` 等价于 `rua.plan(..., finish='hold', hold_reason='continuation')`；分段任务最后明确 `finish='home'`，仅本段涉及的臂参与回位。
+
+`look`、`observe` 和成功的 `execute_program` 返回 `grip_state={left,right,same_load}`。两臂分别为 `holding`（双指接触与开度支持负载）、`contact`（接触未确认夹稳）、`empty`（无接触）或 `unknown`（反馈不可用）；`same_load=true` 需两臂均有夹持且驱动独立确认同物。此状态为当前采样，不能据此授权动作或确认物品身份。执行摘要 `transfers[]` 保留接手步的索引、臂和同物结果，不能用末段的空爪状态反推是否成功交接。
+
+`rua.Batch` 保存输入副本，在同帧几何比较成功后由调用者显式选择通过的索引，提交前消耗该批次，超时不重试。只读 `check-program`/`preview` 不授予提交权限。单次提交限制属于该 SDK 实例，不是服务端幂等凭证；HTTP 执行总会独立验证帧、预检并检查运行时反馈。
 
 程序 1–24 项，另可展开最多两个收尾动作，含收尾运动总计 ≤110 s。每项可传 `arm` 覆盖顶层默认臂；无默认时每项必填。只串行，`preview[].arm`、`steps[].arm` 为实际手臂，混合程序 `selected_arm=null`。
 
-- 执行整案结束后，`arm_finish[arm]` 仅列参与臂，使用同一次新关节反馈在标定机器人模型上计算 `xyz_mm`、`rpy_deg`、`home_pos_err_mm`、`home_rot_err_deg`，简报也返回。`status` 为 `local_retract`（接触后局部回退）、`hold`（保持）、`retreat`（上退）、`standby`（待机）或 `home_verified`（末动作是回位且位置误差 ≤3 mm、姿态误差 ≤2°）。任一应归位臂超差 `home_mismatch/TRACKING_ERROR`，无效反馈 `unverified/SENSOR_ERROR`；阶段 `verify_finish`，不补动作。要求归位但旧服务缺实测证据时客户端报 `UNCONFIRMED`，不可重发。仅 `released:true` 不代表归位。
-- `finish`：原始 HTTP 比较、预览、执行默认 `hold`（不追加）。`home` 回标称 TCP 位姿，不复位关节、开度或场景；`standby` 按视野遮挡、对臂距离和观测点云净空筛选待机位；`retreat` 竖直上退 90 mm。仅涉及动作中已授权的手臂，最后活动臂先退，整案预检。禁止带负载回位；实动失败、急停或松开未确认时停止，不另发收尾。
+- 当前段结束后，`arm_finish[arm]` 仅列参与臂，使用同一次新关节反馈在标定机器人模型上计算 `xyz_mm`、`rpy_deg`、`home_pos_err_mm`、`home_rot_err_deg`，简报也返回。`status` 为 `local_retract`（接触后局部回退）、`hold`（保持）、`retreat`（上退）、`standby`（待机）或 `home_verified`（末动作是回位且位置误差 ≤3 mm、姿态误差 ≤2°）。任一应归位臂超差 `home_mismatch/TRACKING_ERROR`，无效反馈 `unverified/SENSOR_ERROR`；阶段 `verify_finish`，不补动作。要求归位但旧服务缺实测证据时客户端报 `UNCONFIRMED`，不可重发。仅 `released:true` 不代表归位。
+- `finish`：原始 HTTP 比较、预览、执行默认 `hold`（不追加）。`home` 回标称 TCP 位姿，不复位关节、开度或场景；`standby` 按视野遮挡、对臂距离和观测点云净空筛选待机位；`retreat` 竖直上退 90 mm。仅涉及动作中已授权的手臂，最后活动臂先退，本段预检。禁止带负载回位；实动失败、急停或松开未确认时停止，不另发收尾。
 - CLI/SDK 在预览、比较、执行时对完整 `close`→`open`（含交接）和空爪接触 `move_guarded`、旧 `push/press` 统一补 `finish:"home"`。不向纯移动、仍持物或已显式安排收尾的程序追加动作。完整任务显式留位须同时给 `finish:"hold"` 和 `hold_reason:"user_requested"`（明确要求）或 `"continuation"`（有后续操作），单案 CLI 为 `--hold-reason`。遗漏或冲突以 `INVALID_REQUEST` 在客户端拦截，绝不改写为回位后执行。此字段仅客户端校验，原始 HTTP 不接受。
 - `geometry`：比较默认、预览和执行唯一预检方式。读取机器人关节与夹爪反馈，只用双臂与固定工装的独立 FK 模型，无可动物体或未来接触。检查 IK、关节、桌面、自碰撞以及头/侧和已绑定腕部深度的可见障碍。路径点和区间中点检查连杆、腕、掌、指杆和指垫包络，指垫允许局部预期接触；首次拾取可用局部 RGB-D 估计指垫截面（`grasp.width_source=rgbd`，显式估宽为 `hint`），仍要求可见证据和净空。接手不挪用拾取处估宽；无提示时按预开外廓预检后续路线。闭合行程检查桌面和跨臂硬限制。`collision.kind=observed` 带部件与世界 `xyz_mm`。手动点动和独立夹爪仍用驱动自身安全检查。
-- 几何程序首次闭爪后，`grasp.payload={mode,samples}` 说明预检假设。`tracked` 只从固定和已绑定腕部 RGB-D 中分离两指间有双侧证据的连通表面，按 TCP 刚性变换检查负载与桌面、可见障碍、两臂的冲突（`collision.kind=payload`）。显式交接以交出臂松开时的位姿换系，最后释放按该处表面检查后续路径；`static` 表示归属证据不足，保留原静态障碍和原有局部指垫规则。只在当前候选及相同前缀内有效，不补全遮挡、不预测掉落或变形、不代表实际抓稳或放置成功，实动仍需夹持、同物与释放反馈。
+- 几何程序首次闭爪后，`grasp.payload={mode,samples}` 说明预检假设。`tracked` 只从固定和已绑定腕部 RGB-D 中分离两指间有双侧证据的连通表面，按 TCP 刚性变换检查负载与桌面、可见障碍、两臂的冲突（`collision.kind=payload`）。显式交接以交出臂松开时的位姿换系，最后释放按该处表面检查后续路径；`static` 表示归属证据不足，保留原静态障碍和原有局部指垫规则。候选间只读复用已验证前缀。成功结束且仍持物时，驱动仅保留实测夹持基准和已分离的 TCP 局部点云。新段按夹持漂移、双向表面重叠与连通性重验；新的可见负载点参与碰撞检查，未匹配点仍为静态障碍。证据不足时禁止跨段带载搬运或接手。复位、其他运动、持续失夹或最终释放清除延续证据。不补全遮挡、不预测掉落或变形、不代表实际抓稳或放置成功，实动仍需夹持、同物与释放反馈。
 - `execute_program` 仅在最后持物臂确认松开后，重新采集头、侧深度与双臂掩码。用新观测检查已批准的剩余轨迹与空爪开合，不重新求解、不换案、不增加运动。松爪步骤的 `release_check={ok,elapsed_ms}` 表示此次安全复查，不表示目标摆位正确。采集失败 `SENSOR_ERROR/release_refresh`，新障碍拦截时指向未执行的动作索引，均保留已执行步骤（`failure_phase=execution`），不得重发。交接中仍有持物臂时不复拍；下一次任务仍须取新帧。
 - 几何比较返回 `contacts=[]`，`runtime_checks` 按动作顺序列出待实测的 `grasp`、`transfer`、`contact`。`duration_s` 为已通过的运动段计划时长，不含夹爪和等待；`joint_travel_rad` 为六轴累计绝对行程，`min_joint_margin_deg` 为运动段采样最小关节余量（无运动为 null）。仅同批同起手臂相同动作前缀可复用关节预测和统计，不保存控制序列。预览、执行从头编译，不使用比较缓存。
 - `physics`：仅 `sim` 模式显式比较时可选，使用带物体的独立仿真副本、PD 和重力，`duration_s` 为已预演模拟时长。`contacts` 含预测的夹宽、指力、稳定性，交接含 `same_load`。同帧同初态可复用最多 64 个物理检查点。诊断不授权运动，也不能充当真机反馈。`preview_trajectory` 和 `execute_program` 均不接受 `preflight` 参数。
 
-- 交接是调用方的计划，不自动插入动作。第二次 `close` 必须由另一臂显式传 `receive_from:"left"` 或 `"right"` 指定尚在夹持的第一臂。接手位置不用移动前照片判断；几何预检只验证计划顺序与路径。执行时检查双指接触、夹宽和独立同物证据，接手成功步带 `same_load:true`；松爪前再次核对，证据缺失则停止，不下发释放。共同夹持期间只能确认或显式松开一臂，执行中持续保护持物臂。禁止把第二次独立拾取伪装成接手。
+- 交接是调用方的计划，不自动插入动作。每段至多一次独立拾取。同物接手用 `close` 加 `receive_from` 指定仍持物的另一臂，可作为本段首个闭爪，交出臂无需在本段重抓。交出时 `open` 可加 `release_to` 指定接收臂（跨段交出应使用），缺少任一夹持则拒绝，不退化为普通放下；同臂、自相矛盾的参数拒绝。`assert_grasp` 可声明本段的持物前提。`runtime_checks` 的 `transfer` / `release_to` 分别标记接手和条件松开。执行时检查双指接触、夹宽和独立同物证据，接手成功步带 `same_load:true`；松爪前再次核对，证据缺失则停止，不下发释放。共同夹持期间只能确认或显式松开一臂，执行中持续保护持物臂。禁止把第二次独立拾取伪装成接手。
 
 允许：
 

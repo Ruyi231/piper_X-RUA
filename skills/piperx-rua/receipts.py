@@ -142,6 +142,12 @@ def summarize(command, result):
             brief['scan_arm'] = step['arm']
             break
     if command == 'execute-program':
+        if result.get('grip_state'):
+            brief['grip_state'] = result['grip_state']
+        transfers = [dict(index=i, arm=s['arm'], same_load=s['same_load'])
+                     for i, s in enumerate(steps or []) if 'same_load' in s]
+        if transfers:
+            brief['transfers'] = transfers
         if result.get('arm_finish'):
             brief['arm_finish'] = result['arm_finish']
         contacts = [dict(index=i, arm=step['arm'], **step['contact'])

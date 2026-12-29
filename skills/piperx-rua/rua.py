@@ -62,6 +62,11 @@ def plan(actions, *, arm=None, finish=None, hold_reason=None):
     return dict(actions=deepcopy(actions), **_fields(arm=arm, finish=finish, hold_reason=hold_reason))
 
 
+def segment(actions, *, arm=None):
+    """One nonfinal, independently checked program. No implicit future moves."""
+    return plan(actions, arm=arm, finish='hold', hold_reason='continuation')
+
+
 def _batch(command, frame_id, programs, repair_retreat, receipt_id):
     if not isinstance(repair_retreat, bool):
         raise TypeError('repair_retreat must be boolean')

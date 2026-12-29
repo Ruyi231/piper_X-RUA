@@ -15,6 +15,7 @@ from shared.schemas import (ActionResult, AnalyzeRegionRequest, Arc, CompareProg
 from . import frame_guard, perception, trajectory_planner
 from .ik_solver import arm_slice, pose
 from .kinematics import Kinematics, ObservedWorld
+from .payload import Payload
 from .task_finish import END_STAGES, expand, exit_paths, measured_finish
 from .contact_motion import stroke
 from .safety import reject
@@ -40,6 +41,8 @@ class Stage:
     receive_from: str | None = None
     protect: bool = False
     contact: ContactLimits | None = None
+    release_to: str | None = None
+    payload: Payload | None = None
 
 
 def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, program=None, views=None, protect=False,
@@ -74,12 +77,22 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
         fingers = slice(joints.stop, joints.stop+2)
         carrying = arm in holds
         donor = getattr(action, 'receive_from', None)
+        receiver = getattr(action, 'release_to', None)
+        if receiver and (not carrying or receiver not in holds):
+            return None, i, reject('交出前须确认双方仍夹持', 'GRASP_FAILED')
+        if geometry and robot.loaded and name == 'close' and not donor and not holds:
+            return None, i, reject('释放后拾取新负载须重新观察', 'GRASP_FAILED')
+        if strict and name == 'close' and holds and not donor and not carrying:
+            return None, i, reject('已有负载，接手须明确 receive_from', 'GRASP_FAILED')
         if donor and (donor not in holds or carrying):
             return None, i, reject('接手要求交出臂仍夹持且接收臂为空', 'GRASP_FAILED')
         if name in END_STAGES and holds:
             return None, i, reject('有负载时不能执行任务回位', 'BUSY')
         if len(holds) == 2 and name not in ('open', 'assert_grasp'):
             return None, i, reject('共同夹持期间禁止拖动另一臂', 'BUSY')
+        if geometry and robot.loaded and robot.world.payload is None and (
+                donor or (carrying and name not in ('open', 'assert_grasp'))):
+            return None, i, reject('新帧无法核实在手负载表面，禁止搬运或接手', 'NO_GRASP')
         if evidence and isinstance(action, Linear):
             tcp, rot = pose(d, arm)
             evidence.start_pose = (tcp*1000, rot, pose(d, other)[0]*1000)
@@ -187,9 +200,11 @@ def _prepare(robot, initial, arm, actions, cancel, width=None, *, tidy=False, pr
                 d.qpos[fingers] = command.controls[-1, 6:]
             mj.mj_fwdPosition(m, d)
         prepared.append(Stage(arm, name, start, command, policy, expected, minimum,
-                              donor, protect, contact))
+                              donor, protect, contact, receiver))
         if evidence is not None:
             evidence.save(i, d, holds, program, duration, prepared[-1], robot.world)
+    if geometry and prepared:
+        prepared[-1].payload = robot.world.payload
     return prepared, None, None
 
 
@@ -242,10 +257,15 @@ def _recheck_exit(robot, prepared, actions, released, capture, cancel, result):
         return _failure(result, error, index, phase='execution', stage=stage, arm=arm)
 
 
-def _execute(robot, live, prepared, cancel, result, *, on_step=None, on_release=None):
-    # A live guard is armed only by observed contact, never a predicted grasp.
-    guarded = {arm: Hold(arm, reading.opening_mm) for arm in ('left', 'right')
-               if (reading := robot.read_jaw(arm)).supports()}
+def _execute(robot, live, prepared, cancel, result, *, on_step=None, on_release=None, guarded=None):
+    # Do not silently reinterpret a missing donor as an empty start after planning.
+    observed = {arm: Hold(arm, reading.opening_mm) for arm in ('left', 'right')
+                if (reading := robot.read_jaw(arm)).supports()}
+    if guarded is None:
+        guarded = observed
+    elif guarded.keys() != observed.keys():
+        return _failure(result, reject('预检后夹持状态变化', 'GRASP_LOST'), 0, phase='execution',
+                        stage=prepared[0].name, arm=prepared[0].arm)
     previous = None
     offset = len(result.steps)
     for i, item in enumerate(prepared):
@@ -259,7 +279,16 @@ def _execute(robot, live, prepared, cancel, result, *, on_step=None, on_release=
         if any(not h.valid(robot.read_jaw(h.arm)) for h in guarded.values()):
             return _failure(result, reject('搬运前夹持接触丢失或开度越界', 'GRASP_LOST'), offset+i,
                             phase='execution', stage=stage, arm=arm)
+        if ((item.receive_from and (item.receive_from not in guarded or arm in guarded)) or
+                (item.release_to and (item.release_to not in guarded or arm not in guarded))):
+            return _failure(result, reject('交接前提未满足', 'GRASP_FAILED'), offset+i,
+                            phase='execution', stage=stage, arm=arm)
         final_release = stage == 'open' and arm in guarded and len(guarded) == 1
+        if final_release:
+            other = robot.read_jaw('left' if arm == 'right' else 'right')
+            if not other.valid or other.touching or other.bilateral is not False:
+                return _failure(result, reject('另一臂接触未确认，禁止松爪', 'GRASP_FAILED'), offset+i,
+                                phase='execution', stage=stage, arm=arm)
         if stage == 'open' and arm in guarded and len(guarded) == 2:
             partner = next(side for side in guarded if side != arm)
             if robot.confirm_transfer(arm, partner) is not True:
@@ -433,10 +462,15 @@ def _compare(robot, req, cancel, views, refresh, result):
         row = verdict.model_dump(exclude_none=True, exclude={'steps', 'planning_ms'})
         if not physics:
             row.update(evidence.metrics)
-            row['runtime_checks'] = [('transfer' if a.receive_from else 'grasp')
-                                     if getattr(a, 'action', None) == 'close' else 'contact'
-                                     for a in plan.actions if getattr(a, 'action', None) == 'close'
-                                     or hasattr(a, 'surface_xyz_mm')]
+            checks = []
+            for action in plan.actions:
+                if getattr(action, 'action', None) == 'close':
+                    checks.append('transfer' if action.receive_from else 'grasp')
+                elif getattr(action, 'release_to', None):
+                    checks.append('release_to')
+                elif hasattr(action, 'surface_xyz_mm'):
+                    checks.append('contact')
+            row['runtime_checks'] = checks
         if req.repair_retreat and not verdict.ok:
             repair = search(plan, verdict, evidence, cancel, rehearse)
             if repair is not None:
@@ -526,7 +560,8 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
             _recheck_exit(robot, prepared, expand(req).actions, index, release_views or robot.planning_views,
                           cancel, result)
 
-        _execute(robot, live, prepared, cancel, result, on_release=after_release)
+        guarded = context.holds.copy()
+        _execute(robot, live, prepared, cancel, result, on_release=after_release, guarded=guarded)
         if not result.ok:
             return result
         if cancel.is_set():
@@ -540,6 +575,10 @@ def run(robot, req, cancel, views, *, preview, refresh, scan=None, release_views
                 error = reject(f'{arm} 末端实测位姿未回到 Home', 'TRACKING_ERROR',
                                pos_err_mm=feedback['home_pos_err_mm'], rot_err_deg=feedback['home_rot_err_deg'])
                 return _failure(result, error, phase='execution', stage='verify_finish', arm=arm)
+        result.grip_state = robot.finish_segment(live, guarded, prepared[-1].payload)
+        if result.grip_state is None:
+            return _failure(result, reject('阶段结束时夹持证据已变化', 'GRASP_LOST'),
+                            phase='execution', stage='verify_grip')
         return result
     except perception.VisionError as exc:
         result.obstruction = getattr(exc, 'detail', None)

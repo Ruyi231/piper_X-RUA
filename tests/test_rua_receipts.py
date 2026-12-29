@@ -34,6 +34,8 @@ def test_progressive_entry_budget():
                 'compare-programs', '最多三轮', '不解锁', 'finish=home', 'home_verified'):
         assert key in skill
     assert 'execute-program' in skill and 'batch.submit' in skill and 'PROGRESS.md' not in skill
+    assert all(word in skill for word in ('自主分段', 'rua.segment', 'grip_state'))
+    assert '整案预检通过才' not in root and '每段预检' in root
 
 
 @pytest.fixture
@@ -219,7 +221,7 @@ def test_reject_invalid_coordinates_without_http(client, monkeypatch, bad):
 
 @pytest.mark.parametrize('raw', ['[]', '[', '[{"type":"return_home","type":"assert_grasp"}]',
                                  '[{"type":"move_linear","target_xyz_mm":[1,2,3],"max_speed_mps":"0.8"}]',
-                                 '[{"type":"gripper","action":"close","expected_width_mm":"40","receive_from":"right"}]',
+                                 '[{"type":"gripper","action":"close","expected_width_mm":"40","receive_from":"left"}]',
                                  '[{"type":"gripper","action":"close","min_opening_mm":0}]'])
 def test_entire_program_validated_before_sending(client, monkeypatch, raw):
     cli, _ = client

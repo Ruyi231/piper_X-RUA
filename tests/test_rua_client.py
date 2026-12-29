@@ -181,3 +181,17 @@ def test_replan_hints_use_explicit_roles_segment_and_parts(sdk, donor, receiver,
     assert 'replan' not in d
     assert rua.recover_comparison(result['diagnostics_id'], 'f', batch)['result']['evaluations'] == result['evaluations']
     send.assert_called_once()
+
+
+def test_segment_diagnostics_follow_explicit_transfer_not_second_close(sdk):
+    rua, send = sdk
+    plan = transfer('right')
+    plan['actions'] = plan['actions'][2:]
+    row = dict(index=0, ok=False, code='SELF_COLLISION', failure_phase='preflight',
+               failed_index=1, failed_arm='left', collision=dict(kind='tcp'))
+    send.return_value = dict(ok=True, code='OK', preflight='geometry', steps=[], evaluations=[row])
+    verdict, = rua.compare('f', [plan])['evaluations']
+    assert verdict['replan']['donor'] == 'right'
+    assert verdict['replan']['phase'] == 'receiver_entry'
+    assert json.loads(send.call_args.args[2])['programs'] == [plan]
+    send.assert_called_once()

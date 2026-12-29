@@ -176,3 +176,21 @@ def test_fresh_depth_can_stop_exit_but_cannot_replace_it(fault, expected):
         assert robot.data.site('left_tcp').xpos[2] == pytest.approx(.060, abs=.002)
     finally:
         robot.close()
+
+
+def test_segment_matches_occluded_load_without_absorbing_static_geometry():
+    data = frames()
+    strip = surface()
+    load = ObservedWorld(strip).pickup(data, 'left', 32.).payload
+    wall = [0., -23., 58.]
+    partial = strip[strip[:, 1] >= 0]
+    world = ObservedWorld(np.vstack((partial, wall)))
+    assert world.pickup(data, 'left', 32.) is world  # opposite jaw face hidden
+    refreshed = world.resume(data, load)
+    np.testing.assert_allclose(refreshed.points*1000, [wall])
+    # The anchor is immutable and storage bounded across repeated observations.
+    again = world.resume(data, refreshed.payload)
+    assert refreshed.payload.tree.n == again.payload.tree.n == len(strip)+len(partial)
+    for cloud in (strip[:9], strip+[0, 0, 8], np.vstack([strip+[0, 0, z] for z in (-3., 3.)])):
+        uncertain = ObservedWorld(cloud)
+        assert uncertain.resume(data, load) is uncertain

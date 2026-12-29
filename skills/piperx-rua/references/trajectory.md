@@ -1,6 +1,6 @@
-# 从 6DOF 位姿编排完整程序
+# 用 6DOF 位姿编排当前段
 
-普通抓放和复杂任务都由 Agent 写整案。抓取复用 [目标分析](perception.md) 返回的 `frame_id`、截面和 [夹姿](grasp.md)；空爪接触看 [contact.md](contact.md)。不追加近拍，不逐步试路。只有当前帧有效，运动后不能复用该帧。
+Agent 自选动作和段末，短任务可单段完成。后续依赖实测反馈时仅编排到下一个可稳定保持、能重新观察的状态，不假定接手成功或虚构后续路径。不要拆成试探性点动。初次抓取复用 [目标分析](perception.md) 返回的 `frame_id`、截面和 [夹姿](grasp.md)；空爪接触看 [contact.md](contact.md)。不追加近拍，不逐步试路。只有当前帧有效，运动后不能复用该帧。
 
 ## 坐标与动作
 
@@ -15,7 +15,7 @@
 
 ## 字段示例（仅构造，不是动作顺序）
 
-Python：`rua.move_pose(xyz, rpy, arm=arm)`，夹爪动作如 `dict(type='gripper', arm=arm, action='set', opening_mm=opening)`。用 `rua.plan(actions, arm=arm, finish=finish)` 封装 Agent 编写的完整 `actions`，导入与提交见 [整案预检](compare.md)。
+Python：`rua.move_pose(xyz, rpy, arm=arm)`，夹爪动作如 `dict(type='gripper', arm=arm, action='set', opening_mm=opening)`。用 `rua.plan(actions, arm=arm, finish=finish)` 封装末段；非末段用 `rua.segment(actions, arm=arm)`，不追加回位。导入与提交见 [分段预检](compare.md)。
 
 PowerShell 等价动作字段，`$actions` 由 Agent 自行编排：
 
@@ -25,6 +25,6 @@ $jaw = @{type='gripper'; arm=$arm; action='set'; opening_mm=$opening}
 $plan = @{arm=$arm; actions=$actions; finish=$finish}
 ```
 
-**收尾也要规划**：完整任务默认 `finish='home'`，仅参与臂回标称 TCP，不重置夹爪。仅明确指定其他终态或有连续操作才按 [收尾规则](compare.md) 改变。持物等待和纯移动不附加回位。`standby` 是待机，`retreat` 是上退，均非 Home。未确认释放、失败或急停不补发回位，禁止用复位代替回位。
+**收尾也要规划**：末段显式指定 `finish='home'`，仅本段参与臂回标称 TCP，不重置夹爪。若前段参与臂也应回位，放稳后在末段显式加入该臂的 `return_home`。仅明确指定其他终态或有连续操作才按 [收尾规则](compare.md) 改变。持物等待和纯移动不附加回位。`standby` 是待机，`retreat` 是上退，均非 Home。未确认释放、失败或急停不补发回位，禁止用复位代替回位。
 
-用 `compare-programs` 同帧预检完整程序，单案也传数组。`check-program` 等价 `preview`，仅预览，不授予提交权限。获准后只执行通过的整案一次，提交时不改臂、姿态、动作或 `finish`。失败按 [停止规则](recovery.md) 处理；成功后用新图核对物品和终态，接触或开度不能证明身份。
+用 `compare-programs` 同帧预检本段全部动作，单案也传数组。`check-program` 等价 `preview`，仅预览，不授予提交权限。获准后只执行通过的本段一次，提交时不改臂、姿态、动作或 `finish`。失败按 [停止规则](recovery.md) 处理；成功后用新图核对物品和终态，接触或开度不能证明身份。
