@@ -116,12 +116,16 @@ class MuJoCoBimanualBackend(RobotBackend):
         if changed:
             items = WORK_ITEMS.get(scene) or STATIONS.get(scene) or GSO_LAYOUTS.get(scene, ('cube',))
             solvers = {arm: ArmIK(m, arm, d.qpos) for arm in ARMS}
-            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS, worksite=scene in WORK_ITEMS)
+            handles = (np.flatnonzero(m.body_user[:, 0] == 1)
+                       if scene in WORK_ITEMS and m.nuser_body else ())
+            allowed = allowed_contacts(m, items, pad_only=scene in STATIONS,
+                                       worksite=scene in WORK_ITEMS, handles=handles)
             pads = {a: {m.geom(a+suffix).id for suffix in ('_pad1', '_pad2')} for a in ARMS}
             targets = {m.body(key).id for key in items}
             # Pad-only fixtures cannot be confirmed as payloads, even if both
             # fingers press against them. Only the driver knows body identities.
-            payloads = set() if scene in STATIONS else targets
+            payloads = set() if scene in STATIONS else targets.copy()
+            targets.update(map(int, handles))
             from .legacy_contact import legacy_capabilities
             legacy = legacy_capabilities(m, targets - payloads)
         station = StationMonitor(scene, m) if scene in STATIONS else None

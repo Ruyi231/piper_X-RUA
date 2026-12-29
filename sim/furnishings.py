@@ -81,11 +81,84 @@ def _canister(root, items, scan):
         _solid(world, f'cap{i}', (-244, y, 100), (27, 4), 'gold')
 
 
+def _drawer(root, items, scan):
+    world = root.find('worldbody')
+    _solid(world, 'cabinet_back', (-258, 0, 43), (5, 101, 43), 'maple')
+    _solid(world, 'cabinet_roof', (-181, 0, 81), (72, 101, 5), 'maple')
+    _inlay(world, 'cabinet_edge', (-108.8, 0, 81), (.21, 101, 2), 'gold')
+    for side in (-1, 1):
+        _solid(world, f'cabinet_side{side}', (-181, 95*side, 38), (72, 6, 38), 'maple')
+        _solid(world, f'rail{side}', (-181, 87*side, 24), (71, 2, 7), 'alloy')
+    # Side crockery rack, with two stacks of saucers to work around.
+    _solid(world, 'dish_rack', (-181, -154, 7), (72, 53, 7), 'maple')
+    for i, x in enumerate((-216, -147)):
+        for j in range(4-i):
+            _solid(world, f'china{i}_{j}', (x, -154, 19+j*10), (32, 5), 'mark')
+            _inlay(world, f'glaze{i}_{j}', (x, -154, 21+j*10), (32.05, .8), 'jade')
+    # The 2 mm running clearance under the base keeps the drawer off the
+    # table. An unactuated prismatic joint represents the telescoping rails.
+    tray = add(world, 'body', name='drawer', pos='-.18 0 0')
+    add(tray, 'joint', name='runner', type='slide', axis='1 0 0', range='0 .146',
+        damping='3.5', frictionloss='.38', solreflimit='.004 1')
+    _solid(tray, 'drawer_floor', (0, 0, 6), (70, 83, 4), 'kraft', grams=105)
+    _solid(tray, 'drawer_back', (-66, 0, 30), (4, 83, 20), 'maple', grams=26)
+    _solid(tray, 'drawer_front', (66, 0, 41), (4, 83, 31), 'ink', grams=40)
+    for side in (-1, 1):
+        _solid(tray, f'drawer_side{side}', (0, 79*side, 27), (62, 4, 17), 'maple', grams=20)
+        _solid(tray, f'pull_bracket{side}', (82, 29*side, 66), (12, 4, 6), 'alloy', grams=6)
+        _solid(tray, f'pull_post{side}', (93, 29*side, 86), (4, 4, 15), 'alloy', grams=6)
+    # Worksite MJCF body.user[0]=1 marks a pad-only contact surface.
+    # The joint, brackets and parent are not contact targets or payloads.
+    pull = add(tray, 'body', name='drawer_pull', pos='.093 0 .109', user='1')
+    _solid(pull, 'drawer_grip', (0, 0, 0), (7, 37, 10), 'clay', grams=26)
+    _inlay(pull, 'grip_inlay', (0, 0, 10.1), (2, 21, .1), 'gold')
+    box = _loose(world, items, 'biscuit_box', 24)
+    _solid(box, 'biscuit_carton', (0, 0, 0), (31, 24, 22), 'indigo', grams=93)
+    _inlay(box, 'biscuit_label', (0, 0, 22.1), (22, 18, .1), 'mark')
+    for side in (-1, 1):
+        _inlay(box, f'biscuit{side}', (9*side, 5*side, 22.3), (9, .1), 'gold')
+
+
+def _shelf(root, items, scan):
+    world = root.find('worldbody')
+    # The low bay has a slotted roof. There is clearance for the tool, not
+    # for the whole spice tub: the wide part has to enter horizontally.
+    _solid(world, 'hutch_back', (-248, 0, 61), (6, 210, 61), 'interior_frame')
+    for i, y in enumerate((-204, 0, 204)):
+        _solid(world, f'upright{i}', (-155, y, 51), (87, 6, 51), 'maple')
+    _solid(world, 'upper_shelf', (-155, 102, 60), (87, 96, 6), 'maple')
+    _solid(world, 'bottle_mat', (-155, 102, 68), (48, 2), 'mark')
+    _inlay(world, 'bottle_ring', (-155, 102, 70.1), (42, .1), 'jade')
+    _inlay(world, 'bottle_seat', (-155, 102, 70.3), (38, .1), 'mark')
+    _solid(world, 'lower_shelf', (-155, -105, 13), (87, 93, 5), 'maple')
+    _inlay(world, 'bay_inlay', (-155, -105, 18.1), (30, 47, .1), 'kraft')
+    for side in (-1, 1):
+        y = -105+62*side
+        _solid(world, f'overhang{side}', (-155, y, 90), (87, 31, 6), 'interior_frame')
+        _inlay(world, f'lip{side}', (-67.9, y, 90), (.1, 31, 2), 'gold')
+    bottle = _loose(world, items, 'olive_bottle', 39)
+    _solid(bottle, 'olive_glass', (0, 0, 0), (25, 37), 'jade', grams=128)
+    _solid(bottle, 'bottle_neck', (0, 0, 48), (12, 11), 'jade', grams=19)
+    _solid(bottle, 'bottle_cork', (0, 0, 64), (13, 5), 'gold', grams=6)
+    _inlay(bottle, 'bottle_label', (0, 0, -2), (25.1, 17), 'mark')
+    _inlay(bottle, 'bottle_trim', (0, 0, 11), (25.2, 2), 'gold')
+    tub = _loose(world, items, 'spice_tub', 24)
+    _solid(tub, 'spices', (0, 0, 0), (19, 40, 22), 'clay', grams=94)
+    _solid(tub, 'spice_grip', (0, 0, 38), (19, 17, 16), 'gold', grams=21)
+    _inlay(tub, 'spice_lid', (0, 0, 16), (19.1, 40.1, 4), 'maple')
+    _inlay(tub, 'spice_stripe', (0, 0, 54.1), (4, 15, .1), 'clay')
+
+
 def add_worksite(root, scene, scan):
     root.find('visual/quality').set('numslices', '24')
+    world = root.find('worldbody')
+    for g in world.findall('geom'):
+        if g.get('name', '').startswith('corner'):
+            world.remove(g)  # no handover stencil under furniture
     asset = root.find('asset')
     for name, rgb in {'jade': '.035 .52 .42', 'clay': '.88 .225 .075', 'gold': '.94 .65 .19',
                       'indigo': '.075 .27 .72', 'ink': '.12 .18 .23'}.items():
         add(asset, 'material', name=name, rgba=rgb+' 1', specular='.2', shininess='.34')
-    builders = {'kitchen_breakfast': _breakfast, 'kitchen_canister': _canister}
+    builders = {'kitchen_breakfast': _breakfast, 'kitchen_canister': _canister,
+                'pantry_drawer': _drawer, 'pantry_shelf': _shelf}
     builders[scene](root, WORK_ITEMS[scene], scan)

@@ -41,4 +41,12 @@ SCENES = {
         'title': '厨房 · 茶罐合盖', 'kind': 'stack', 'environment': 'kitchen',
         'goal': '将茶罐放到圆形隔热垫，把带钮的盖子对中盖稳。',
     },
+    'pantry_drawer': {
+        'title': '餐边柜 · 抽屉归置', 'kind': 'stow', 'environment': 'pantry',
+        'goal': '拉开带橙色把手的抽屉，将饼干盒平放进抽屉，再关严。',
+    },
+    'pantry_shelf': {
+        'title': '餐边柜 · 分层补货', 'kind': 'shelve', 'environment': 'pantry',
+        'goal': '绿瓶直立放在高层圆垫上，带钮的香料盒从前方送入低层狭口格。',
+    },
 }

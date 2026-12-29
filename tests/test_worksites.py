@@ -7,8 +7,9 @@ from shared.objects import WORK_ITEMS
 from shared.schemas import CAMERAS
 from sim.objectives import GOALS
 from tests.rua_trials import OfflineRobot
+from tests.test_analyze_region import analyze
 from tests.test_segmented_program import photo, segment
-from tests.worksite_trials import ROUTES, pose, transfer
+from tests.worksite_trials import INSPECTIONS, ROUTES, pose, transfer
 
 
 @pytest.fixture(scope='module')
@@ -56,18 +57,81 @@ def test_furnished_assembly_and_reset(bench, scene):
     for index, actions in enumerate(ROUTES[scene], 1):
         # The same geometry preflight, force gate, actual PD tracking and
         # post-release depth recheck as the live program endpoint.
-        result = segment(bench, photo(bench), actions, finish='home')
+        frame = photo(bench)
+        if inspection := INSPECTIONS.get((scene, index-1)):
+            arm, uv = inspection
+            near = analyze(bench, frame['frame_id'], uv, scan='always', arm=arm)
+            assert near.ok and near.inspection['baseline_mm'] >= 30, near
+            frame['frame_id'] = near.inspection['frame_id']
+        result = segment(bench, frame, actions, finish='home')
         assert result.ok, result
         assert all(row['status'] == 'home_verified' for row in result.arm_finish.values())
-        assert result.steps[3]['contact']['bilateral'] and result.steps[7]['release_check']['ok']
+        if any(a['type'] == 'move_guarded' for a in actions):
+            stroke, = [s['contact'] for s in result.steps if s['stage'] == 'move_guarded']
+            assert stroke['released'] and 0 < stroke['peak_normal_n'] <= stroke['force_limit_n']
+        else:
+            close, = [s for s in result.steps if s['stage'] == 'close']
+            release, = [s for s in result.steps if s['stage'] == 'open']
+            assert close['contact']['bilateral'] and release['release_check']['ok']
+            if inspection:
+                assert result.grasp['payload']['mode'] == 'tracked'
         settle(bench)
         state = bench.state()
         assert sum(state.task_checks.values()) == index, state.task_checks
         assert state.task_progress == index/len(ROUTES[scene])
         assert state.task_success == (index == len(ROUTES[scene]))
 
+    if scene == 'pantry_drawer':
+        # The loaded box must have followed the drawer, not stayed on the
+        # table after a momentary contact. An external pull revokes closure.
+        assert bench.data.joint('runner').qpos[0] < .005
+        assert bench.data.body('biscuit_box').xpos[0] < -.145
+        bench._live.body('drawer').xfrc_applied[0] = 1.5
+        for _ in range(50):
+            bench._tick()
+        assert not bench.state().task_success and not bench.state().task_checks['关严']
+
     assert bench.reset(scene).ok
     assert not bench.state().task_progress and not any(bench.state().task_checks.values())
+
+
+def test_shelf_blocks_vertical_entry_for_the_load_not_just_the_gripper(bench):
+    bench.reset('pantry_shelf')
+    settle(bench)
+    arm, uv = INSPECTIONS['pantry_shelf', 1]
+    near = analyze(bench, photo(bench)['frame_id'], uv, scan='always', arm=arm)
+    assert near.ok
+    actions = ROUTES['pantry_shelf'][1]
+    blocked = [*actions]
+    for i in (4, 5):
+        x, y, _ = actions[i]['target_xyz_mm']
+        blocked[i] = pose(arm, x, y, 190, -90)
+    blocked.insert(6, actions[5])
+    before = bench.data
+    report = segment(bench, near.inspection, blocked, compare=True, finish='home')
+    row, = report.evaluations
+    assert row['code'] == 'OBSTACLE_COLLISION' and row['collision']['kind'] == 'payload', row
+    np.testing.assert_array_equal(bench.data.ctrl, before.ctrl)
+
+
+def test_drawer_only_handle_is_a_guarded_target_and_empty_cycle_never_passes(bench):
+    bench.reset('pantry_drawer')
+    m = bench.model
+    assert bench._targets - bench._payloads == {m.body('drawer_pull').id}
+    pull = m.geom('drawer_grip').id
+    for arm in ('left', 'right'):
+        pad = m.geom(arm+'_pad1').id
+        assert bench._allowed[pad, pull] and not bench.program_contacts(arm, False)[pad, pull]
+        assert not bench._allowed[m.geom(arm+'_shank1').id, pull]
+        for part in ('drawer_front', 'drawer_side1', 'drawer_floor', 'cabinet_roof', 'pull_bracket1'):
+            assert not bench._allowed[pad, m.geom(part).id]
+    for route in ROUTES['pantry_drawer'][::2]:
+        settle(bench)
+        moved = segment(bench, photo(bench), route, finish='home')
+        assert moved.ok, moved
+        settle(bench)
+        assert bench.state().task_checks == {'曾拉开': True, '饼干入屉': False, '关严': False}
+    assert bench.data.joint('runner').qpos[0] < .005
 
 
 def test_rack_is_an_obstacle_and_a_dislodged_lid_loses_credit(bench):

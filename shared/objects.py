@@ -30,4 +30,11 @@ WORK_ITEMS = {
         'tea_tin': ('青瓷茶罐', -.045, .170),
         'tea_lid': ('木盖', -.050, -.175),
     },
+    'pantry_drawer': {
+        'biscuit_box': ('蓝色饼干盒', -.025, .163),
+    },
+    'pantry_shelf': {
+        'olive_bottle': ('绿玻璃瓶', -.005, .105),
+        'spice_tub': ('带钮香料盒', .018, -.105),
+    },
 }

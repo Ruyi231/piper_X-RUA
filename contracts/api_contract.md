@@ -18,6 +18,8 @@ GET `/api/scenes` → `{场景ID:{title,kind,goal}}`，基础场景 `kind` 为 `
 
 - `kitchen_breakfast`（arrange）：马克杯在杯垫、礼盒在白盘。
 - `kitchen_canister`（stack）：茶罐在隔热垫，木盖在罐体上对中。
+- `pantry_drawer`（stow）：被动导轨拉开、食品盒在抽屉底停稳、带物合拢。曾打开为历史事件，其余按当前状态验收；空屉往返不通过。仅把手允许指垫接触，机构不是自由负载。
+- `pantry_shelf`（shelve）：瓶直立于上层垫、盒平放下层。低格有实体悬檐和夹具狭缝，不能让宽盒垂直穿过。
 
 - `push_target`：圆盘从圈外沿桌面进入、整盘在圈内且落桌停稳 ≥180 ms；`rail_slider`：滑块距末端 ≤4 mm 且停稳 ≥180 ms。移动或离开目标后撤销完成状态。
 - `button_sequence`：按下 ≥8 mm，回弹至 ≤1.5 mm。蓝按→蓝松→橙按→橙松各占 25%；错序或重叠后须先释放两键，完成锁存至复位。进度按物理步更新，与浏览器轮询频率无关。
