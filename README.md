@@ -76,7 +76,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 **夹紧宽度由接触决定。** 程序中用 `{"type":"gripper","action":"close"}`；空中接手加 `"receive_from":"left"`（按实际方向）。交出臂可从上段持物，不需要重复抓取。另段交出时用 `open` 加 `release_to` 指定接收臂，松开前核实同物双指夹持，不能凭夹爪开度推断。`set.opening_mm` 仅预张开；`expected_width_mm` 可省略，只用于净空参考。若明确要求夹爪不能再小才指定 `min_opening_mm`。`/api/gripper` 的独立 `close` 同样检测空夹，若仅需无负载合拢，用 `set` 到 0。旧 `sequence` 仍需显式 `assert_grasp`。
 
-**默认预检不是物理预演**。`check`、轨迹与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取、交接或触碰。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 `compare-programs --preflight physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
+**默认预检不是物理预演**。`check`、轨迹与程序根据关节反馈、机械臂模型和可见 RGB-D 表面做几何检查；不从场景读取物体位姿，不预言能否夹稳。`compare-programs` 的 `contacts=[]` 是正常的，`runtime_checks` 标出待实测的抓取、交接或触碰。执行中用双指接触、夹宽及同物联锁推进，松爪前复核。仅仿真研发可显式用 HTTP `POST /api/compare_programs` 的 `preflight=physics` 对照含物体的 PD 预演；不能用它替代实测。详见 [API 契约](contracts/api_contract.md)。
 
 `rua.Batch(frame_id, programs)` 保存原始方案的副本。`batch.compare()` 不运动，顶层 `ok` 仅表示比较完成。确认本轮授权、帧、回执和候选索引后，才调用 `batch.submit(index, authorized=True)`；即使超时也不能重提。只看单条轨迹用 `check-program`（`preview` 别名）。[隔离 HTTP 测试](tests/test_agent_batch_live.py) 演示按照片测量盒沿、对比两种姿态、选中第二个倾斜方案并整案提交。
 
@@ -133,7 +133,7 @@ $cli = '.\skills\piperx-rua\cli.py'
 
 [查看新增场景的仿真主相机截图](docs/cameras/task_stations.jpg) · [推按操作说明](skills/piperx-rua/references/contact.md)
 
-- **操作**：抓放和接触都由 Agent 编排。空爪接触先测表面，用 `move_pose` 指定入射姿态，`move_guarded` 指定行程终点、撤离距离和力限；按段同帧预检，每段执行一次。不用抓取分割或 `close`。`push` / `press` 仅保留旧接口。场景布置只用于建模与验收，不是给技能的目标坐标表。旧名称入口保留兼容；不适合未知物体。
+- **操作**：抓放和接触都由 Agent 编排。空爪接触先测表面，用 `move_pose` 指定入射姿态，`move_guarded` 指定行程终点、撤离距离和力限；按段同帧预检，每段执行一次。不用抓取分割或 `close`。旧推按原语仅在原始 HTTP 兼容，技能客户端会在本地拒绝。场景布置只用于建模与验收，不是给技能的目标坐标表。旧名称入口保留兼容；不适合未知物体。
 - **收尾**：CLI/SDK 默认将完整抓放、交接、空爪接触（含 `move_guarded`）的回程纳入当段预检。只有用户明确指定留位或有连续操作时才用 `finish=hold`，完整任务还需 `hold_reason=user_requested|continuation`。`home` 返回参与臂的标称 TCP 位姿，不复位物体或重置开度。`--finish standby` 在工作区外侧选待机位；`retreat` 只竖直上退 90 mm；`hold` 保留末位。纯移动、持物等待、显式收尾和原始 HTTP 动作列表不隐式追加回位。所有返回路径先预检，失败、急停或未确认释放时不强行回位。
 - **归位验收**：`released` 只表示脱离，`local_retract` 只表示局部退开。执行结束重新读取关节并计算各参与臂的 TCP，`arm_finish[臂名].status=home_verified` 且该段成功才能确认回位（≤3 mm、≤2°）。旧服务缺失应有的反馈会返回 `UNCONFIRMED`，不可重发动作。
 - **验收**：面板显示场景目标和进度。入盒只证明有物品释放入盒，不能证明选对了物品或发生过交接；推按按机构状态计分。Agent 以图像和动作回执复核，不能靠动作成功推断任务达成。`/api/state` 的物体真值与得分仅用于模拟器监控和测试，RUA `state` 不输出它们。

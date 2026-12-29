@@ -88,7 +88,7 @@ def test_contact_preflight_keeps_guards_and_no_missing_surface():
         robot.close()
 
 
-def test_press_by_image_through_cli(tmp_path):
+def test_guarded_contact_by_image_through_cli(tmp_path):
     from PIL import Image
     from tests.live import service
     from tests.test_skills import cli, centroid
@@ -106,7 +106,8 @@ def test_press_by_image_through_cli(tmp_path):
             xyz = np.asarray(point['xyz_mm'])
             actions += [dict(type='gripper', action='set', opening_mm=0, arm=arm),
                         dict(type='move_arc', arm=arm, target_xyz_mm=(xyz+[0,0,27]).tolist()),
-                        dict(type='press', arm=arm, surface_xyz_mm=xyz.tolist(), target_xyz_mm=(xyz-[0,0,1]).tolist())]
+                        dict(type='move_guarded', arm=arm, surface_xyz_mm=xyz.tolist(),
+                             target_xyz_mm=(xyz-[0,0,1]).tolist(), retract_mm=27, force_limit_n=10, contact_radius_mm=47)]
         result = cli(http, 'execute-program', '--frame-id', photo['frame_id'], '--actions', json.dumps(actions))
         assert result['ok'] and [s['stage'] for s in result['steps'][-2:]] == ['return_home']*2
         assert 'task_progress' not in cli(http, 'state')

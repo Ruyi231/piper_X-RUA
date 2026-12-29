@@ -108,8 +108,13 @@ def test_compare_api_two_masks_and_frame_lifetime(tmp_path):
         before = cli(http, 'state')
         candidates = [dict(arm=arm, actions=[grip(arm, 'set', opening_mm=70), line(arm, 100, 20),
                       grip(arm, 'close', expected_width_mm=40), line(arm, 100, 95)]) for arm in ('right', 'left')]
-        batch = cli(http, 'compare-programs', '--preflight', 'physics', '--frame-id', frame, '--programs', json.dumps(candidates))
-        assert batch['ok'] and batch['executed'] is False and not batch['steps']
+        comparison = cli(http, 'compare-programs', '--frame-id', frame, '--programs', json.dumps(candidates))
+        assert comparison['preflight'] == 'geometry' and comparison['executed'] is False and not comparison['steps']
+        assert comparison['evaluations'][1]['ok'] and comparison['evaluations'][1]['contacts'] == []
+        # Physics diagnostics remain available only at the simulator's HTTP boundary.
+        batch = http.post('/api/compare_programs', json=dict(frame_id=frame, programs=candidates,
+                                                           preflight='physics'), timeout=60).raise_for_status().json()
+        assert batch['ok'] and batch['preflight'] == 'physics' and not batch['steps']
         assert batch['evaluations'][1]['ok'] and batch['evaluations'][1]['contacts'][0]['stable']
         assert batch['evaluations'][1]['grasp']['excluded_arm_samples'] > 0
         after = cli(http, 'state')

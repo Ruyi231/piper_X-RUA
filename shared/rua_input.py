@@ -82,7 +82,7 @@ def _task_end(program, hold_reason=None):
     for a in program['actions']:
         arm = a.get('arm') or program.get('arm')
         last[arm] = a['type']
-        if a['type'] in ('move_guarded', 'push', 'press'):
+        if a['type'] == 'move_guarded':
             completed = True
         if a.get('action') == 'close':
             active.add(arm)
@@ -114,8 +114,18 @@ def prepare(command, args):
         elif command == 'compare-programs' and isinstance(args.get('programs'), list):
             plans = [p for p in args['programs'] if isinstance(p, dict)]
         reasons = [p.pop('hold_reason', None) for p in plans]
-        REQUESTS[command].model_validate(args)
+        checked = REQUESTS[command].model_validate(args)
         for index, (plan, reason) in enumerate(zip(plans, reasons)):
+            # HTTP compatibility strokes infer limits and withdrawal. An
+            # Agent must provide both in its own contact primitive.
+            batch = command == 'compare-programs'
+            parsed = checked.programs[index] if batch else checked
+            for step, action in enumerate(parsed.actions):
+                if isinstance(action, schemas.ContactStroke):
+                    prefix = ('programs', index) if batch else ()
+                    return _invalid([_issue(dict(loc=(*prefix, 'actions', step, action.type, 'type'),
+                                                 type='legacy_action', input=action.type,
+                                                 msg='Use move_guarded with explicit force_limit_n and retract_mm'))])
             _task_end(plan, reason)
         return None
     except FinishError as exc:
@@ -125,6 +135,10 @@ def prepare(command, args):
         issues = [_issue(e) for e in exc.errors(include_url=False)]
     except (ValueError, RecursionError) as exc:
         issues = [dict(path=field, type='invalid_json', message=str(exc))]
+    return _invalid(issues)
+
+
+def _invalid(issues):
     first = issues[0]
     axis = f" ({first['axis']})" if 'axis' in first else ''
     message = f"{first['path']}{axis}: {first['message']}"

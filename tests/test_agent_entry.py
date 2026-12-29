@@ -56,6 +56,27 @@ def test_old_route_search_is_rejected_before_transport(sdk):
     send.assert_not_called()
 
 
+@pytest.mark.parametrize('kind', ['press', 'push'])
+def test_legacy_contact_strokes_are_not_skill_primitives(sdk, kind):
+    rua, send = sdk
+    move = rua.move_pose([10, 20, 100], [20, 30, 40])
+    old = dict(type=kind, surface_xyz_mm=[10, 20, 80], target_xyz_mm=[10, 20, 76])
+    plan = rua.plan([move, old], arm='left')
+    for result in (rua.compare('f', [rua.plan([move], arm='left'), plan]), rua.check_program('f', plan),
+                   rua.call('execute-program', '--brief', '--frame-id', 'f', '--arm', 'left', '--actions', [move, old])):
+        assert not result['ok'] and result['sent'] is False and result['failed_index'] == 1
+        assert 'actions[1].type' in result['message'] and 'move_guarded' in result['message']
+    send.assert_not_called()
+
+
+def test_no_simulated_future_in_skill(sdk):
+    rua, send = sdk
+    plan = rua.plan([rua.move_pose([1, 2, 3], [0, 0, 0], arm='right')])
+    result = rua.call('compare-programs', '--frame-id', 'f', '--programs', [plan], '--preflight', 'physics')
+    assert not result['ok']
+    send.assert_not_called()
+
+
 def comparison(*rows):
     return dict(ok=True, code='OK', steps=[], preflight='geometry', evaluations=list(rows))
 

@@ -90,7 +90,7 @@ def request(argv=None):
                              help='required to hold after a completed task instead of returning home')
         program.add_argument('--actions', required=True, help='JSON array or - to read JSON from stdin')
     compare = commands.add_parser('compare-programs', help='offline geometry checks; check each evaluation')
-    compare.add_argument('--preflight', choices=['geometry', 'physics'], help='physics is a simulation-only diagnostic')
+    compare.add_argument('--preflight', choices=['geometry'], help='validate only sensed geometry')
     recover = commands.add_parser('recover-comparison', help='read a bound geometry receipt locally; no HTTP')
     for batch in (compare, recover):
         batch.add_argument('--receipt-id', required=batch is recover, help='fresh 32-hex id for --brief geometry')
