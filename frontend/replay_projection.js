@@ -30,6 +30,7 @@ function showProjection(exposure, event) {
   const enabled = new Set(groups.filter(g => g.visible));
   const has = kind => event.paths.some(p => p.kind === kind);
   const visible = { request: has('request'), preview: has('preview'), connectRequests: false,
+    poses: groups.some(g => g.pose),
     collision: point(eventHit(event)?.xyz_mm) || groups.some(g => point(g.row?.collision?.xyz_mm)) };
   const first = indexAt(take.samples, event.t_ms-1)+1, last = indexAt(take.samples, event.end_ms);
   const observed = arms.filter(([id]) => event.executed === true && last > first &&
@@ -61,6 +62,7 @@ function showProjection(exposure, event) {
   for (const [key, name] of [['request','◇ 航点'], ['preview','┄ 预检'], ['collision','× 拦截']]) {
     if (visible[key]) toggle(name, null, true, value => { visible[key] = value; });
   }
+  if (visible.poses) toggle('请求夹姿', null, true, value => { visible.poses = value; });
   for (const [id, color] of observed) {
     visible[id] = true;
     toggle(armName(id)+'实测', color, true, value => { visible[id] = value; });
@@ -80,6 +82,7 @@ function showProjection(exposure, event) {
     }
     for (const g of groups) if (enabled.has(g)) {
       for (const path of g.paths) curve(ctx, project, path, g.color, visible);
+      if (visible.poses && g.pose) drawJaw(ctx, project, g.pose, g.color);
       legend.push([g.color, g.name || '提交']);
     }
     failure(ctx, project, eventHit(event)?.xyz_mm, '', visible);
@@ -93,7 +96,8 @@ function showProjection(exposure, event) {
     const caption = `事件 #${event.number}  ·  ${picker.selectedOptions[0].text}`;
     ctx.fillText(caption, 10, 502);
     let x = 30 + ctx.measureText(caption).width;
-    for (const [color, text] of legend) {
+    if (legend.length > 5) ctx.fillText(legend.length + ' 个候选', x, 502);
+    else for (const [color, text] of legend) {
       ctx.fillStyle = color;
       ctx.fillText(text, x, 502);
       x += ctx.measureText(text).width + 14;
@@ -102,7 +106,7 @@ function showProjection(exposure, event) {
     ctx.fillStyle = '#486078';
     const hit = visible.collision && (point(eventHit(event)?.xyz_mm) ||
       groups.some(g => enabled.has(g) && point(g.row?.collision?.xyz_mm)));
-    ctx.fillText(join(enabled.size && visible.request && '◇ 航点', enabled.size && visible.preview && '虚线 预检',
+    ctx.fillText(join(enabled.size && visible.poses && '→ 夹姿', enabled.size && visible.request && '◇ 航点', enabled.size && visible.preview && '虚线 预检',
                       observed.some(([id]) => visible[id]) && '实线 实测', hit && '× 拦截'), 628, 502);
     ctx.textAlign = 'left';
   }
@@ -122,6 +126,7 @@ function showProjection(exposure, event) {
         return image.onerror();
       }
       status.textContent = `静态观测 #${exposure.number} · 线条不区分遮挡。预检只画已编译部分，实测缺口不连线。`;
+      if (groups.some(g => g.pose)) status.textContent += ' 请求夹姿：箭头指向 TCP，圆点为 +Y，虚线不表示实际开度。';
       save.disabled = false;
       paint();
     };

@@ -11,6 +11,7 @@
   <script src="./replay_signals.js" defer></script>
   <script src="./replay_projection.js" defer></script>
   <script src="./replay_timing.js" defer></script>
+  <script src="./replay_pose.js" defer></script>
   <script src="./replay.js" defer></script>
 </head>
 <body>
@@ -69,6 +70,7 @@
         <span id="cloudInfo"></span>
         <a id="ply" download title="下载当前彩色点云（世界坐标，mm）" hidden><svg><use href="#download"/></svg>PLY</a>
         <div class="tools">
+          <button id="jawView" aria-pressed="false" title="显示当前实测夹爪姿态和开度">实测夹姿</button>
           <button id="focus" aria-pressed="true" title="聚焦当前路径或选区；关闭查看全部点云">聚焦</button>
           <button id="zoomOut" aria-label="缩小" title="缩小"><svg><use href="#minus"/></svg></button>
           <button id="zoomIn" aria-label="放大" title="放大"><svg><use href="#plus"/></svg></button>
@@ -80,6 +82,7 @@
         <canvas id="cloud" aria-hidden="true"></canvas>
         <canvas id="plot" tabindex="0" role="img" aria-label="三维轨迹，拖动或方向键旋转，滚轮或加减键缩放，Home 重置"></canvas>
         <span class="hint">拖动旋转 · 滚轮缩放</span>
+        <span class="poseHint" hidden>箭头 −Z 接近 · ● +Y · 虚线仅方向</span>
         <span id="plotEmpty"></span>
       </div>
       <div id="layers" role="group" aria-label="显示图层">

@@ -86,6 +86,7 @@ def check_viewer(http, uid, out, *, folder=None):
             if not folder:
                 assert page.get_attribute('#ply', 'href').endswith('/points/4')
             screenshot('replay-plans')
+            check_pose_overlays(page, history)
             check_projection(page, history, out)
             page.click('#fullPlot')
             settled()
@@ -216,6 +217,56 @@ def check_viewer(http, uid, out, *, folder=None):
             print(len(requests), 'GETs only; ROI, layers, candidates, feedback curves, synchronized scrub, AVI and PLY PASS')
         finally:
             browser.close()
+
+
+def check_pose_overlays(page, history):
+    """Explicit RPY, including nonvertical and mirrored poses, no implied opening."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+
+    rng = np.random.default_rng(175)
+    angles = np.vstack(([[0., 0, 0], [30., 90, 55], [-120., -90, 0]], rng.uniform(-180,180,(64,3))))
+    pose = history['events'][5]['request']['programs'][0]['actions'][2]
+    xyz = pose['target_xyz_mm']
+    rows = [dict(xyz_mm=xyz, rpy_deg=r.tolist(), jaw_mm=i+10) for i,r in enumerate(angles)]
+    glyphs = page.evaluate('rows => rows.map(jawGlyph)', rows)
+    matrices = Rotation.from_euler('xyz', angles, degrees=True).as_matrix()
+    for row, glyph, m in zip(rows, glyphs, matrices):
+        half = m[:, 1]*row['jaw_mm']/2
+        np.testing.assert_allclose(glyph['tips'], [xyz-half, xyz+half], atol=1e-10)
+        np.testing.assert_allclose(glyph['tail'], xyz+m[:, 2]*32, atol=1e-10)
+    assert page.evaluate('jawGlyph({xyz_mm:[0,0,0]})') is None
+    assert page.evaluate("""() => recordedPoses({request:{waypoints:[
+        {xyz_mm:[2,1,0]}, {xyz_mm:[0,1,2],rpy_deg:[0,0,0]}]}}).length""") == 1
+    for action in ('evaluate_grasps', 'inspect_grasps'):
+        event = dict(action=action, request=dict(arm='right', candidates=[
+            dict(xyz_mm=xyz, rpy_deg=[0,0,angle], opening_mm=60) for angle in [0,90]]))
+        assert page.evaluate("""event => {
+            showCandidates(event);
+            const result = [...candidates.values()].map(g => [g.name, g.pose.arm, g.pose.rpy_deg[2], g.pose.jaw_mm]);
+            showCandidates(take.events[selected]);
+            showDetail(take.events[selected]);
+            return result;
+        }""", event) == [['#0', 'right', 0, 60], ['#1', 'right', 90, 60]]
+    assert page.locator('.posePicker').count() == 3
+    select = page.locator('.posePicker').first
+    select.select_option('1')
+    page.wait_for_selector('.poseHint:visible')
+    assert page.evaluate('candidates.get(0).pose.xyz_mm') == xyz
+    assert not page.evaluate('jawGlyph(candidates.get(0).pose).known')
+    page.get_by_text('查看路径投影', exact=True).click()
+    page.wait_for_selector('#savePlot:enabled')
+    overlay = page.locator('#projected canvas')
+    before = overlay.screenshot()
+    page.get_by_role('button', name='请求夹姿', exact=True).click()
+    assert overlay.screenshot() != before
+    page.click('#closePlot')
+    select.select_option('')
+    page.wait_for_selector('.poseHint', state='hidden')
+    page.click('#jawView')
+    page.wait_for_selector('.poseHint:visible')
+    page.click('#jawView')
+    page.wait_for_selector('.poseHint', state='hidden')
 
 
 def check_timing(page, history, screenshot):

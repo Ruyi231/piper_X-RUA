@@ -17,7 +17,8 @@ const terms = {
   look: '采集画面', observe: '观测',
   analyze_region: '区域分析', get_pointcloud: '获取点云', measure_geometry: '几何测量', capture: '采集画面',
   compare_programs: '候选对比', preview_trajectory: '轨迹预检', execute_program: '执行程序', check_reachability: '可达性检查',
-  evaluate_grasps: '抓取评估', plan_grasp: '抓取规划', move_trajectory: '轨迹运动', trajectory: '轨迹运动',
+  evaluate_grasps: '夹姿评估', evaluate_grasp: '夹姿评估', inspect_grasps: '夹姿近拍评估',
+  plan_grasp: '抓取规划', move_trajectory: '轨迹运动', trajectory: '轨迹运动',
   step: '单步运动', gripper: '夹爪控制', inspect: '腕部近拍', scan_return: '扫描回位', scan: '点云融合',
   approach: '接近', verify: '复核', preflight: '运动预检', move_arc: '弧线运动', move_linear: '直线运动',
   move_pose: '指定位姿', move_guarded: '保护接触', push: '推移', press: '按压', retreat: '上退',
@@ -199,7 +200,7 @@ function buildEvents() {
   markers.replaceChildren();
   let failures = 0;
   take.events.forEach((event, index) => {
-    const count = event.action === 'compare_programs' && list(event.evaluations).length;
+    const count = list(event.evaluations).length;
     const passed = list(event.evaluations).filter(candidate => candidate?.ok).length;
     const tone = statusClass(count ? passed > 0 : event.ok);
     if (tone === 'bad') failures++;
@@ -230,22 +231,28 @@ function showCandidates(event) {
       const i = candidates.size;
       const hue = stamp(index) ? index : i;
       const color = palette[hue] || `hsl(${(hue * 137.5) % 360} 67% 42%)`;
-      candidates.set(index, { index, color, visible: true, paths: [] });
+      candidates.set(index, { index, color, visible: true, paths: [], poses: [] });
     }
     return candidates.get(index);
   };
   // Keep evaluation-only candidates (e.g. a rejection before any curve).
   for (const [i, row] of rows.entries()) groupFor(row.index ?? i).row = row;
   for (const path of paths) groupFor(path.candidate ?? path.label).paths.push(path);
+  for (const pose of recordedPoses(event)) {
+    const group = groupFor(pose.index);
+    group.poses.push(pose);
+    if (pose.step == null) group.pose = pose;
+    if (event.action === 'evaluate_grasp') group.row = event;
+  }
   keys.hidden = !candidates.size;
   if (!candidates.size) return;
-  const comparison = event.action === 'compare_programs';
+  const comparison = ['compare_programs', 'evaluate_grasp', 'evaluate_grasps', 'inspect_grasps'].includes(event.action);
   keys.append(el('span', comparison ? '候选' : event.action === 'execute_program' ? '提交' : '路径'));
   for (const [index, group] of candidates) {
     const button = el('button');
     const swatch = el('i');
     swatch.style.color = group.color;
-    const arms = new Set(group.paths.map(p => armName(p.arm)).filter(Boolean));
+    const arms = new Set([...group.paths, ...group.poses].map(p => armName(p.arm)).filter(Boolean));
     group.name = stamp(index) ? (comparison || stamp(event.submitted_candidate) ? '#' + index : '') : index;
     const title = join(group.name, [...arms].join(' / '));
     button.append(swatch, el('span', title, 'candidateName'));
@@ -311,6 +318,7 @@ function candidateDetail(group) {
     heading.append('　', el('span', result, statusClass(row.ok)));
   }
   line.append(heading);
+  if (group.pose) line.append(el('span', '请求 · ' + poseSummary(group.pose), 'meta'));
   surfaceDetail(line, row?.grasp);
   if (row?.collision) line.append(el('span', collisionText(row.collision), 'bad'));
   if (row?.message) line.append(el('span', row.message));
@@ -327,6 +335,7 @@ function candidateDetail(group) {
   };
   group.detail = line;
   detail.append(line);
+  posePicker(group);
 }
 function showPhoto(exposure, id, event) {
   play(false);
@@ -385,7 +394,7 @@ function showLinks(event) {
     button.onclick = () => showPhoto(capture, id, event);
     links.append(button);
   }
-  if (event.paths.length && capture && projectionCameras(capture).length) {
+  if ((event.paths.length || [...candidates.values()].some(g => g.pose)) && capture && projectionCameras(capture).length) {
     const button = el('button', '查看路径投影');
     button.onclick = () => showProjection(capture, event);
     links.append(button);
@@ -572,6 +581,10 @@ function fitData() {
   if (focus && selected >= 0) {
     const event = take.events[selected];
     for (const path of event.paths) path.xyz_mm.forEach(include);
+    for (const group of candidates.values()) {
+      const glyph = jawGlyph(group.pose);
+      if (glyph) [...glyph.tips, glyph.tail].forEach(include);
+    }
     for (const row of list(event.evaluations)) include(row?.collision?.xyz_mm);
     include(event.collision?.xyz_mm);
     if (!bounds && event.number === cloudEvent && ['get_pointcloud', 'measure_geometry', 'analyze_region'].includes(event.action)) {
@@ -781,14 +794,27 @@ function draw() {
   for (const group of candidates.values()) {
     if (group.visible) for (const path of group.paths) curve(ink, project, path, group.color);
   }
+  let showHint = false;
+  for (const group of candidates.values()) {
+    if (layers.request && group.visible && group.pose) {
+      drawJaw(ink, project, group.pose, group.color);
+      showHint = true;
+    }
+  }
   for (const [side, color] of arms) {
-    const p = take.samples[sampleIndex]?.[side]?.xyz_mm;
+    const sample = take.samples[sampleIndex]?.[side];
+    const p = sample?.xyz_mm;
     if (!layers[side] || !point(p)) continue;
+    if (measuredJaws && point(sample.rpy_deg)) {
+      drawJaw(ink, project, sample, color);
+      showHint = true;
+    }
     const [x,y] = project(p);
     ink.beginPath(); ink.arc(x,y,5.5,0,Math.PI*2);
     ink.fillStyle = color; ink.fill();
     ink.strokeStyle = 'white'; ink.lineWidth = 2; ink.stroke();
   }
+  $('.poseHint').hidden = !showHint;
   failure(ink, project, eventHit(event)?.xyz_mm);
   for (const group of candidates.values()) {
     if (group.visible) failure(ink, project, group.row?.collision?.xyz_mm, '#' + group.index);
@@ -802,6 +828,12 @@ function changeView(yaw, tilt, zoom = 1) {
   repaint(true);
 }
 function resetView() { view = { ...home }; repaint(true); }
+let measuredJaws = false;
+$('#jawView').onclick = () => {
+  measuredJaws = !measuredJaws;
+  $('#jawView').setAttribute('aria-pressed', String(measuredJaws));
+  repaint();
+};
 function syncCloud(jump) {
   cloudSlot(layers.cloud ? indexAt(take.clouds, position) : -1, jump);
 }
