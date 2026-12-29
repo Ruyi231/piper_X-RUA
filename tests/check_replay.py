@@ -476,6 +476,60 @@ def check_measurements(page, history, jump, screenshot):
     print('pixel ray, calibrated origin, ROI statistics, empty/stale views and layer isolation PASS')
 
 
+def check_video_clock(page):
+    """Use two real JPEGs with a synthetic capture gap, then delay the decoder."""
+    canvas = page.locator('#screens figure').first.locator('canvas')
+    warning = page.locator('#screens figure').first.locator('.frameLag')
+    page.evaluate("""() => {
+        window.initialClock = take.cameras.head_overview;
+        window.startTime = position;
+        take.cameras.head_overview = [20,495];
+        renderTime(20,true);
+    }""")
+    page.wait_for_function('() => cameras[0].frame.ready()')
+    assert canvas.is_visible()
+    page.evaluate('renderTime(270)')
+    assert page.locator('.frameLag').count() == 4 and warning.is_hidden()
+    page.evaluate('renderTime(271)')
+    assert warning.is_visible() and warning.inner_text() == '画面滞后 251 ms'
+    assert canvas.evaluate("el=> +getComputedStyle(el).opacity") < 1
+    assert page.locator('.frameLag:visible').count() == 1
+    page.evaluate("""() => {
+        window.realSourceFrame = source.frame;
+        source.frame = async (id,index,...args) => {
+            if(id==='head_overview' && index===1) await new Promise(r => {window.releaseFrame=r});
+            return realSourceFrame(id,index,...args);
+        };
+        renderTime(495);
+    }""")
+    page.wait_for_function('() => !!window.releaseFrame')
+    assert warning.is_visible() and warning.inner_text() == '画面滞后 475 ms'
+    for w, h in [(1536,864),(1280,720),(390,844),(320,680)]:
+        page.set_viewport_size(dict(width=w, height=h))
+        assert warning.evaluate("""el=>{
+            const r=el.getBoundingClientRect(), p=el.parentElement.getBoundingClientRect();
+            return r.left>=p.left && r.right<=p.right && r.top>=p.top && r.bottom<=p.bottom;
+        }"""), (w, h)
+    page.set_viewport_size(dict(width=1536, height=864))
+    page.evaluate('releaseFrame()')
+    page.wait_for_function('() => cameras[0].frame.ready()')
+    assert warning.is_hidden() and canvas.evaluate("el=> +getComputedStyle(el).opacity") == 1
+    page.evaluate('renderTime(400,true)')
+    page.wait_for_function('() => cameras[0].frame.ready()')
+    assert warning.inner_text() == '画面滞后 380 ms'
+    page.evaluate('renderTime(19,true)')
+    assert canvas.is_hidden() and warning.is_hidden()
+    page.evaluate("""() => {
+        source.frame = realSourceFrame;
+        take.cameras.head_overview = initialClock;
+        renderTime(startTime,true);
+        delete window.realSourceFrame; delete window.initialClock;
+        delete window.startTime; delete window.releaseFrame;
+    }""")
+    page.wait_for_function('() => cameras.every(c => c.frame.ready()) && cloudSlot.ready()')
+    print('video clock: 250/251 ms, per-camera gap, slow decode, seeks and recovery PASS')
+
+
 def check_viewer(http, uid, out, *, folder=None):
     if folder:
         url = (Path(__file__).resolve().parents[1]/'frontend'/'replay.html').as_uri()
@@ -520,6 +574,7 @@ def check_viewer(http, uid, out, *, folder=None):
                     out.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=out/(name+'.png'), full_page=True)
 
+            check_video_clock(page)
             check_story(page, history, screenshot, out)
             check_keyframes(page, history)
             checked = False

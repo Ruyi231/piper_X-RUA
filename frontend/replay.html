@@ -63,7 +63,10 @@
           <button class="avi"><svg><use href="#download"/></svg><span>AVI</span></button>
           <button class="expand"><svg><use href="#expand"/></svg></button>
         </figcaption>
-        <button class="picture"><canvas aria-hidden="true"></canvas><span>等待首帧</span></button>
+        <button class="picture">
+          <canvas aria-hidden="true"></canvas><span>等待首帧</span>
+          <small class="frameLag" hidden></small>
+        </button>
       </figure>
     </template>
 

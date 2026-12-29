@@ -83,6 +83,14 @@ figcaption button { min-width: 26px; height: 26px; padding: 0 4px; gap: 3px; }
 .picture canvas, .viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .picture canvas { object-fit: contain; }
 .picture span { z-index: 1; font-size: 13px; }
+.picture .frameLag {
+  position: absolute; bottom: 6px; justify-self: center; padding: 3px 6px;
+  background: #fff3d6; color: #814200; border-radius: 4px; font: 600 12px var(--mono);
+}
+.picture:has(.frameLag:not([hidden])) canvas { opacity: .58; }
+@media (max-width: 420px) {
+  .picture .frameLag { font-size: 10px; padding: 2px 4px; }
+}
 
 /* Orthographic viewer and layer keys */
 .space { grid-area: space; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; container-type: inline-size; }

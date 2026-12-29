@@ -130,7 +130,16 @@ const cameras = [
   const figure = $('#camera').content.firstElementChild.cloneNode(true);
   const find = selector => figure.querySelector(selector);
   const canvas = find('canvas'), picture = find('.picture'), avi = find('.avi'), time = find('time');
-  const message = find('.picture span');
+  const message = find('.picture span'), lag = find('.frameLag');
+  let shown;
+  // A camera may stall while feedback or other cameras keep advancing.
+  // Measure the JPEG actually on screen, not the next one still decoding.
+  function syncLag() {
+    const ms = shown === undefined ? 0 : position - shown;
+    const hide = ms <= SAMPLE_GAP_MS;
+    if (lag.hidden !== hide) lag.hidden = hide;
+    if (!hide) lag.textContent = '画面滞后 ' + ms + ' ms';
+  }
   find('b').textContent = '0' + (i + 1);
   find('strong').textContent = name;
   label(avi, '下载' + name + ' AVI');
@@ -148,16 +157,20 @@ const cameras = [
     canvas.getContext('2d').drawImage(image, 0, 0);
     canvas.hidden = false;
     message.hidden = true;
-    time.textContent = clock(take.cameras[id][index]);
+    shown = take.cameras[id][index];
+    syncLag();
+    time.textContent = clock(shown);
     time.title = `第 ${index + 1} 帧 · ${time.textContent}`;
   }, (text, error) => {
+    shown = undefined;
+    lag.hidden = true;
     canvas.hidden = true;
     message.hidden = false;
     message.classList.toggle('bad', !!error);
     message.textContent = text || (take?.cameras[id].length ? '首帧 ' + clock(take.cameras[id][0]) : '无录制画面');
     time.textContent = time.title = '';
   });
-  return { id, name, figure, avi, picture, expand: find('.expand'), frame };
+  return { id, name, figure, avi, picture, expand: find('.expand'), frame, syncLag };
 });
 function enlarge(focus) {
   for (const { name, figure, picture, expand } of cameras) {
@@ -1072,7 +1085,10 @@ function renderTime(ms, jump = false, preferred, cloudIndex) {
   seek.value = position;
   seek.style.setProperty('--progress', (take.duration_ms ? position/take.duration_ms*100 : 0) + '%');
   $('#now').textContent = clock(position);
-  for (const { id, frame } of cameras) frame(indexAt(take.cameras[id], position), jump);
+  for (const { id, frame, syncLag } of cameras) {
+    frame(indexAt(take.cameras[id], position), jump);
+    syncLag();
+  }
   const sample = indexAt(take.samples, position);
   const stale = sample >= 0 && position - take.samples[sample].t_ms > SAMPLE_GAP_MS;
   feedback(stale ? MISSING_SAMPLE : sample);
