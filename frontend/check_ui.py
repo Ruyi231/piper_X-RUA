@@ -31,7 +31,7 @@ def layouts(page, name='classic'):
                 if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
                     errors.push([el.id || el.className || el.tagName, el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
             }
-            for (const el of all('button, input, select, img')) {
+            for (const el of all('button, input, select, img, #history')) {
                 const r = box(el);
                 if (el.tagName === 'SELECT' && r.height < 36) errors.push('scene picker size');
                 if (el.tagName === 'BUTTON' && (r.height < 36 || !el.innerText.trim())) errors.push(el.innerText + ' size');
@@ -217,10 +217,26 @@ def interactions(page, client):
     # A second controller issues a command. Only the state poll can update this page.
     client.post('/api/gripper', json={'arm': 'right', 'action': 'set', 'opening_mm': 36}).raise_for_status()
     page.wait_for_function("document.querySelector('.right .opening b').innerText === '36.0'")
+    with page.expect_response('**/api/recordings/start') as recording:
+        click('#record')
+    uid = recording.value.json()['id']
+    page.wait_for_selector('#record[aria-pressed=true]')
+    assert page.is_enabled('#estop')
+    layouts(page, 'recording')
+    send('Escape', 'estop', {'active': True})
+    with page.expect_response('**/api/recordings/stop') as stopped:
+        click('#record')
+    assert stopped.value.json()['id'] == uid
+    page.wait_for_selector('#record[aria-pressed=false]')
+    assert page.get_attribute('#history', 'href') == '/replay.html?id='+uid
+    assert client.get('/api/state').json()['estop']
+    assert client.get('/api/recordings/'+uid).json()['events'][0]['action'] == 'estop'
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    unlock()
     missing = page.evaluate('''() => Array.from(document.querySelectorAll('button'))
         .filter(b => !window.clicked.has(b)).map(b => b.innerText)''')
     assert not missing, missing
-    assert page.locator('button').count() == 28
+    assert page.locator('button').count() == 29
     print('External telemetry and', page.locator('button').count(), 'buttons PASS', flush=True)
 
 

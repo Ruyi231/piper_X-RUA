@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>录制回放 · Piper X</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./replay.css">
+  <script src="./replay.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="robot" viewBox="0 0 24 24"><path d="M2 21h13l-2-4H4zM6 17l-2-6a3 3 0 0 1 1-3l8-5a3 3 0 0 1 4 4l-7 5 2 5M16 8l3 3m-3 4v-3l4-2 2 3-1 2"/><circle cx="7" cy="10" r="1"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3.5 2"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
+    <symbol id="collapse" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="playIcon" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z" fill="currentColor"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+    <symbol id="skip" viewBox="0 0 24 24"><path d="m5 5 10 7-10 7zM19 5v14" fill="currentColor"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="fit" viewBox="0 0 24 24"><path d="M9 3H4v5m11-5h5v5M9 21H4v-5m11 5h5v-5"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5h1m-1 7h1m-1 7h1" stroke-width="2.2"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  </svg>
+  <header class="topbar">
+    <h1><svg class="logo"><use href="#robot"/></svg>Piper X <span>录制回放</span></h1>
+    <span id="summary"></span>
+    <label class="history">
+      <svg><use href="#history"/></svg>历史录制
+      <select id="recording" disabled><option>读取中…</option></select>
+    </label>
+    <button id="refresh" title="刷新录制列表" aria-label="刷新录制列表"><svg><use href="#reload"/></svg></button>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <section id="empty" role="status">
+    <svg><use href="#history"/></svg>
+    <h2 id="emptyTitle">正在读取录制…</h2>
+    <p id="emptyText"></p>
+  </section>
+
+  <main hidden>
+    <section id="screens" aria-label="同步画面"></section>
+    <template id="camera">
+      <figure class="card">
+        <figcaption>
+          <b></b><strong></strong><time></time>
+          <button class="avi"><svg><use href="#download"/></svg><span>AVI</span></button>
+          <button class="expand"><svg><use href="#expand"/></svg></button>
+        </figcaption>
+        <button class="picture"><canvas aria-hidden="true"></canvas><span>等待首帧</span></button>
+      </figure>
+    </template>
+
+    <section class="card space" aria-label="空间视图">
+      <div class="heading">
+        <h2><svg><use href="#cube"/></svg>点云与轨迹</h2>
+        <span id="cloudInfo"></span>
+        <a id="ply" download title="下载当前彩色点云（世界坐标，mm）" hidden><svg><use href="#download"/></svg>PLY</a>
+        <div class="tools">
+          <button id="focus" aria-pressed="true" title="聚焦当前路径或选区；关闭查看全部点云">聚焦</button>
+          <button id="zoomOut" aria-label="缩小" title="缩小"><svg><use href="#minus"/></svg></button>
+          <button id="zoomIn" aria-label="放大" title="放大"><svg><use href="#plus"/></svg></button>
+          <button id="resetView" title="重置视角" aria-label="重置视角"><svg><use href="#fit"/></svg></button>
+          <button id="fullPlot" aria-label="放大空间视图" title="放大空间视图"><svg><use href="#expand"/></svg></button>
+        </div>
+      </div>
+      <div class="viewport">
+        <canvas id="cloud" aria-hidden="true"></canvas>
+        <canvas id="plot" tabindex="0" role="img" aria-label="三维轨迹，拖动或方向键旋转，滚轮或加减键缩放，Home 重置"></canvas>
+        <span class="hint">拖动旋转 · 滚轮缩放</span>
+        <span id="plotEmpty"></span>
+      </div>
+      <div id="layers" role="group" aria-label="显示图层">
+        <button data-layer="cloud"><i class="points"></i>点云</button>
+        <button data-layer="left" title="左臂实测：浅线为全程，实线为当前段，圆点为当前采样"><i class="line left"></i>左臂 TCP</button>
+        <button data-layer="right" title="右臂实测：浅线为全程，实线为当前段，圆点为当前采样"><i class="line right"></i>右臂 TCP</button>
+        <button data-layer="request" title="请求的目标点与连线"><i class="waypoint"></i>请求航点</button>
+        <button data-layer="preview" title="已完成编译的路径段 FK 采样；拒绝处不外推"><i class="line dashed"></i>预检曲线</button>
+        <button data-layer="collision"><i class="cross">×</i>失败位置</button>
+      </div>
+      <div id="candidates" role="group" aria-label="Agent 候选路径" hidden></div>
+    </section>
+
+    <section class="card transport" aria-label="播放控制">
+      <div class="player">
+        <button id="prev" title="上一事件" aria-label="上一事件"><svg><use href="#skip"/></svg></button>
+        <button id="play" title="播放（空格）" aria-label="播放" aria-keyshortcuts="Space"><svg><use href="#playIcon"/></svg></button>
+        <button id="next" title="下一事件" aria-label="下一事件"><svg><use href="#skip"/></svg></button>
+      </div>
+      <div class="clock"><output for="seek" id="now">00:00.000</output><span>/</span><span id="duration">00:00.000</span></div>
+      <div class="timeline">
+        <div id="markers" aria-hidden="true"></div>
+        <input type="range" id="seek" min="0" max="1" step="1" value="0" aria-label="录制时间轴">
+        <div id="ticks" aria-hidden="true"></div>
+      </div>
+      <select id="speed" aria-label="回放倍速" title="回放倍速">
+        <option value=".25">0.25×</option><option value=".5">0.5×</option>
+        <option value="1" selected>1×</option><option value="1.5">1.5×</option>
+        <option value="2">2×</option><option value="4">4×</option>
+      </select>
+    </section>
+
+    <section class="card events">
+      <div class="heading">
+        <h2><svg><use href="#list"/></svg>事件列表</h2>
+        <span id="eventCount" class="pill"></span><span id="failCount"></span>
+      </div>
+      <div id="events"></div>
+    </section>
+    <section class="card details">
+      <div class="heading">
+        <h2><svg><use href="#info"/></svg>事件详情</h2>
+        <span id="execution" class="pill" hidden></span>
+      </div>
+      <div id="detail" tabindex="0" aria-label="所选事件详情"></div>
+    </section>
+    <section class="card feedback">
+      <div class="heading"><h2><svg><use href="#pulse"/></svg>机械臂反馈</h2><span id="stage"></span></div>
+      <table aria-label="双臂采样反馈">
+        <thead><tr><th id="sampleTime">—</th><th class="left"><i></i>左臂</th><th class="right"><i></i>右臂</th></tr></thead>
+        <tbody>
+          <tr data-field="jaw"><th>夹爪 <small>mm</small></th><td>—</td><td>—</td></tr>
+          <tr data-field="x"><th>X <small>mm</small></th><td>—</td><td>—</td></tr>
+          <tr data-field="y"><th>Y <small>mm</small></th><td>—</td><td>—</td></tr>
+          <tr data-field="z"><th>Z <small>mm</small></th><td>—</td><td>—</td></tr>
+          <tr data-field="rpy"><th>RPY <small>°</small></th><td>—</td><td>—</td></tr>
+          <tr data-field="pads"><th title="两侧指垫各自的法向力。高亮代表驱动确认双侧接触">指垫 <small>N</small></th><td>—</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+  <dialog id="photo">
+    <div class="heading"><h2>观测原图</h2><span></span><button aria-label="关闭原图">关闭</button></div>
+    <canvas width="640" height="480"></canvas>
+  </dialog>
+</body>
+</html>

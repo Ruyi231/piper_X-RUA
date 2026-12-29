@@ -7,6 +7,8 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./panel.css">
   <script src="./panel.js" defer></script>
+  <link rel="stylesheet" href="./recorder.css">
+  <script src="./recorder.js" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -27,7 +29,7 @@
     <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></symbol>
   </svg>
   <header>
-    <h1><svg class="logo"><use href="#robot"/></svg>Piper X 双臂原子能力控制面板</h1>
+    <h1><svg class="logo"><use href="#robot"/></svg>Piper X<span>双臂原子能力控制面板</span></h1>
     <div class="badges">
       <span id="connection" class="badge"><i></i><span>连接中</span></span>
       <label class="badge scene" title="选择任务场景，切换后复位双臂和物品">
@@ -40,6 +42,16 @@
     <div class="metrics">
       <span title="实时回传帧率"><svg><use href="#activity"/></svg><b id="fps">—</b> Hz</span>
       <span title="上一步耗时"><svg><use href="#timer"/></svg><b id="latency">—</b> ms</span>
+    </div>
+    <div class="capture-tools" role="group" aria-label="本地任务记录">
+      <button id="record" aria-pressed="false" aria-label="开始录制" disabled>
+        <i></i><span id="recordLabel">录制</span><time id="recordTime"></time>
+      </button>
+      <a id="history" href="/replay.html" target="_blank" rel="noopener" title="只读任务回放 · 在新标签页打开">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path fill="currentColor" stroke="none" d="M10 8v8l6-4z"/></svg>
+        <span>任务</span>回放
+      </a>
+      <output role="status" id="recordNotice" aria-live="polite"></output>
     </div>
     <div class="mode" role="group" aria-label="控制方">
       <button data-mode="manual"><svg><use href="#person"/></svg>人工操作</button>

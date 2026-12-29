@@ -1,0 +1,1014 @@
+'use strict';
+
+const $ = selector => document.querySelector(selector);
+const list = value => Array.isArray(value) ? value : [];
+const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+const finite = Number.isFinite;
+const stamp = value => Number.isSafeInteger(value) && value >= 0;
+const point = p => Array.isArray(p) && finite(p[0]) && finite(p[1]) && finite(p[2]);
+const number = n => finite(n) ? n.toFixed(1) : '—';
+const statusClass = ok => ok === true ? 'good' : ok === false ? 'bad' : 'unknown';
+const outcome = ok => ok === true ? '成功' : ok === false ? '失败' : '未完成';
+const armName = arm => arm === 'left' ? '左臂' : arm === 'right' ? '右臂' : arm === 'both' ? '双臂' : arm || '';
+const terms = {
+  planning: '规划', fusion: '点云融合', pixel_to_3d: '像素反投影', move_spline: '样条轨迹',
+  look: '采集画面', observe: '观测',
+  analyze_region: '区域分析', get_pointcloud: '获取点云', measure_geometry: '几何测量', capture: '采集画面',
+  compare_programs: '候选对比', preview_trajectory: '轨迹预检', execute_program: '执行程序', check_reachability: '可达性检查',
+  evaluate_grasps: '抓取评估', plan_grasp: '抓取规划', move_trajectory: '轨迹运动', trajectory: '轨迹运动',
+  step: '单步运动', gripper: '夹爪控制', inspect: '腕部近拍', scan_return: '扫描回位', scan: '点云融合',
+  approach: '接近', verify: '复核', preflight: '运动预检', move_arc: '弧线运动', move_linear: '直线运动',
+  move_pose: '指定位姿', move_guarded: '保护接触', push: '推移', press: '按压', retreat: '上退',
+  standby: '待机', set: '调整开度', open: '释放', close: '夹持', assert_grasp: '确认夹持', return_home: '回位',
+};
+const term = key => Object.hasOwn(terms, key) ? terms[key] : key || '';
+const join = (...values) => values.filter(Boolean).join(' · ');
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function label(button, name) {
+  button.title = name;
+  button.setAttribute('aria-label', name);
+}
+function clock(ms, precise = true) {
+  const pad = n => String(n).padStart(2, '0');
+  const seconds = Math.floor(ms / 1000);
+  const base = pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+  return precise ? base + '.' + String(ms % 1000).padStart(3, '0') : base;
+}
+function dateTime(iso) {
+  const date = new Date(iso);
+  return finite(date.getTime()) ? date.toLocaleString('sv-SE') : '时间未知';
+}
+function notice(text = '') {
+  $('#notice').textContent = text;
+  $('#notice').hidden = !text;
+}
+function empty(title, message = '') {
+  $('main').hidden = true;
+  $('#empty').hidden = false;
+  $('#emptyTitle').textContent = title;
+  $('#emptyText').textContent = message;
+}
+
+// Both plain timestamp arrays (video) and timestamped records use a floor
+// lookup. In particular, -1 means "not yet", never a frame from the future.
+function indexAt(rows, ms) {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((rows[mid].t_ms ?? rows[mid]) <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+const api = '/api/recordings';
+const picker = $('#recording');
+const seek = $('#seek');
+let session, take, selected = -1, sampleIndex = -1, position = 0, playing = false;
+const resource = suffix => `${api}/${encodeURIComponent(take.id)}/${suffix}`;
+
+async function get(path, signal, binary = false, timeout = 12000) {
+  const limit = AbortSignal.timeout(timeout);
+  try {
+    const response = await fetch(path, { signal: AbortSignal.any([signal, limit]), redirect: 'error', cache: 'no-store' });
+    if (!response.ok) throw new Error(response.status === 404 ? '找不到录制文件' : `读取失败（${response.status}）`);
+    return await (binary ? response.blob() : response.json());
+  } catch (err) {
+    if (limit.aborted) throw new Error('读取超时');
+    if (err instanceof SyntaxError) throw new Error('录制数据格式异常');
+    if (err instanceof TypeError) throw new Error('无法连接录制服务');
+    throw err;
+  }
+}
+
+// One worker per camera plus one for the cloud. During ordinary playback
+// finish the in-flight decode, skipping all queued frames but the newest.
+// A scrub or a change of recording invalidates even the in-flight result.
+function mediaSlot(load, paint, clear) {
+  let target = -1, last = -1, active, failed = false;
+  async function pump() {
+    if (active || target < 0 || target === last) return;
+    const index = target;
+    active = new AbortController();
+    const { signal } = active;
+    let data;
+    try {
+      data = await load(index, signal);
+      if (!signal.aborted) {
+        paint(data, index);
+        last = index;
+        failed = false;
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        last = index;
+        failed = true;
+        clear(err.message || '读取失败', true);
+      }
+    } finally {
+      data?.close?.();
+      active = null;
+      pump();
+    }
+  }
+  return (index, jump = false) => {
+    if (index === target && !(jump && (failed || index < 0))) return;
+    target = index;
+    if (jump || index < 0) {
+      active?.abort();
+      last = -1;
+      failed = false;
+      clear(index < 0 ? '' : '读取中…');
+    }
+    pump();
+  };
+}
+
+const cameras = [
+  ['head_overview', '头部全局'], ['table_side', '台面侧视'], ['left_wrist', '左腕'], ['right_wrist', '右腕'],
+].map(([id, name], i) => {
+  const figure = $('#camera').content.firstElementChild.cloneNode(true);
+  const find = selector => figure.querySelector(selector);
+  const canvas = find('canvas'), picture = find('.picture'), avi = find('.avi'), time = find('time');
+  const message = find('.picture span');
+  find('b').textContent = '0' + (i + 1);
+  find('strong').textContent = name;
+  label(avi, '下载' + name + ' AVI');
+  avi.onclick = () => download(id, name);
+  find('.expand').onclick = picture.onclick = () => enlarge(figure.classList.contains('large') ? null : figure);
+  $('#screens').append(figure);
+  const frame = mediaSlot(async (index, signal) => {
+    const blob = await get(resource(`frames/${id}/${index}`), signal, true);
+    if (signal.aborted) return;
+    try { return await createImageBitmap(blob); }
+    catch { throw new Error('画面解码失败'); }
+  }, (image, index) => {
+    if (canvas.width !== image.width) canvas.width = image.width;
+    if (canvas.height !== image.height) canvas.height = image.height;
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    canvas.hidden = false;
+    message.hidden = true;
+    time.textContent = clock(take.cameras[id][index]);
+    time.title = `第 ${index + 1} 帧 · ${time.textContent}`;
+  }, (text, error) => {
+    canvas.hidden = true;
+    message.hidden = false;
+    message.classList.toggle('bad', !!error);
+    message.textContent = text || (take?.cameras[id].length ? '首帧 ' + clock(take.cameras[id][0]) : '无录制画面');
+    time.textContent = time.title = '';
+  });
+  return { id, name, figure, avi, picture, expand: find('.expand'), frame };
+});
+function enlarge(focus) {
+  for (const { name, figure, picture, expand } of cameras) {
+    const large = figure === focus;
+    figure.hidden = !!focus && !large;
+    figure.classList.toggle('large', large);
+    expand.querySelector('use').setAttribute('href', large ? '#collapse' : '#expand');
+    label(expand, large ? '恢复四画面（Esc）' : '放大' + name);
+    picture.setAttribute('aria-label', expand.title);
+  }
+}
+function enableDownloads(busy) {
+  for (const { id, avi } of cameras) avi.disabled = busy || !take?.cameras[id].length;
+}
+async function download(id, name) {
+  const { signal } = session;
+  enableDownloads(true);
+  try {
+    const file = await get(resource('video/' + id), signal, true, 120000);
+    if (signal.aborted) return;
+    if (!file.size || /json|text/.test(file.type)) throw new Error('视频文件异常');
+    const link = el('a');
+    link.download = take.id + '-' + id + '.avi';
+    link.href = URL.createObjectURL(file);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch (err) {
+    if (!signal.aborted) notice(name + '下载失败：' + err.message);
+  } finally {
+    if (!signal.aborted) enableDownloads(false);
+  }
+}
+
+// Event selection is shared by the list, timeline and spatial viewer.
+const events = $('#events'), markers = $('#markers'), detail = $('#detail');
+const candidates = new Map();
+const palette = ['#d67705', '#2967da', '#ba4093', '#60920e', '#ab5322', '#11799c'];
+function buildEvents() {
+  events.replaceChildren();
+  markers.replaceChildren();
+  let failures = 0;
+  take.events.forEach((event, index) => {
+    const count = event.action === 'compare_programs' && list(event.evaluations).length;
+    const passed = list(event.evaluations).filter(candidate => candidate?.ok).length;
+    const tone = statusClass(count ? passed > 0 : event.ok);
+    if (tone === 'bad') failures++;
+    const row = el('button');
+    const name = join(term(event.action) || '事件', armName(event.arm));
+    row.title = join(clock(event.t_ms), event.action, event.code, event.message);
+    row.append(el('i', '', 'eventDot ' + tone), el('time', clock(event.t_ms)), el('span', name, 'eventName'),
+               el('span', count ? passed + '/' + count + ' 通过' : outcome(event.ok), 'eventStatus ' + tone));
+    row.onclick = () => goEvent(index);
+    events.append(row);
+    const mark = el('i', '', 'eventDot ' + tone);
+    mark.style.left = (take.duration_ms ? Math.min(1, event.t_ms / take.duration_ms) * 100 : 0) + '%';
+    markers.append(mark);
+  });
+  $('#eventCount').textContent = take.events.length;
+  $('#failCount').textContent = failures ? failures + ' 项失败' : '';
+  if (!take.events.length) events.append(el('p', '本次录制没有事件', 'placeholder'));
+}
+function showCandidates(event) {
+  const keys = $('#candidates');
+  keys.replaceChildren();
+  candidates.clear();
+  const paths = event?.paths || [];
+  const rows = list(event?.evaluations).filter(Boolean);
+  const groupFor = index => {
+    if (!candidates.has(index)) {
+      const i = candidates.size;
+      const hue = stamp(index) ? index : i;
+      const color = palette[hue] || `hsl(${(hue * 137.5) % 360} 67% 42%)`;
+      candidates.set(index, { index, color, visible: true, paths: [] });
+    }
+    return candidates.get(index);
+  };
+  // Keep evaluation-only candidates (e.g. a rejection before any curve).
+  for (const [i, row] of rows.entries()) groupFor(row.index ?? i).row = row;
+  for (const path of paths) groupFor(path.candidate ?? path.label).paths.push(path);
+  keys.hidden = !candidates.size;
+  if (!candidates.size) return;
+  const comparison = event.action === 'compare_programs';
+  keys.append(el('span', comparison ? '候选' : event.action === 'execute_program' ? '提交' : '路径'));
+  for (const [index, group] of candidates) {
+    const button = el('button');
+    const swatch = el('i');
+    swatch.style.color = group.color;
+    const arms = new Set(group.paths.map(p => armName(p.arm)).filter(Boolean));
+    group.name = stamp(index) ? (comparison || stamp(event.submitted_candidate) ? '#' + index : '') : index;
+    const title = join(group.name, [...arms].join(' / '));
+    button.append(swatch, el('span', title, 'candidateName'));
+    const checks = group.paths.filter(path => path.ok != null);
+    const ok = group.row ? group.row.ok : checks.length ? checks.every(p => p.ok) : null;
+    if (ok != null) button.append(el('span', ok ? '通过' : '未通过', statusClass(ok)));
+    if (list(event.submissions).some(s => s.candidate === index)) button.append(el('strong', '已提交'));
+    button.title = '显示或隐藏：' + title;
+    button.setAttribute('aria-pressed', 'true');
+    button.onclick = () => {
+      group.visible = !group.visible;
+      updateCandidates();
+    };
+    group.key = button;
+    keys.append(button);
+  }
+}
+function updateCandidates() {
+  for (const group of candidates.values()) {
+    group.key.setAttribute('aria-pressed', String(group.visible));
+    group.detail?.setAttribute('aria-pressed', String(group.visible));
+  }
+  repaint();
+}
+function collisionText(hit) {
+  const xyz = point(hit.xyz_mm) ? hit.xyz_mm.map(number).join(' / ') + ' mm' : '未记录坐标';
+  return join('碰撞', hit.kind, xyz);
+}
+function eventHit(event) {
+  // Comparison summaries repeat the first candidate's collision. It must
+  // disappear along with that candidate, not remain as a second red cross.
+  const hit = event?.collision;
+  if (point(hit?.xyz_mm)) {
+    for (const group of candidates.values()) {
+      const p = group.row?.collision?.xyz_mm;
+      if (point(p) && hit.xyz_mm.every((n, i) => n === p[i])) return null;
+    }
+  }
+  return hit;
+}
+function candidateDetail(group) {
+  const { row, paths } = group;
+  const line = el('button', '', 'evaluation'), key = el('i', '', 'key');
+  key.style.color = group.color;
+  const heading = el('span');
+  const names = new Set(paths.map(p => p.label).filter(name => name && name !== group.name));
+  const namesText = [...names].join(' / ');
+  heading.append(key, el('strong', namesText.includes(group.name) ? namesText : join(group.name, namesText)));
+  if (row) {
+    const result = join(outcome(row.ok), row.code, armName(row.failed_arm || row.arm), term(row.failed_stage),
+                        stamp(row.failed_index) && `第 ${row.failed_index + 1} 步`);
+    heading.append('　', el('span', result, statusClass(row.ok)));
+  }
+  line.append(heading);
+  if (row?.collision) line.append(el('span', collisionText(row.collision), 'bad'));
+  if (row?.message) line.append(el('span', row.message));
+  if (paths.length) {
+    const text = paths.map(p => join(armName(p.arm), p.kind === 'request' ? '请求' : '预检', p.xyz_mm.length + ' 点'));
+    line.append(el('span', text.join('，'), 'meta'));
+  }
+  line.title = '单独查看此候选，再次点击恢复全部';
+  line.setAttribute('aria-pressed', 'true');
+  line.onclick = () => {
+    const solo = group.visible && [...candidates.values()].every(g => g === group || !g.visible);
+    for (const g of candidates.values()) g.visible = solo || g === group;
+    updateCandidates();
+  };
+  group.detail = line;
+  detail.append(line);
+}
+function showPhoto(exposure, id, event) {
+  play(false);
+  const dialog = $('#photo'), canvas = dialog.querySelector('canvas');
+  const ctx = canvas.getContext('2d'), image = new Image();
+  const params = event.request || {};
+  const uv = params.target_uv || [params.u, params.v];
+  const valid = p => list(p).length === 2 && p.every(stamp);
+  const roi = list(params.roi);
+  const overlay = roi.length === 2 && roi.every(valid) ? 'ROI ' + roi.join(' – ') :
+    valid(uv) ? '像素 ' + uv.join(', ') : '';
+  const subtitle = dialog.querySelector('span');
+  subtitle.textContent = '载入中…';
+  ctx.clearRect(0, 0, 640, 480);
+  dialog.showModal();
+  dialog.onclose = () => { image.onload = image.onerror = null; };
+  image.onerror = () => { subtitle.textContent = '观测照片读取失败'; };
+  image.onload = () => {
+    subtitle.textContent = join('#' + exposure.number, overlay);
+    ctx.drawImage(image, 0, 0);
+    if (!overlay) return;
+    ctx.beginPath();
+    if (roi.length === 2 && roi.every(valid)) {
+      const [[x,y],[u,v]] = roi;
+      ctx.rect(x, y, u-x+1, v-y+1);
+    } else {
+      const x = uv[0]+.5, y = uv[1]+.5;
+      ctx.arc(x,y,9,0,2*Math.PI);
+      ctx.moveTo(x-15,y); ctx.lineTo(x+15,y); ctx.moveTo(x,y-15); ctx.lineTo(x,y+15);
+    }
+    ctx.lineWidth = 3; ctx.strokeStyle = '#09213d'; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#60ffca'; ctx.stroke();
+  };
+  image.src = resource('observations/' + exposure.number + '/' + id);
+}
+$('#photo button').onclick = () => $('#photo').close();
+function showLinks(event) {
+  const links = el('div', '', 'attachments');
+  const go = (number, title) => {
+    if (!stamp(number)) return;
+    const index = take.events.findIndex(row => row.number === number);
+    if (index < 0) return;
+    const button = el('button', title);
+    button.onclick = () => goEvent(index);
+    links.append(button);
+  };
+  go(event.compared_event, '对照候选 #' + event.submitted_candidate);
+  for (const link of list(event.submissions)) go(link.event, '查看提交 #' + link.candidate);
+  const capture = event.snapshots ? event : take.events.find(row => row.number === event.observation);
+  const id = event.request?.cam_id || 'head_overview';
+  if (capture && list(capture.snapshots).includes(id)) {
+    const annotated = event.request?.roi || event.request?.target_uv || stamp(event.request?.u);
+    const button = el('button', annotated ? '查看观测选点' : '查看观测原图');
+    button.onclick = () => showPhoto(capture, id, event);
+    links.append(button);
+  }
+  if (links.childElementCount) detail.append(links);
+}
+function showAttachments(event) {
+  const links = el('div', '', 'attachments');
+  if (stamp(event.number)) {
+    for (const { id, name } of cameras) {
+      if (!list(event.snapshots).includes(id)) continue;
+      const link = el('a', name + ' PNG ↗');
+      link.href = resource(`observations/${event.number}/${id}`);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      links.append(link);
+    }
+    for (const frame of take.clouds) {
+      if (frame.event !== event.number) continue;
+      const button = el('button', join(frame.source || '点云', clock(frame.t_ms)));
+      button.title = '定位到对应点云';
+      button.onclick = () => {
+        play(false);
+        renderTime(frame.t_ms, true, selected);
+        if (layers.cloud) cloudSlot(take.clouds.indexOf(frame), true);
+      };
+      links.append(button);
+    }
+  }
+  if (links.childElementCount) detail.append(links);
+  for (const [name, data] of [['请求参数', event.request], ['原始记录', event]]) {
+    if (data == null) continue;
+    const raw = el('details');
+    raw.append(el('summary', name));
+    raw.ontoggle = () => {
+      if (raw.open && raw.childElementCount === 1) raw.append(el('pre', JSON.stringify(data, null, 2)));
+    };
+    detail.append(raw);
+  }
+}
+function showDetail(event) {
+  detail.replaceChildren();
+  detail.scrollTop = 0;
+  const execution = $('#execution');
+  execution.hidden = !event;
+  if (!event) {
+    detail.append(el('p', take.events.length ? '选择事件，查看对应路径与执行结果' : '暂无事件详情', 'placeholder'));
+    return;
+  }
+  execution.textContent = event.executed === true ? '已实动' : event.executed === false ? '未实动' : '实动未知';
+  execution.className = 'pill' + (event.executed === true ? ' good' : '');
+  const result = el('p', '', 'result');
+  const elapsed = stamp(event.end_ms) ? Math.max(0, event.end_ms - event.t_ms) + ' ms' : '耗时未知';
+  result.append(el('strong', join(term(event.action), armName(event.arm))), el('b', event.code || outcome(event.ok), statusClass(event.ok)),
+                el('span', elapsed, 'duration'));
+  detail.append(result);
+  const timing = join(stamp(event.number) && '事件 #' + event.number,
+                      clock(event.t_ms) + (stamp(event.end_ms) ? ' – ' + clock(event.end_ms) : ''),
+                      finite(event.planning_ms) && '规划 ' + number(event.planning_ms) + ' ms');
+  detail.append(el('p', timing, 'meta'));
+  if (event.idle_ms >= 200) detail.append(el('p', '距上次请求结束 ' + clock(event.idle_ms) + '（期间无新请求）', 'meta'));
+  showLinks(event);
+  const failure = join(term(event.failure_phase), armName(event.failed_arm), term(event.failed_stage),
+                       stamp(event.failed_index) && `第 ${event.failed_index + 1} 步`);
+  if (failure) detail.append(el('p', '失败阶段：' + failure, 'bad'));
+  if (event.message && event.message !== 'OK') detail.append(el('p', event.message));
+  const hit = eventHit(event);
+  if (hit) detail.append(el('p', collisionText(hit), 'bad'));
+  for (const group of candidates.values()) candidateDetail(group);
+  const steps = list(event.steps);
+  if (steps.length) {
+    const ol = el('ol');
+    const samples = take.samples.slice(indexAt(take.samples, event.t_ms - 1) + 1, indexAt(take.samples, event.end_ms) + 1);
+    for (const [i, step] of steps.entries()) {
+      if (!step) continue;
+      const item = el('li');
+      const sample = samples.find(s => s.step === i && s.stage === step.stage && s.arm === step.arm);
+      const name = join(armName(step.arm), term(step.stage));
+      if (sample) {
+        const jump = el('button', name + '  ' + clock(sample.t_ms), 'stageJump');
+        jump.title = '跳到首个实测采样';
+        jump.dataset.step = i;
+        jump.onclick = () => { play(false); renderTime(sample.t_ms, true, selected); };
+        item.append(jump);
+      } else item.append(name);
+      const ok = step.ok ?? (step.code ? step.code === 'OK' : null);
+      item.append('　', el('span', join(step.code, step.message, finite(step.elapsed_ms) && number(step.elapsed_ms)+' ms'), statusClass(ok)));
+      ol.append(item);
+    }
+    detail.append(ol);
+  }
+  showAttachments(event);
+  highlightStep();
+}
+function highlightStep() {
+  const current = take.samples[sampleIndex];
+  for (const button of detail.querySelectorAll('.stageJump')) {
+    button.classList.toggle('active', current?.stage !== 'planning' && current?.step === Number(button.dataset.step));
+  }
+}
+function selectEvent(index) {
+  if (selected === index) return;
+  events.children[selected]?.removeAttribute('aria-current');
+  markers.children[selected]?.classList.remove('current');
+  selected = index;
+  const event = take.events[index];
+  if (event) {
+    const row = events.children[index];
+    row.setAttribute('aria-current', 'true');
+    markers.children[index].classList.add('current');
+    const rect = row.getBoundingClientRect(), area = events.getBoundingClientRect();
+    if (rect.top < area.top || rect.bottom > area.bottom) {
+      events.scrollTop += rect.top - area.top - (area.height - rect.height) / 2;
+    }
+  } else events.scrollTop = 0;
+  $('#prev').disabled = index <= 0;
+  $('#next').disabled = index + 1 >= take.events.length;
+  showCandidates(event);
+  showDetail(event);
+  fitData();
+  repaint(true);
+}
+function feedback(index) {
+  if (sampleIndex === index) return;
+  sampleIndex = index;
+  const sample = take.samples[index];
+  $('#sampleTime').textContent = sample ? clock(sample.t_ms) : '—';
+  const stage = join(armName(sample?.arm), term(sample?.stage));
+  $('#stage').title = $('#stage').textContent = sample ? stage : take.samples.length ? '等待首个采样' : '无采样';
+  const rows = $('tbody').rows;
+  for (const [col, side] of ['left', 'right'].entries()) {
+    const arm = sample?.[side];
+    const values = [arm?.jaw_mm, ...[0, 1, 2].map(i => arm?.xyz_mm?.[i])];
+    values.forEach((value, i) => rows[i].cells[col + 1].textContent = number(value));
+    const rpy = rows[4].cells[col + 1];
+    rpy.textContent = point(arm?.rpy_deg) ? arm.rpy_deg.map(n => Math.round(n)).join(' / ') : '—';
+    rpy.title = point(arm?.rpy_deg) ? arm.rpy_deg.map(number).join(' / ') + ' °' : '';
+    const pads = rows[5].cells[col + 1];
+    pads.textContent = list(arm?.pad_normal_n).map(number).join(' / ') || '—';
+    pads.classList.toggle('good', arm?.bilateral === true);
+    pads.title = arm?.bilateral == null ? '无独立接触反馈' : arm.bilateral ? '双侧接触' : '未确认双侧接触';
+  }
+  highlightStep();
+  repaint();
+}
+
+// Orthographic view. Cloud, grid and the full sampled TCP traces are a
+// separate backing layer: playback normally redraws only the overlay.
+const cloudCanvas = $('#cloud'), plot = $('#plot');
+const background = cloudCanvas.getContext('2d'), ink = plot.getContext('2d');
+const layers = {};
+const arms = [['left', '#008879'], ['right', '#7052ca']];
+const home = { yaw: 1.18, tilt: .54, zoom: 1 };
+let view = { ...home }, bounds, cloud = [], cloudEvent, focus = true, shadowDirty = true, pendingDraw = 0;
+function include(p) {
+  if (!point(p)) return;
+  if (!bounds) bounds = { min: p.slice(0, 3), max: p.slice(0, 3) };
+  for (let i = 0; i < 3; i++) {
+    bounds.min[i] = Math.min(bounds.min[i], p[i]);
+    bounds.max[i] = Math.max(bounds.max[i], p[i]);
+  }
+}
+function fitData() {
+  bounds = null;
+  if (!take) return;
+  if (focus && selected >= 0) {
+    const event = take.events[selected];
+    for (const path of event.paths) path.xyz_mm.forEach(include);
+    for (const row of list(event.evaluations)) include(row?.collision?.xyz_mm);
+    include(event.collision?.xyz_mm);
+    if (!bounds && event.number === cloudEvent && ['get_pointcloud', 'measure_geometry', 'analyze_region'].includes(event.action)) {
+      for (const p of cloud) include(p.xyz);
+    }
+    if (bounds) return;
+  }
+  for (const s of take.samples) for (const [arm] of arms) include(s[arm]?.xyz_mm);
+  for (const event of take.events) {
+    include(event.collision?.xyz_mm);
+    for (const row of list(event.evaluations)) include(row?.collision?.xyz_mm);
+    for (const path of event.paths) path.xyz_mm.forEach(include);
+  }
+  for (const p of cloud) include(p.xyz);
+}
+const cloudSlot = mediaSlot(async (index, signal) => {
+  const data = await get(resource('clouds/' + take.clouds[index].index), signal);
+  if (!Array.isArray(data?.points)) throw new Error('点云格式异常');
+  return data.points.filter(point).map(p => {
+    const rgb = [3, 4, 5].map(i => finite(p[i]) ? clamp(p[i], 0, 255) : 144);
+    return { xyz: p, color: `rgb(${rgb.join(',')})` };
+  });
+}, (data, index) => {
+  cloud = data;
+  const frame = take.clouds[index];
+  cloudEvent = frame.event;
+  const info = $('#cloudInfo');
+  const mode = {rgb: '原色', height: '高度色', mixed: '原色+高度色'}[frame.color];
+  info.textContent = join(cloud.length.toLocaleString('zh-CN') + ' 点', stamp(frame.event) && '#' + frame.event, mode, frame.source);
+  info.title = join(info.textContent, clock(frame.t_ms));
+  info.classList.remove('bad');
+  $('#ply').href = resource('points/' + frame.index);
+  $('#ply').hidden = !cloud.length;
+  fitData();
+  repaint(true);
+}, (text, error) => {
+  cloud = [];
+  cloudEvent = undefined;
+  $('#ply').hidden = true;
+  $('#ply').removeAttribute('href');
+  const info = $('#cloudInfo');
+  info.textContent = info.title = text || (!layers.cloud ? '点云已隐藏' : take?.clouds.length ? '等待首帧' : '无点云');
+  info.classList.toggle('bad', !!error);
+  repaint(true);
+});
+function repaint(back = false) {
+  shadowDirty ||= back;
+  if (!pendingDraw) pendingDraw = requestAnimationFrame(draw);
+}
+function projection(w, h) {
+  const min = bounds?.min || [-300,-300,0], max = bounds?.max || [300,300,300];
+  const [cx, cy, cz] = min.map((n, i) => (n + max[i]) / 2);
+  const [dx, dy, dz] = min.map((n, i) => Math.max(50, max[i] - n));
+  const a = Math.cos(view.yaw), b = Math.sin(view.yaw), c = Math.cos(view.tilt), s = Math.sin(view.tilt);
+  const scale = view.zoom * .83 * Math.min(w / (Math.abs(a)*dx + Math.abs(b)*dy),
+    h / (Math.abs(b*s)*dx + Math.abs(a*s)*dy + c*dz));
+  function project([x, y, z]) {
+    x -= cx; y -= cy; z -= cz;
+    const depth = x*b + y*a;
+    return [w/2 + (x*a - y*b)*scale, h/2 - (depth*s + z*c)*scale, depth*c - z*s];
+  }
+  const axes = [[a,-b*s], [-b,-a*s], [0,-c]];
+  const pitch = Math.pow(10, Math.floor(Math.log10(Math.max(dx, dy) / 4)));
+  const step = [1, 2, 5, 10].find(k => k*pitch >= Math.max(dx, dy)/10) * pitch;
+  return { project, cx, cy, z: min[2], step, scale, axes };
+}
+function segment(ctx, start, end) {
+  ctx.moveTo(start[0], start[1]);
+  ctx.lineTo(end[0], end[1]);
+}
+function drawBase(w, h, { project, cx, cy, z, step, axes }) {
+  const ctx = background;
+  ctx.clearRect(0, 0, w, h);
+  ctx.beginPath();
+  ctx.strokeStyle = '#dfe8f0';
+  ctx.lineWidth = .85;
+  for (let i = -6; i <= 6; i++) {
+    const x = cx + i*step, y = cy + i*step;
+    segment(ctx, project([x,cy-6*step,z]), project([x,cy+6*step,z]));
+    segment(ctx, project([cx-6*step,y,z]), project([cx+6*step,y,z]));
+  }
+  ctx.stroke();
+  if (layers.cloud) {
+    const dots = cloud.map(p => ({ pos: project(p.xyz), color: p.color }));
+    dots.sort((a,b) => b.pos[2] - a.pos[2]);
+    const size = clamp(2 * Math.sqrt(view.zoom), 1.5, 5);
+    for (const { pos, color } of dots) {
+      ctx.fillStyle = color;
+      ctx.fillRect(pos[0]-size/2, pos[1]-size/2, size, size);
+    }
+  }
+  ctx.font = 'bold 11px Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  axes.forEach(([x,y], i) => {
+    ctx.beginPath();
+    ctx.lineWidth = 2;
+    ctx.fillStyle = ctx.strokeStyle = ['#cf4653', '#008879', '#2b6bce'][i];
+    segment(ctx, [39,h-36], [39+x*20,h-36+y*20]);
+    ctx.stroke();
+    ctx.fillText('XYZ'[i], 39+x*29, h-36+y*29);
+  });
+  ctx.fillStyle = '#61788f';
+  ctx.textAlign = 'left';
+  ctx.font = '11px Consolas, monospace';
+  ctx.fillText(step + ' mm / 格', 12, 16);
+  ctx.fillText(Math.round(view.zoom*100) + '%', w-48, 16);
+  ctx.globalAlpha = .36;
+  for (const [side, color] of arms) {
+    if (layers[side]) trace(ctx, project, side, color, 0, take.samples.length - 1, 1.8);
+  }
+  ctx.globalAlpha = 1;
+}
+function trace(ctx, project, side, color, start, end, width) {
+  let last;
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = ctx.lineCap = 'round';
+  for (let i = start; i <= end; i++) {
+    const p = take.samples[i][side]?.xyz_mm;
+    if (!point(p)) { last = null; continue; }
+    const [x, y] = project(p);
+    if (!last) ctx.moveTo(x, y);
+    else if (Math.abs(x-last[0]) + Math.abs(y-last[1]) > .4 || i === end) ctx.lineTo(x, y);
+    else continue;
+    last = [x, y];
+  }
+  ctx.stroke();
+}
+function curve(project, path, color) {
+  if (!layers[path.kind] || !path.xyz_mm.length) return;
+  const points = path.xyz_mm.map(project);
+  const request = path.kind === 'request';
+  ink.strokeStyle = color;
+  ink.lineWidth = request ? 1.3 : 2.6;
+  ink.setLineDash(request ? [] : [6,4]);
+  ink.beginPath();
+  ink.globalAlpha = request ? .46 : 1;
+  for (const [x,y] of points) ink.lineTo(x,y);
+  ink.stroke();
+  ink.globalAlpha = 1;
+  ink.setLineDash([]);
+  if (!request && points.length > 1) return;
+  ink.lineWidth = 2;
+  ink.fillStyle = 'white';
+  for (const [x,y] of points) {
+    ink.beginPath();
+    ink.moveTo(x,y-4); ink.lineTo(x+4,y); ink.lineTo(x,y+4); ink.lineTo(x-4,y);
+    ink.closePath();
+    ink.fill(); ink.stroke();
+  }
+}
+function failure(project, xyz, tag = '') {
+  if (!layers.collision || !point(xyz)) return;
+  const [x, y] = project(xyz);
+  ink.beginPath();
+  segment(ink, [x-5,y-5], [x+5,y+5]);
+  segment(ink, [x-5,y+5], [x+5,y-5]);
+  ink.strokeStyle = 'white'; ink.lineWidth = 6; ink.stroke();
+  ink.strokeStyle = '#d61e40'; ink.lineWidth = 3; ink.stroke();
+  if (tag) {
+    ink.font = 'bold 12px Consolas, monospace';
+    ink.strokeStyle = 'white'; ink.strokeText(tag, x+8, y-6);
+    ink.fillStyle = '#b51031'; ink.fillText(tag, x+8, y-6);
+  }
+}
+function draw() {
+  pendingDraw = 0;
+  const w = plot.clientWidth, h = plot.clientHeight;
+  if (!take || !w || !h) return;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  for (const ctx of [background, ink]) {
+    if (ctx.canvas.width !== Math.round(w*ratio) || ctx.canvas.height !== Math.round(h*ratio)) {
+      ctx.canvas.width = Math.round(w*ratio);
+      ctx.canvas.height = Math.round(h*ratio);
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+      shadowDirty = true;
+    }
+  }
+  const camera = projection(w, h), { project } = camera;
+  if (shadowDirty) drawBase(w, h, camera);
+  shadowDirty = false;
+  ink.clearRect(0, 0, w, h);
+  ink.lineJoin = ink.lineCap = 'round';
+  const event = take.events[selected];
+  const start = event ? Math.max(0, indexAt(take.samples, event.t_ms)) : 0;
+  const end = stamp(event?.end_ms) ? indexAt(take.samples, event.end_ms) : sampleIndex;
+  for (const [side, color] of arms) {
+    if (layers[side]) trace(ink, project, side, color, start, end, 3);
+  }
+  for (const group of candidates.values()) {
+    if (group.visible) for (const path of group.paths) curve(project, path, group.color);
+  }
+  for (const [side, color] of arms) {
+    const p = take.samples[sampleIndex]?.[side]?.xyz_mm;
+    if (!layers[side] || !point(p)) continue;
+    const [x,y] = project(p);
+    ink.beginPath(); ink.arc(x,y,5.5,0,Math.PI*2);
+    ink.fillStyle = color; ink.fill();
+    ink.strokeStyle = 'white'; ink.lineWidth = 2; ink.stroke();
+  }
+  failure(project, eventHit(event)?.xyz_mm);
+  for (const group of candidates.values()) {
+    if (group.visible) failure(project, group.row?.collision?.xyz_mm, '#' + group.index);
+  }
+  $('#plotEmpty').textContent = !bounds ? '暂无空间数据' : !Object.values(layers).some(Boolean) ? '图层已隐藏' : '';
+}
+function changeView(yaw, tilt, zoom = 1) {
+  view.yaw += yaw;
+  view.tilt = clamp(view.tilt + tilt, -1.54, 1.54);
+  view.zoom = clamp(view.zoom * zoom, .2, 10);
+  repaint(true);
+}
+function resetView() { view = { ...home }; repaint(true); }
+function syncCloud(jump) {
+  cloudSlot(layers.cloud ? indexAt(take.clouds, position) : -1, jump);
+}
+for (const button of document.querySelectorAll('#layers button')) {
+  const key = button.dataset.layer;
+  layers[key] = true;
+  button.setAttribute('aria-pressed', 'true');
+  button.onclick = () => {
+    layers[key] = !layers[key];
+    button.setAttribute('aria-pressed', String(layers[key]));
+    if (key === 'cloud') syncCloud(true);
+    repaint(true);
+  };
+}
+let drag;
+plot.onpointerdown = event => {
+  if (event.button !== 0) return;
+  plot.setPointerCapture(event.pointerId);
+  drag = event;
+};
+plot.onpointermove = event => {
+  if (event.pointerId !== drag?.pointerId) return;
+  changeView((drag.clientX - event.clientX) * .009, (event.clientY - drag.clientY) * .009);
+  drag = event;
+};
+plot.onlostpointercapture = () => { drag = null; };
+plot.addEventListener('wheel', event => {
+  event.preventDefault();
+  changeView(0, 0, event.deltaY > 0 ? .87 : 1.15);
+}, { passive: false });
+plot.onkeydown = event => {
+  const key = event.key;
+  if (key === 'Home') resetView();
+  else if (['+', '=','-'].includes(key)) changeView(0, 0, key === '-' ? .8 : 1.25);
+  else if (key.startsWith('Arrow')) changeView(key === 'ArrowLeft' ? .1 : key === 'ArrowRight' ? -.1 : 0,
+                                               key === 'ArrowDown' ? .1 : key === 'ArrowUp' ? -.1 : 0);
+  else return;
+  event.preventDefault();
+};
+$('#zoomIn').onclick = () => changeView(0, 0, 1.25);
+$('#zoomOut').onclick = () => changeView(0, 0, .8);
+$('#resetView').onclick = () => { fitData(); resetView(); };
+$('#focus').onclick = () => {
+  focus = !focus;
+  $('#focus').setAttribute('aria-pressed', String(focus));
+  fitData();
+  resetView();
+};
+function expandPlot(large) {
+  $('.space').classList.toggle('enlarged', large);
+  $('#fullPlot use').setAttribute('href', large ? '#collapse' : '#expand');
+  label($('#fullPlot'), large ? '恢复布局（Esc）' : '放大空间视图');
+}
+$('#fullPlot').onclick = plot.ondblclick = () => expandPlot(!$('.space').classList.contains('enlarged'));
+new ResizeObserver(() => repaint(true)).observe(plot);
+
+// Transport uses a monotonic clock, never the nominal frame rate of an AVI.
+let playFrame, origin, from;
+function renderTime(ms, jump = false, preferred) {
+  position = clamp(Math.floor(ms), 0, take.duration_ms);
+  seek.value = position;
+  seek.style.setProperty('--progress', (take.duration_ms ? position/take.duration_ms*100 : 0) + '%');
+  $('#now').textContent = clock(position);
+  for (const { id, frame } of cameras) frame(indexAt(take.cameras[id], position), jump);
+  syncCloud(jump);
+  feedback(indexAt(take.samples, position));
+  let index = indexAt(take.events, position);
+  // Simultaneous requests remain independently selectable.
+  if (!jump && selected >= 0 && take.events[index]?.t_ms === take.events[selected].t_ms) index = selected;
+  selectEvent(preferred ?? index);
+}
+function play(on) {
+  cancelAnimationFrame(playFrame);
+  playing = on;
+  const button = $('#play');
+  button.setAttribute('aria-label', on ? '暂停' : '播放');
+  button.title = (on ? '暂停' : '播放') + '（空格）';
+  button.querySelector('use').setAttribute('href', on ? '#pauseIcon' : '#playIcon');
+  if (!on) return;
+  if (position >= take.duration_ms) renderTime(0, true);
+  from = position;
+  origin = performance.now();
+  playFrame = requestAnimationFrame(tick);
+}
+function tick(now) {
+  renderTime(from + Math.max(0, now - origin) * Number($('#speed').value));
+  if (position >= take.duration_ms) play(false);
+  else playFrame = requestAnimationFrame(tick);
+}
+function goEvent(index) {
+  if (!take?.events[index]) return;
+  play(false);
+  const row = take.events[index];
+  const first = stamp(row.number) && take.clouds.find(c => c.event === row.number);
+  // A click on a measurement should show its own samples, not a stale
+  // cloud from the previous request. Keep camera clocks synchronized.
+  renderTime(first?.t_ms ?? row.t_ms, true, index);
+  if (first && layers.cloud) cloudSlot(take.clouds.indexOf(first), true);
+}
+function ticks() {
+  if (!take) return;
+  const bar = $('#ticks'), total = take.duration_ms;
+  bar.replaceChildren();
+  if (!total) return;
+  const count = clamp(Math.floor(bar.clientWidth / 65), 2, 12);
+  const unit = 10 ** Math.floor(Math.log10(total / count));
+  const step = Math.max(1, unit * [1, 2, 5, 10].find(k => unit * k >= total / count));
+  for (let ms = 0; ms <= total; ms += step) {
+    const tick = el('span', step < 1000 ? (ms / 1000) + 's' : clock(ms, false));
+    tick.style.left = (ms / total * 100) + '%';
+    if (ms / total > .96) tick.style.transform = 'translateX(-90%)';
+    bar.append(tick);
+  }
+}
+new ResizeObserver(ticks).observe($('#ticks'));
+$('#play').onclick = () => play(!playing);
+$('#prev').onclick = () => goEvent(selected - 1);
+$('#next').onclick = () => goEvent(selected + 1);
+$('#speed').onchange = () => { if (playing) play(true); };
+seek.oninput = () => { play(false); renderTime(Number(seek.value), true); };
+document.addEventListener('keydown', event => {
+  if (!take || $('#photo').open || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === 'Escape') { enlarge(null); expandPlot(false); }
+  if (event.code === 'Space' && !event.target.closest('button,select,summary')) {
+    event.preventDefault();
+    if (!event.repeat && !$('#play').disabled) play(!playing);
+  }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) play(false); });
+
+function normalize(data, id) {
+  if (data?.id !== id || !stamp(data.duration_ms)) throw new Error('录制索引无效');
+  const timed = rows => list(rows).filter(row => stamp(row?.t_ms)).sort((a,b) => a.t_ms - b.t_ms);
+  const camerasById = {};
+  for (const { id } of cameras) {
+    const times = list(data.cameras?.[id]);
+    // Never renumber frames by filtering out a timestamp or sorting in place.
+    camerasById[id] = times.every((t,i) => stamp(t) && (!i || t >= times[i-1])) ? times : [];
+  }
+  const events = timed(data.events);
+  let end = 0;
+  for (const event of events) {
+    event.idle_ms = Math.max(0, event.t_ms - end);
+    end = Math.max(end, event.end_ms ?? event.t_ms);
+    event.paths = list(event.paths).filter(p => p?.kind === 'request' || p?.kind === 'preview').map(p => ({
+      ...p, label: String(p.label ?? '路径'), xyz_mm: list(p.xyz_mm).filter(point),
+    }));
+  }
+  return { ...data, cameras: camerasById, events, samples: timed(data.samples),
+           clouds: timed(data.clouds).filter(frame => stamp(frame.index)) };
+}
+function reset(title) {
+  session?.abort();
+  session = new AbortController();
+  play(false);
+  take = null;
+  selected = sampleIndex = -2;
+  position = 0;
+  enlarge(null);
+  expandPlot(false);
+  for (const camera of cameras) camera.frame(-1, true);
+  cloudSlot(-1, true);
+  candidates.clear();
+  $('#summary').textContent = '';
+  notice();
+  empty(title);
+  return session.signal;
+}
+async function openTake(id) {
+  const signal = reset('正在读取录制…');
+  const url = new URL(location.href);
+  url.searchParams.set('id', id);
+  history.replaceState(null, '', url);
+  try {
+    const data = await get(api + '/' + encodeURIComponent(id), signal);
+    if (signal.aborted) return;
+    take = normalize(data, id);
+    $('#empty').hidden = true;
+    $('main').hidden = false;
+    const size = finite(take.bytes) && (take.bytes / 1048576).toFixed(1) + ' MiB';
+    const summary = join(take.samples.length + ' 次采样', take.clouds.length + ' 帧点云', size,
+                         take.dropped && '丢弃 ' + take.dropped + ' 项');
+    $('#summary').textContent = $('#summary').title = summary;
+    const noData = !take.events.length && !take.samples.length && !take.clouds.length &&
+                   cameras.every(({ id }) => !take.cameras[id].length);
+    notice(join(take.error || (take.status === 'error' && '录制异常，部分数据可能缺失'),
+                noData && '本次录制没有可回放的数据'));
+    for (const button of document.querySelectorAll('#layers button')) {
+      layers[button.dataset.layer] = true;
+      button.setAttribute('aria-pressed', 'true');
+    }
+    seek.max = Math.max(1, take.duration_ms);
+    seek.disabled = $('#play').disabled = !take.duration_ms || noData;
+    $('#duration').textContent = clock(take.duration_ms);
+    enableDownloads(false);
+    fitData();
+    resetView();
+    buildEvents();
+    ticks();
+    renderTime(0, true);
+  } catch (err) {
+    if (!signal.aborted) {
+      take = null;
+      empty('无法打开这段录制', err.message + '。可切换其他录制，或刷新后重试。');
+    }
+  }
+}
+async function refresh() {
+  const signal = reset('正在读取录制列表…');
+  const requested = new URL(location.href).searchParams.get('id');
+  picker.disabled = true;
+  picker.replaceChildren(new Option('读取中…', ''));
+  try {
+    const data = await get(api, signal);
+    if (signal.aborted) return;
+    if (!Array.isArray(data?.recordings)) throw new Error('录制列表格式异常');
+    const records = data.recordings.filter(r => typeof r?.id === 'string' && /^[\w-]+$/.test(r.id) &&
+                                           !['start','stop','status'].includes(r.id) && stamp(r.duration_ms));
+    picker.replaceChildren();
+    for (const r of records) {
+      const status = r.status === 'error' ? '异常' : r.status === 'limited' ? '已达上限' : '';
+      const option = new Option(join(dateTime(r.started_at), clock(r.duration_ms, false), status, r.id.slice(0, 8)), r.id);
+      option.title = join(r.id, r.error);
+      picker.append(option);
+    }
+    const active = data.active;
+    if (active) {
+      const current = new Option(join('录制中', dateTime(active.started_at), '结束后刷新'), '');
+      current.disabled = true;
+      picker.append(current);
+    }
+    if (!records.length) {
+      if (!active) picker.append(new Option('暂无历史录制', ''));
+      empty(active ? '正在录制' : '暂无历史录制', active ? '录制结束后，点击右上角刷新。' : '在控制面板完成录制后，可在这里回放。');
+      return;
+    }
+    picker.disabled = false;
+    if (requested && !records.some(r => r.id === requested)) {
+      const waiting = requested === active?.id;
+      const missing = new Option('请选择历史录制', '', true, true);
+      missing.disabled = true;
+      picker.prepend(missing);
+      picker.value = '';
+      empty(waiting ? '这段录制尚未结束' : '找不到指定录制', '请选择其他历史录制，或稍后刷新。');
+      return;
+    }
+    picker.value = requested || records[0].id;
+    openTake(picker.value);
+  } catch (err) {
+    if (!signal.aborted) {
+      picker.replaceChildren(new Option('读取失败', ''));
+      empty('无法读取历史录制', err.message + '。请点击右上角刷新重试。');
+    }
+  }
+}
+picker.onchange = () => { if (picker.value) openTake(picker.value); };
+$('#refresh').onclick = refresh;
+refresh();

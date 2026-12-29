@@ -1,0 +1,45 @@
+/* Never join the motion button lockout or cover live feeds with controls. */
+.capture-tools, #history { display: flex; align-items: center; flex: none; white-space: nowrap; }
+.capture-tools { gap: 5px; }
+#history, #record { height: 36px; font: 600 14px/1 'Segoe UI','Microsoft YaHei UI',sans-serif; padding: 0 10px; }
+#history { border-radius: 6px; color: #aed5f5; border: 1px solid #364b63; text-decoration: none; }
+#history svg { margin-right: 5px; }
+#history:hover, #history.saved { color: var(--accent); background: #103337; border-color: #26625f; }
+#record i { width: 9px; height: 9px; border-radius: 50%; background: #fa6678; }
+#recordTime { font: 600 14px/1 var(--mono); }
+#recordTime:empty { display: none; }
+#record[aria-pressed=true] { color: #ffcfca; border-color: #b35763; background: #3d202b; }
+#record[aria-pressed=true] i { border-radius: 1px; }
+#recordNotice:empty { display: none; }
+#recordNotice { position: fixed; z-index: 5; top: 12%; left: 50%; transform: translateX(-50%); pointer-events: none;
+  padding: .7em 1em; background: #152635; border-radius: 8px; border: 1px solid #477685; color: #f3faff;
+  box-shadow: 0 5px 18px #0005; white-space: normal; max-width: 80vw; }
+@media (max-width: 1500px) {
+  h1 span { display: none; }
+  #history, #record { padding: 0 7px; font-size: 13px; }
+}
+@media (max-width: 1140px) {
+  .capture-tools { grid-area: 1/1; justify-self: end; }
+}
+@media (max-width: 830px), (max-width: 1200px) and (max-height: 710px) {
+  #history span, #history svg, #record[aria-pressed=true] #recordLabel { display: none; }
+  #history, #record { padding: 0 6px; font-size: 13px; }
+  #recordTime { font-size: 12px; }
+}
+@media (max-width: 790px) {
+  h1 { display: none; }
+  .capture-tools { justify-self: start; }
+}
+@media (max-width: 1000px) and (max-height: 719px) {
+  h1, .capture-tools #history svg { display: none; }
+  .mode button { padding-inline: .3em; font-size: 12px; }
+  #record { gap: 4px; }
+  #record i { width: 7px; height: 7px; }
+}
+@media (max-width: 740px) and (max-height: 719px) {
+  .scene > svg:first-child { display: none; }
+  header, .badges, .capture-tools { gap: 3px; }
+  .badges { flex: 1; }
+  #record, #history { padding-inline: 4px; }
+  #estop { min-width: 6.7em; }
+}
