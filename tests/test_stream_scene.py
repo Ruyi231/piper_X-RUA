@@ -29,6 +29,87 @@ def test_prepare_graphics_does_not_expose_freeze_or_move(robot):
     np.testing.assert_array_equal(live.ctrl, before[2])
 
 
+def test_preview_budget_uses_full_turn_cost_and_recovers():
+    from sim.camera_renderer import PreviewBudget
+    budget = PreviewBudget()
+    now = 0.
+
+    def render(elapsed, cameras=CAMERAS):
+        nonlocal now
+        for name in cameras:
+            budget.start(now)
+            budget.record(name, now, now + elapsed)
+            now += elapsed
+
+    # One slow observation, parallel JPEG writes or a lone subscriber must
+    # not switch off the side shadow. Only complete sets of live draws count.
+    render(.03)
+    render(.011)
+    now += .2
+    render(.011)
+    assert not budget.light_side
+    render(.02)
+    assert not budget.light_side
+    render(.02)
+    assert budget.light_side
+    for _ in range(89):
+        render(.011)
+        now += .02
+    assert budget.light_side
+    render(.011)
+    assert not budget.light_side
+
+    render(.025)
+    render(.025)
+    assert budget.light_side
+    for _ in range(40):
+        render(.05, ['table_side'])
+    assert not budget.light_side
+    render(.025)
+    render(.025)
+    assert budget.light_side
+    assert not budget.start(now + 1.)
+
+
+def test_overloaded_preview_preserves_sensor_exposures_and_head_shadows(robot, monkeypatch):
+    from sim.camera_renderer import PreviewBudget
+    monkeypatch.delenv('PIPERX_STREAM_SHADOWS', raising=False)
+    robot.reset('pantry_shelf')
+    current = robot.data
+    renderer = robot._graphics(current)
+    gl = renderer.gl
+    snapshot = current.time, current.qpos, current.mocap_pos, current.mocap_quat
+    depth, params = perception.capture(gl, current, 'table_side', depth=True)
+    color, _ = perception.capture(gl, current, 'table_side')
+    regular = np.asarray(renderer.image(current, 'table_side'))
+    assert isinstance(renderer._budget, PreviewBudget)
+    monkeypatch.setattr(renderer._budget, 'start', lambda now: True)
+    for camera in CAMERAS:
+        expected = np.asarray(renderer.image(current, camera, stream=True))
+        if camera == 'table_side':
+            # Only this preview gives up a shadow pass. Still rendered anew.
+            expected = np.asarray(renderer._read(False))
+            assert np.any(expected != regular)
+        preview = renderer.stream(snapshot, camera, adaptive=True)
+        np.testing.assert_array_equal(np.asarray(preview), expected)
+        assert gl.scene.flags[mj.mjtRndFlag.mjRND_SHADOW]
+    np.testing.assert_array_equal(robot.stream_image('table_side'), regular)
+    np.testing.assert_array_equal(perception.capture(gl, current, 'table_side')[0], color)
+    fresh, recalibrated = perception.capture(gl, current, 'table_side', depth=True)
+    np.testing.assert_array_equal(fresh, depth)
+    assert recalibrated == params
+
+def test_preview_can_keep_both_shadows(robot, monkeypatch):
+    monkeypatch.setenv('PIPERX_STREAM_SHADOWS', 'full')
+    robot.reset('pantry_drawer')
+    renderer = robot._graphics(robot.data)
+    assert renderer._budget is None
+    # Opting out keeps both live views identical to the quiet profile.
+    for camera in ('head_overview', 'table_side'):
+        _, preview = robot.timed_stream_image(camera)
+        np.testing.assert_array_equal(np.asarray(preview), np.asarray(robot.stream_image(camera)))
+
+
 def _visibility_probe(monkeypatch, *, moving_light=False):
     # The object starts outside the fixed camera and can move into the image.
     source = mj.MjModel.from_xml_string("""

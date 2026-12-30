@@ -916,16 +916,16 @@ class MuJoCoBimanualBackend(RobotBackend):
         return perception.backproject(*image, u, v, patch_radius)
 
     def stream_image(self, camera):
-        return self.timed_stream_image(camera)[1]
+        return self.timed_stream_image(camera, adaptive=False)[1]
 
-    def timed_stream_image(self, camera):
+    def timed_stream_image(self, camera, *, adaptive=True):
         # Keep a reference to this exact generation, even if reset happens
         # while the GL thread is preparing a frame. No solver buffers copied.
         with self._lock:
             captured = monotonic()
             live = self._live
             snapshot = live.time, live.qpos.copy(), live.mocap_pos.copy(), live.mocap_quat.copy()
-        return captured, self._graphics(live).stream(snapshot, camera)
+        return captured, self._graphics(live).stream(snapshot, camera, adaptive=adaptive)
 
     encode_stream = staticmethod(CameraRenderer.encode)
 

@@ -1,11 +1,14 @@
 """One lazy, thread-affine GL context and one reusable RGB buffer."""
+from collections import deque
 from io import BytesIO
+from os import getenv
+from time import perf_counter
 
 import mujoco as mj
 import numpy as np
 from PIL import Image
 
-from shared.schemas import CameraView
+from shared.schemas import CAMERAS, CameraView
 
 MIRRORED = {'head_overview'}
 
@@ -55,6 +58,45 @@ def camera_views(data):
     return views
 
 
+class PreviewBudget:
+    """One GL worker; measure rendering, not gaps between requests or JPEG I/O."""
+
+    def __init__(self):
+        self._costs = {}
+        self._rounds = deque(maxlen=90)
+        self._last = None
+        self.light_side = False
+
+    def start(self, now):
+        # A quiet or unsubscribed feed must not inherit an old overload.
+        if self._last is not None and now - self._last > .5:
+            self._costs.clear()
+            self._rounds.clear()
+            self._last = None
+            self.light_side = False
+        return self.light_side
+
+    def record(self, camera, start, end):
+        if self._last is None:
+            self._last = start
+        self._costs[camera] = end - start
+        if len(self._costs) != len(CAMERAS):
+            return
+        self._last = end
+        self._rounds.append(sum(self._costs.values()))
+        self._costs.clear()
+
+        # Two busy turns leave little of the 83 ms budget for depth requests.
+        # Require at least six seconds of spare capacity to avoid flicker.
+        if self.light_side:
+            if len(self._rounds) == self._rounds.maxlen and sum(self._rounds) < .052 * len(self._rounds):
+                self.light_side = False
+                self._rounds.clear()
+        elif len(self._rounds) >= 2 and min(self._rounds[-1], self._rounds[-2]) > .070:
+            self.light_side = True
+            self._rounds.clear()
+
+
 class CameraRenderer:
     def __init__(self, model):
         self.gl = mj.Renderer(model, height=480, width=640, max_geom=max(192, model.ngeom + 32))
@@ -65,14 +107,21 @@ class CameraRenderer:
         self.gl.scene.flags[mj.mjtRndFlag.mjRND_SKYBOX] = True
         self.rgb = np.empty((480, 640, 3), dtype=np.uint8)
         self._stream = None
+        self._budget = None if getenv('PIPERX_STREAM_SHADOWS') == 'full' else PreviewBudget()
 
-    def stream(self, snapshot, camera):
+    def stream(self, snapshot, camera, *, adaptive=False):
         if self._stream is None:
             from .stream_scene import StreamScene
             self._stream = StreamScene(self.gl.model)
-        shadows = not camera.endswith('_wrist')
+        budget = self._budget if adaptive else None
+        start = perf_counter()
+        light = budget is not None and budget.start(start)
+        shadows = not camera.endswith('_wrist') and not (light and camera == 'table_side')
         self._stream.update(self.gl.scene, camera, snapshot, shadows=shadows)
-        return self._read(shadows)
+        image = self._read(shadows)
+        if budget is not None:
+            budget.record(camera, start, perf_counter())
+        return image
 
     def image(self, data, camera, *, stream=False):
         self.gl.update_scene(data, camera=camera)
@@ -82,8 +131,8 @@ class CameraRenderer:
         flags = self.gl.scene.flags
         shadow = mj.mjtRndFlag.mjRND_SHADOW
         previous = bool(flags[shadow])
-        # Keep both global shadow views and all stills. Wrist MJPEG only needs
-        # contact detail; skip its two redundant full-scene shadow passes.
+        # Restore the shared GL flags even on failure. Agent exposures and
+        # the overhead camera never inherit a cheaper live preview pass.
         if not shadows:
             flags[shadow] = False
         try:

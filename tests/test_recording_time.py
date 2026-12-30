@@ -81,7 +81,10 @@ def test_mujoco_clocks_are_bound_to_locked_snapshots_not_fk_or_gl(monkeypatch):
 
         image = object()
 
-        def render(snapshot, camera):
+        profiles = []
+
+        def render(snapshot, camera, *, adaptive):
+            profiles.append(adaptive)
             assert not robot._lock.locked() and camera == 'table_side'
             assert snapshot[0] == robot._live.time
             return image
@@ -91,5 +94,6 @@ def test_mujoco_clocks_are_bound_to_locked_snapshots_not_fk_or_gl(monkeypatch):
         stamp, frame = Streams._render(SimpleNamespace(driver=robot), 'table_side')
         assert stamps == [stamp] and frame is image
         assert robot.stream_image('table_side') is image
+        assert profiles == [True, False]
     finally:
         robot.close()
