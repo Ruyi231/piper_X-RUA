@@ -1,8 +1,10 @@
 # 项目进度
 ## 当前阶段
-- 2026-12-29 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
+- 2026-12-30 UTC · 通用 RUA，14 个仿真场景。任务策略和 6DOF 由 Agent 决定，传感器/几何/反馈不读评分选择动作。开发不是运动授权。每项独立变更验证后本地提交。
 - [环境对比](docs/cameras/worksites.jpg) · [回放](frontend/replay.html) · [使用说明](README.md#录制与回放)。实录放在本地 logs/recordings，不进 Git；打开回放选择录像目录即可断网查看。
 ## 已完成与验证
+- 2026-12-30 UTC · `a325b04` 全量 pytest **1008 通过**（1749.03 s）；Edge 隔离面板 21 种尺寸、急停、50 次真按钮、三项鼠标自动化通过。GSO 程序、腕扫、经典大步长每路 2 秒窗口最低分别 12.5、12.5、14 Hz。13 份文档 129 条本地链接、双入口一致性与无旧快捷命令均通过（`.tmp/{full06,panel-final02,bench-extra-*05,docs-check07}.log`）。未连接用户 8000 实例。
+- **本机样例**：Edge 打开 [离线回放](frontend/replay.html) 选择 `logs/examples/worksites` 或其子目录。第 19 轮隔离基准六工位原样保留 170 个文件（SHA256 一致）、10,837 帧、70 份点云，全目录逐条切换、每个点云时刻与首尾四路断网核验通过。分层补货 `logs/exports/ba09e724362c4c5ba5defc8ad950c95b-0-35788-12fps-review.avi` 706 帧、23 次标注定格；含旧样例共 13 份 4794 帧核验通过。不入 Git，固定测试输入不等于 Agent 成功率（`.tmp/{worksite-copies,offline-demos01,review-final04,review-shelf-verify01}.log`）。
 - 四路预览：原两轮最低 7/9.5 Hz，低帧时每 2 秒约 1.5 秒在 GL 绘制/读回。只按四路实际开销临时省掉侧视预览阴影，90 轮平均恢复；主视阴影、原生尺寸、观察/深度不变，`PIPERX_STREAM_SHADOWS=full` 可固定。新增门禁原 4 失败，修后含像素与恢复 29 通过。Intel UHD 6 工位 × 3 轮，42 段均回位，32,515 帧零丢弃；103/105/104 个 2 秒窗口最低 10.5/6.5/11 Hz。第 2 轮厨房冷启动有 2 个慢窗口（最长帧间隔 416 ms），同顺序复测通过，不承诺无瞬时降速（`.tmp/{preview-*.log,bench-report07.json,bench-report09.json,profile-10.json,bench-report1[569].json}`）。
 - 回放按各路已显示 JPEG 实际时间计算滞后，超过 250 ms 淡化并标毫秒，避免视频缺口被误当成实动停顿。新增浏览器门禁原失败；三份实录（双夹姿/跨段/三案）断网和 HTTP 验证 250/251 ms、延迟解码、跳转恢复和小屏，均通过。三案隔离 HTTP 日志有取消读取后的 WinError 10054 和退出提示，界面断言完成、进程返回 0（`.tmp/lag-{before,after0*}-*.log`）。
 - 录制时钟：阻塞线程池后，328 ms 才读到的夹爪开度曾写成 1 ms。相机、双臂反馈现各自在复制仿真状态时取时，其他反馈在读数返回时取时；同一复现提前 327→0 ms，不改旧录像或公开返回格式。新增 3 例原失败，录制/流/API/隔离跨段 48 通过（`.tmp/{recording-time,clock-gate}-{before,after}.log`）。
